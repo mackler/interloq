@@ -32,3 +32,21 @@ test("both lines (property) name every issue's id with its cycle, the count and 
     { numRuns: 300 },
   );
 });
+
+// Issue #267, S9: the line of corrections withdrawn before the amendment names every id with its cycle.
+test("the withdrawn line names each id and its cycle, and that Interloq did not record it", () => {
+  assert.equal(
+    prompts.correctionsWithdrawnLine("Work review 1", [{ ...one, scope: "records" }]),
+    "Work review 1: the correction of W1-R1-S1-1 (cycle 1) was withdrawn before the amendment, so Interloq did not record it.",
+  );
+  const issue = fc.record({ n: fc.integer({ min: 1, max: 9 }), round: fc.integer({ min: 1, max: 6 }) });
+  fc.assert(
+    fc.property(fc.uniqueArray(issue, { minLength: 1, maxLength: 6, selector: (i) => i.n }), (raw) => {
+      const issues = raw.map((i): CollectedIssue => ({ id: `W1-R${i.round}-${i.n}` as IssueId, round: i.round, scope: "records" }));
+      const line = prompts.correctionsWithdrawnLine("Work review 1", issues);
+      for (const i of issues) assert.match(line, new RegExp(`${i.id}[^;)]*cycle ${i.round}\\b`), line);
+      assert.ok(line.includes(issues.length === 1 ? "was withdrawn" : "were withdrawn"), line);
+    }),
+    { numRuns: 300 },
+  );
+});

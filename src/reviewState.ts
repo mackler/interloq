@@ -15,7 +15,7 @@ import type { Config, FileChange, Investigation, LogEntry, PlannerResponse, Posi
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { type CollectedIssue, recordsOnly } from "./correctionScope.ts";
+import { amendableAfter, type CollectedIssue, recordsOnly } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -155,8 +155,12 @@ export type BesideQuestion =
   | Readonly<{ kind: "unchanged"; round: number; accepted: readonly string[]; retry: "corrective" | "clarification" }>
   | Readonly<{ kind: "dispute"; dispute: DisputeAsk; round: number }>;
 export type Beside = Readonly<{ key: BesideKey; question: BesideQuestion }>;
-/** Issue #243: an end of the loop held until the boundary is drained; `final`, the commands said only when it ends. */
-export type Ending = Readonly<{ result: LoopResult; final: readonly ReviewCommand[] }>;
+/**
+ * Issue #243: an end of the loop held until the boundary is drained; `final`, the commands said only when it ends.
+ * Issue #267: or a collecting loop's records-only end at cycle `round`, whose amendment is decided only after the
+ * answers are read (amendOrFinish), so a pending amendment can only be a converged end.
+ */
+export type Ending = Readonly<{ kind: "finish"; result: LoopResult; final: readonly ReviewCommand[] }> | Readonly<{ kind: "amend"; round: number }>;
 export type BoundaryAnswer = Readonly<{ key: BesideKey | string; text: string }>;
 /** `key`: the condition and the id of a pause that depends on the dispositions, so that it is asked once per round (P1-R1-3). */
 /** `taskDispute`: the disagreement Claude Code marked as about what the task requires (issue #156); none for the planner's questions. */
@@ -220,7 +224,7 @@ export type Step =
   | Readonly<{ name: "applyingPauseDecisions" }>
   | Readonly<{ name: "amending" }>
   /** Issue #267: awaiting the amendment of the execution's report, then the loop's end held in `pending`. */
-  | Readonly<{ name: "amendingRecords"; pending: Ending }>
+  | Readonly<{ name: "amendingRecords"; final: readonly ReviewCommand[] }>
   /** A measured subject: the observation after the response, before the round is logged (issue #31). */
   | Readonly<{ name: "measuring" }>
   /** Issue #30: awaiting the reply of a corrective turn. */
@@ -403,7 +407,7 @@ const beginRound = (s: ReviewState): Transition => {
 const ending = (s: ReviewState, result: LoopResult, before: readonly ReviewCommand[], final: readonly ReviewCommand[]): Transition =>
   s.beside.length === 0
     ? done(s, { kind: "Finish", result }, [...before, ...final])
-    : { state: { ...s, step: { name: "finishingAtBoundary", ending: { result, final } } }, commands: [...before, { kind: "AwaitBoundary" }] };
+    : { state: { ...s, step: { name: "finishingAtBoundary", ending: { kind: "finish", result, final } } }, commands: [...before, { kind: "AwaitBoundary" }] };
 const finished = (s: ReviewState, result: LoopResult): readonly ReviewCommand[] => [notify({ _tag: "LoopFinished", subject: s.setup.subject, result })];
 const proceedLine = (s: ReviewState): ReviewCommand => ({ kind: "Converse", markdown: `**User decision:** ${s.setup.proceed} without convergence after round ${s.round} of ${s.setup.heading}.\n\n` });
 
@@ -543,12 +547,14 @@ const onFinishingBoundary = (s0: ReviewState, held: Ending, answers: readonly Bo
   const commands: ReviewCommand[] = [];
   const after = (text: string): ReviewCommand => ({ kind: "Converse", markdown: `${prompts.answerAfterEndLine(heading, text)}\n\n` });
   let toApply = false;
-  let result = held.result;
+  // Issue #267: a pending amendment is a converged end until an answer makes it leave.
+  const heldResult: LoopResult = held.kind === "finish" ? held.result : "converged";
+  let result = heldResult;
   const acknowledged: BesideKey[] = [];
   for (const a of answered) {
     const q = a.beside.question;
     if (q.kind === "dispute") {
-      if (held.result !== "converged") continue;
+      if (heldResult !== "converged") continue;
       // Every answer is recorded before it is acknowledged (review P1-R1-1); only its position decides whether it applies.
       const r = recordDispute(s, q.dispute, a.text);
       s = r.state;
@@ -557,15 +563,35 @@ const onFinishingBoundary = (s0: ReviewState, held: Ending, answers: readonly Bo
       if (!r.applies) continue;
       if (s.setup.leaveOnDecision) result = "revise";
       else toApply = true;
-    } else if (q.kind === "unchanged" && parseUnchangedAnswer(a.text) === "retry" && held.result === "converged") {
+    } else if (q.kind === "unchanged" && parseUnchangedAnswer(a.text) === "retry" && heldResult === "converged") {
       commands.push(...record(s, retryDecision(s, q)));
       toApply = true;
     } else commands.push(after(a.text));
   }
   if (acknowledged.length > 0) commands.push({ kind: "AcknowledgeDisputes", keys: acknowledged });
   if (toApply && result === "converged") return applyBeside(s, commands);
-  const final = result === held.result ? held.final : finished(s, result);
-  return done(s, { kind: "Finish", result }, [...commands, ...final]);
+  switch (held.kind) {
+    case "finish": {
+      const final = result === held.result ? held.final : finished(s, result);
+      return done(s, { kind: "Finish", result }, [...commands, ...final]);
+    }
+    case "amend":
+      return result === "converged" ? amendOrFinish(s, held.round, commands) : done(s, { kind: "Finish", result }, [...commands, ...finished(s, result)]);
+  }
+};
+
+/**
+ * Issue #267: a collecting loop's records-only end, once every answer open beside it is read: the corrections still
+ * standing are amended (AmendRecords, then RecordsAmended finishes with `final`), those withdrawn are said; where every
+ * one was withdrawn, the loop converges with nothing amended. No agreement block: the review accepted issues.
+ */
+const amendOrFinish = (s: ReviewState, n: number, before: readonly ReviewCommand[]): Transition => {
+  const { amend, withdrawn } = amendableAfter(s.collected, s.log, s.setup.phase);
+  const withdrawnLines = withdrawn.length === 0 ? [] : recorded(prompts.correctionsWithdrawnLine(s.setup.heading, withdrawn));
+  const tail = [checkpoint(s, "reviewed"), ...finished(s, "converged")];
+  if (amend.length === 0) return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...tail]);
+  const final = [...recorded(prompts.recordsAmendedLine(s.setup.heading, n, amend)), ...withdrawnLines, ...tail];
+  return { state: { ...s, step: { name: "amendingRecords", final } }, commands: [...before, { kind: "AmendRecords", round: n, issues: amend }] };
 };
 
 /** After the reraised prompts: the planner's response. */
@@ -798,11 +824,14 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
     // Issue #243: the asks of a review with no counted issue are opened beside the run, and the loop ends.
     const opened = openDisputes(state, [...authority, ...selfCorrections.asked]);
     const ended = endOfLoop(state, n);
-    const final = [...ended.lines, checkpoint(state, "reviewed"), ...finished(state, ended.result)];
     const head = [...before, ...agreed, ...selfCorrections.settled, ...opened.commands];
-    // Issue #267: corrections of the records alone are applied by an amendment before the loop ends in agreement.
-    if (ended.amend) return { state: { ...opened.state, step: { name: "amendingRecords", pending: { result: ended.result, final } } }, commands: [...head, { kind: "AmendRecords", round: n, issues: state.collected }] };
-    return ending(opened.state, ended.result, head, final);
+    // Issue #267: corrections of the records alone are amended before the loop ends in agreement, once the answers open
+    // beside the review are read, so a withdrawn or disputed correction is never recorded as applied.
+    if (ended.kind === "amend")
+      return opened.state.beside.length === 0
+        ? amendOrFinish(opened.state, n, head)
+        : { state: { ...opened.state, step: { name: "finishingAtBoundary", ending: { kind: "amend", round: n } } }, commands: [...head, { kind: "AwaitBoundary" }] };
+    return ending(opened.state, ended.result, head, [...ended.lines, checkpoint(state, "reviewed"), ...finished(state, ended.result)]);
   }
   const disputes = [...standing, ...reraisedAsks(state, review, validated, standing)];
   const { asked, settled } = askedOrSettled(state, disputes);
@@ -980,13 +1009,13 @@ const recorded = (text: string): readonly ReviewCommand[] => [say(text), { kind:
  * (issue #252), the leave for planning with every accepted finding; the agreement block, which src/earlierPlan.ts reads
  * as a review that ended in agreement, is written only for agreement.
  */
-const endOfLoop = (s: ReviewState, n: number): Readonly<{ result: LoopResult; lines: readonly ReviewCommand[]; amend: boolean }> =>
+const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result: LoopResult; lines: readonly ReviewCommand[] }> | Readonly<{ kind: "amend" }> =>
   s.collected.length === 0
-    ? { result: "converged", lines: [{ kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) }], amend: false }
+    ? { kind: "finish", result: "converged", lines: [{ kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) }] }
     : s.collected.some((c) => c.scope === "work")
-      ? { result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, s.collected)), amend: false }
-      : // Issue #267: no reviewConvergedMarkdown block, whose text says the review raised nothing.
-        { result: "converged", lines: recorded(prompts.recordsAmendedLine(s.setup.heading, n, s.collected)), amend: true };
+      ? { kind: "finish", result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, s.collected)) }
+      : // Issue #267: no reviewConvergedMarkdown block, whose text says the review raised nothing; amendOrFinish decides.
+        { kind: "amend" };
 
 /**
  * Issue #267: the corrections due of a round of a collecting loop added to those collected: each accepting disposition,
@@ -1173,7 +1202,7 @@ export const advance = (state: ReviewState, event: ReviewEvent): Transition => {
     case "Amended":
       return state.step.name === "amending" ? logStep(state) : noop(state);
     case "RecordsAmended":
-      return state.step.name === "amendingRecords" ? ending(state, state.step.pending.result, [], state.step.pending.final) : noop(state);
+      return state.step.name === "amendingRecords" ? done(state, { kind: "Finish", result: "converged" }, state.step.final) : noop(state);
     case "FileObserved":
       return onFileObserved(state, event.hash, event.text);
   }

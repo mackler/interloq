@@ -1323,11 +1323,13 @@ export const laterCycleCompleteness = (kind: CompletenessKind): string => {
 };
 
 /** Issue #267: the issues a collecting code review accepted, grouped by the cycle each was first accepted in, in cycle order. */
-const acceptedText = (issues: readonly CollectedIssue[]): string => {
-  const cycles = [...new Set(issues.map((i) => i.round))].sort((a, b) => a - b);
-  const groups = cycles.map((r) => `${issues.filter((i) => i.round === r).map((i) => i.id).join(", ")}, cycle ${r}`).join("; ");
-  return `accepted ${issues.length} issue${issues.length === 1 ? "" : "s"} (${groups})`;
-};
+const byCycle = (issues: readonly CollectedIssue[], group: (ids: string, cycle: number) => string): string =>
+  [...new Set(issues.map((i) => i.round))]
+    .sort((a, b) => a - b)
+    .map((r) => group(issues.filter((i) => i.round === r).map((i) => i.id).join(", "), r))
+    .join("; ");
+const cycleGroups = (issues: readonly CollectedIssue[]): string => byCycle(issues, (ids, r) => `${ids} (cycle ${r})`);
+const acceptedText = (issues: readonly CollectedIssue[]): string => `accepted ${issues.length} issue${issues.length === 1 ? "" : "s"} (${byCycle(issues, (ids, r) => `${ids}, cycle ${r}`)})`;
 /**
  * Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted;
  * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing.
@@ -1337,6 +1339,9 @@ export const collectedLeaveLine = (heading: string, round: number, issues: reado
 /** Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended without a new plan. */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
   `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and raised none in cycle ${round}; Interloq recorded the amendment and goes on without a new plan.`;
+/** Issue #267: records-only corrections whose rejected self-correction followed their acceptance, so no amendment records them. */
+export const correctionsWithdrawnLine = (heading: string, issues: readonly CollectedIssue[]): string =>
+  `${heading}: the correction${issues.length === 1 ? "" : "s"} of ${cycleGroups(issues)} ${issues.length === 1 ? "was" : "were"} withdrawn before the amendment, so Interloq did not record ${issues.length === 1 ? "it" : "them"}.`;
 /** Issue #252: a collecting code review that reached its limit of cycles leaves for planning. */
 export const collectedLimitLine = (heading: string, round: number): string =>
   `${heading} reached its limit of cycles after cycle ${round}; Interloq leaves for planning with every issue of this review, accepted or not, in its log.`;

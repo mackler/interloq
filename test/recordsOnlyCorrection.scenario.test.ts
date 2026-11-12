@@ -118,3 +118,56 @@ test("case 5, the amendment's validation: a reply missing the id is repaired; a 
   assert.ok(conversation.includes(prompts.recordsAmendmentInvalidText([{ kind: "missing", id: ID }])), conversation.slice(-1500));
   assert.ok(!exists(halted.probe.dir, "planning-2"));
 });
+
+// Issue #267, S9 (W1-R1-1): a correction withdrawn by Claude Code's rejected self-correction in a later cycle, whose
+// question is opened beside the review; the answers are read before any amendment.
+const Z = "W1-R2-S1-1";
+const withdrawing = () => ({ output: respond([], { dispositions: [disposition(Z, "records", "rejected")], self_corrections: [{ id: ID, new_action: "rejected", explanation: "the report already says it", concern: "c", remedy: "m", resolution: null }] as never }) });
+const withdrawalScript = (answers: TestOptions["answers"], after: readonly never[] = [], laterReviews = 0): TestOptions => ({
+  steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), ...after],
+  reviews: Array.from({ length: 4 + laterReviews }, () => ({ issues: [] })),
+  partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, ...Array.from({ length: laterReviews }, () => ({ issues: [] }))] },
+  answers,
+});
+const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
+
+test("case 6, a withdrawal answered for Claude Code's position: no amendment, the withdrawn line, one planning and one execution phase", async () => {
+  // The amendment reply is scripted so that a defective run writes the amendment rather than halting for want of a step.
+  const { probe, code } = runProgram(withdrawalScript([{ beside: "2" }], [amendment(ID) as never]));
+  assert.equal(await code, 0);
+  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"), "no amendment");
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])));
+  assert.ok(!exists(probe.dir, "planning-2"));
+  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+});
+
+test("case 7, the withdrawal answered for Codex's position at the final boundary: no amendment call, a planning phase 2", async () => {
+  const { probe, code } = runProgram(withdrawalScript([{ beside: "1" }], [{ output: noQuestions } as never], 3));
+  // A defective run dies at a planning step it was not scripted for; the amendment's assertion comes first.
+  const ended = await code.catch(() => -1);
+  assert.ok(!amendmentAsked(probe), "no amendment call");
+  assert.equal(ended, 0);
+  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"));
+  assert.ok(exists(probe.dir, "planning-2"));
+});
+
+test("case 8, the withdrawal unanswered when the loop ends and answered for Codex's position after it: no amendment naming the id, and the run revises", async () => {
+  // The probe's dir names the run's own records directory only once the run allocated it, so the poll reads it each time.
+  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null; ended: boolean } = { probe: null, ended: false };
+  const withdrawnLine = prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)]);
+  const loopEnded = async (): Promise<void> => {
+    // The poll stops at the run's end too, so a run that never writes the line leaves no timer behind.
+    const dir = (): string | null => ref.probe?.dir ?? null;
+    while (!ref.ended && (dir() === null || !exists(dir()!, "conversation.md") || !read(dir()!, "conversation.md").includes(withdrawnLine))) await new Promise((r) => setTimeout(r, 20));
+  };
+  let answered: () => void = () => {};
+  const given = new Promise<void>((r) => (answered = r));
+  const script = withdrawalScript([{ beside: "1", when: async () => { await loopEnded(); answered(); } }], [{ output: noQuestions } as never], 3);
+  const { probe, code } = runProgram({ ...script, suite: [{ gate: async () => { await given; await new Promise((r) => setTimeout(r, 200)); }, result: passed }, passed, passed, passed, passed, passed] });
+  ref.probe = probe;
+  const ended = await code.catch(() => -1).finally(() => (ref.ended = true));
+  assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report") && p.includes(ID)), "no amendment call names the id");
+  assert.equal(ended, 0);
+  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json") || !read(probe.dir, "execution-1/report-amendment.json").includes(ID), "no amendment names the id");
+  assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+});

@@ -7,6 +7,7 @@ import { type IssueId, validateReview } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { Action, LogEntry, PlannerResponse, Review } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
+import type { CollectedIssue } from "../src/correctionScope.ts";
 import { issue, respond } from "./helpers.ts";
 
 // Issue #252, S3 (requirements Q1): a collecting review does not leave at the first cycle with a correction due; it runs
@@ -182,6 +183,167 @@ test("issue #267 (property): revise iff a work acceptance or a self-correction o
         assert.deepEqual(ended, { kind: "AmendRecords", round: end.state.round, issues: [...first].map(([id, round]) => records(id, round)) });
         assert.deepEqual(last(advance(end.state, amended)), { kind: "Finish", result: "converged" });
       }
+    }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #267, S9 (W1-R1-1): the answers open beside the review are read before the amendment, and a correction whose
+// rejected self-correction follows its acceptance is withdrawn, not amended.
+const withdraw = (id: string) => ({ id, new_action: "rejected", explanation: "x", concern: "c", remedy: "m", resolution: null }) as never;
+const investigated = (pairs: readonly (readonly [string, Action, S.CorrectionScope])[], selfs: PlannerResponse["self_corrections"]): TestEvent => ({ ...(scopedAnswer(pairs, selfs) as Readonly<{ kind: "ResponseDecoded"; response: PlannerResponse }>), kind: "InvestigationDecoded" }) as never;
+const completeAll = (s: ReviewState, e: TestEvent): ReviewEvent => (e.kind === ("InvestigationDecoded" as string) ? ({ ...(e as object), costUsd: 0.1, round: Result.getOrThrow(roundCheckOf(s)((e as unknown as { response: PlannerResponse }).response)) } as ReviewEvent) : complete(s, e));
+const runAll = (first: Transition, ...events: TestEvent[]): Transition => events.reduce((t, e) => advanceState(t.state, completeAll(t.state, e)), first);
+const disputeKeys = (t: Transition): readonly string[] => t.commands.flatMap((c) => (c.kind === "OpenBeside" && c.beside.question.kind === "dispute" ? [c.beside.key] : []));
+/** A cycle 1 accepting A records, a cycle 2 withdrawing A's correction beside a rejected Z, its investigation, and cycle 3 with no counted issue. */
+const withdrawal = (): Transition =>
+  runAll(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
+
+test("issue #267 S9 (1): a withdrawn records correction with its question open: the boundary first, no AmendRecords", () => {
+  const t = withdrawal();
+  assert.equal(last(t).kind, "AwaitBoundary");
+  assert.ok(!t.commands.some((c) => c.kind === "AmendRecords"));
+  const [key] = disputeKeys(t);
+  assert.ok(key !== undefined);
+  for (const answers of [[], [{ key: key!, text: prompts.PLANNER_POSITION }]]) {
+    const ended = advance(t.state, { kind: "BoundaryReached", answers });
+    assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
+    assert.ok(!ended.commands.some((c) => c.kind === "AmendRecords"));
+    assert.ok(said(ended).includes(prompts.correctionsWithdrawnLine("Work review 1", [records("A", 1)])), said(ended));
+  }
+  const codex = advance(t.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.REVIEWER_POSITION }] });
+  assert.deepEqual(last(codex), { kind: "Finish", result: "revise" });
+});
+
+test("issue #267 S9 (2): a rejected self-correction in a round that also reviews the id withdraws nothing", () => {
+  const t = runAll(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "partially_accepted", "records"]]), observed, scopedReview(["A", "records"]), scopedAnswer([["A", "rejected", "records"]], [withdraw("A")]));
+  const ended = runAll(t, ...(last(t).kind === "CallInvestigation" ? [investigated([["A", "rejected", "records"]], [withdraw("A")])] : []), observed, reviewOf());
+  const drainedEnd = last(ended).kind === "AwaitBoundary" ? advance(ended.state, { kind: "BoundaryReached", answers: [] }) : ended;
+  assert.deepEqual(last(drainedEnd), { kind: "AmendRecords", round: drainedEnd.state.round, issues: [records("A", 1)] });
+});
+
+test("issue #267 S9 (3): an authority-resolution question open at the end: AmendRecords only after the boundary; the resolution chosen revises", () => {
+  const withResolution = { ...(scopedAnswer([["A", "partially_accepted", "records"]]) as Readonly<{ kind: "ResponseDecoded"; response: PlannerResponse }>) };
+  const response = { ...withResolution.response, dispositions: withResolution.response.dispositions.map((d) => ({ ...d, resolution: { text: "both", changes: ["requirement 2"] } })) };
+  const t = run(begin(), scopedReview(["A", "records"]), { kind: "ResponseDecoded", response }, observed, reviewOf());
+  assert.equal(last(t).kind, "AwaitBoundary");
+  assert.ok(!t.commands.some((c) => c.kind === "AmendRecords"));
+  const [key] = disputeKeys(t);
+  const none = advance(t.state, { kind: "BoundaryReached", answers: [] });
+  assert.deepEqual(last(none), { kind: "AmendRecords", round: 2, issues: [records("A", 1)] });
+  assert.deepEqual(last(advance(none.state, amended)), { kind: "Finish", result: "converged" });
+  assert.deepEqual(last(advance(t.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.RESOLUTION_POSITION }] })), { kind: "Finish", result: "revise" });
+});
+
+test("issue #267 S9 (4): two records ids, one withdrawn: AmendRecords carries the other, and both lines are said", () => {
+  const t = runAll(begin(), scopedReview(["A", "records"], ["B", "records"]), scopedAnswer([["A", "accepted", "records"], ["B", "accepted", "records"]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
+  const boundary = advance(t.state, { kind: "BoundaryReached", answers: [] });
+  assert.deepEqual(last(boundary), { kind: "AmendRecords", round: 3, issues: [records("B", 1)] });
+  const ended = advance(boundary.state, amended);
+  assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
+  assert.ok(said(ended).includes(prompts.recordsAmendedLine("Work review 1", 3, [records("B", 1)])));
+  assert.ok(said(ended).includes(prompts.correctionsWithdrawnLine("Work review 1", [records("A", 1)])));
+});
+
+test("issue #267 S9 (property): driving every transition, the loop revises, amends exactly the corrections not withdrawn, or converges, as a reference model predicts", () => {
+  // Weighted toward records, so that records-only reviews, and their withdrawals, are common.
+  const scope = fc.constantFrom<S.CorrectionScope>("records", "records", "records", "work");
+  const fresh = fc.record({ action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected", "no_change_needed"), issueScope: scope, dispositionScope: scope });
+  const repeat = fc.record({ pick: fc.nat(), action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected"), issueScope: scope, dispositionScope: scope });
+  const self = fc.record({ pick: fc.option(fc.nat(), { nil: null }), action: fc.constantFrom<"accepted" | "plan_error" | "rejected">("accepted", "plan_error", "rejected"), alsoReviewed: fc.boolean() });
+  const cycle = fc.record({ fresh: fc.array(fresh, { minLength: 1, maxLength: 2 }), repeats: fc.array(repeat, { maxLength: 1 }), selfs: fc.array(self, { maxLength: 1 }) });
+  const answerKind = fc.constantFrom<"none" | "planner" | "reviewer">("none", "none", "planner", "reviewer");
+  fc.assert(
+    fc.property(fc.array(cycle, { minLength: 1, maxLength: 4 }), fc.array(answerKind, { minLength: 8, maxLength: 8 }), (cycles, answerKinds) => {
+      // The reference model: each collected id's first cycle, its scope, and whether its correction stands withdrawn.
+      const model = new Map<string, { round: number; work: boolean; withdrawn: boolean }>();
+      let codexAnswered = false;
+      let answerAt = 0;
+      const predicted = (): "revise" | "converged" => (codexAnswered || [...model.values()].some((m) => m.work) ? "revise" : "converged");
+      const amendIds = (): CollectedIssue[] => [...model].filter(([, m]) => !m.withdrawn).map(([id, m]) => records(id, m.round));
+      // Drives the loop from a transition until it asks for the next review or finishes; returns null at a Finish it checked.
+      const drive = (t0: Transition, response: TestEvent | null): Transition | null => {
+        let t = t0;
+        let amendedWith: readonly CollectedIssue[] | null = null;
+        for (let steps = 0; steps < 50; steps++) {
+          const c = last(t);
+          switch (c.kind) {
+            case "CallReviewer":
+              return t;
+            case "CallPlanner":
+              t = runAll(t, response!);
+              break;
+            case "CallInvestigation":
+              t = runAll(t, { ...(response as object), kind: "InvestigationDecoded" } as never);
+              break;
+            case "ObserveFile":
+              t = advance(t.state, observed);
+              break;
+            case "AwaitBoundary": {
+              const answers = t.state.beside.flatMap((b) => {
+                if (b.question.kind !== "dispute") return [];
+                const kind = answerKinds[answerAt++ % answerKinds.length]!;
+                if (kind === "reviewer") codexAnswered = true;
+                return kind === "none" ? [] : [{ key: b.key, text: kind === "planner" ? prompts.PLANNER_POSITION : prompts.REVIEWER_POSITION }];
+              });
+              t = advance(t.state, { kind: "BoundaryReached", answers });
+              break;
+            }
+            case "AmendRecords":
+              assert.equal(predicted(), "converged");
+              assert.deepEqual(c.issues, amendIds());
+              amendedWith = c.issues;
+              t = advance(t.state, amended);
+              break;
+            case "Finish": {
+              assert.ok(c.result === "revise" || c.result === "converged", JSON.stringify(c));
+              assert.equal(c.result, predicted());
+              if (c.result === "converged") assert.deepEqual(amendedWith ?? [], amendIds());
+              return null;
+            }
+            default:
+              assert.fail(`a command the property cannot drive: ${c.kind}`);
+          }
+        }
+        assert.fail("the loop did not reach a review or an end");
+      };
+      let t: Transition | null = begin({}, 10);
+      for (const [k, c] of cycles.entries()) {
+        const round = k + 1;
+        const known = [...model.keys()];
+        const repeats = known.length === 0 ? [] : c.repeats.map((r) => ({ ...r, id: known[r.pick % known.length]! }));
+        const freshIssues = c.fresh.map((f, i) => ({ ...f, id: `W1-R${round}-${i + 1}` }));
+        const issues = [...freshIssues, ...repeats];
+        const selfs = c.selfs.flatMap((sc) => {
+          if (sc.pick === null) return sc.action === "rejected" ? [] : [{ ...sc, id: "" }];
+          if (known.length === 0) return [];
+          const id = known[sc.pick % known.length]!;
+          return issues.some((i) => i.id === id) && !sc.alsoReviewed ? [] : !issues.some((i) => i.id === id) && sc.alsoReviewed ? [] : [{ ...sc, id }];
+        });
+        const reviewedIds = new Set(issues.map((i) => i.id));
+        const response = scopedAnswer(issues.map((i) => [i.id, i.action, i.dispositionScope] as const), selfs.map((sc) => ({ id: sc.id, new_action: sc.action, explanation: "x", concern: "c", remedy: "m", resolution: null }) as never));
+        t = advance(t!.state, scopedReview(...issues.map((i) => [i.id, i.issueScope] as const)));
+        // The model, applied as appendRound and collectedAfter read the round.
+        for (const i of issues) {
+          if (i.action !== "accepted" && i.action !== "partially_accepted") continue;
+          const was = model.get(i.id);
+          const work = !(i.issueScope === "records" && i.dispositionScope === "records");
+          model.set(i.id, { round: was?.round ?? round, work: (was?.work ?? false) || work, withdrawn: false });
+        }
+        for (const sc of selfs) {
+          if (sc.id === "") {
+            model.set(`W1-S${round}-${selfs.indexOf(sc) + 1}`, { round, work: true, withdrawn: false });
+            continue;
+          }
+          if (reviewedIds.has(sc.id)) continue;
+          const was = model.get(sc.id)!;
+          model.set(sc.id, sc.action === "rejected" ? { ...was, withdrawn: true } : { ...was, work: true });
+        }
+        t = drive(t, response);
+        if (t === null) return;
+      }
+      t = advance(t!.state, reviewOf());
+      assert.equal(drive(t, null), null);
     }),
     { numRuns: 300 },
   );
