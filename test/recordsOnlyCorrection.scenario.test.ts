@@ -164,20 +164,26 @@ test("case 7, the withdrawal answered for Codex's position at the final boundary
 });
 
 test("case 8, the withdrawal unanswered when the loop ends and answered for Codex's position after it: no amendment naming the id, and the run revises", async () => {
-  // The probe's dir names the run's own records directory only once the run allocated it, so the poll reads it each time.
-  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null; ended: boolean } = { probe: null, ended: false };
-  const withdrawnLine = prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)]);
-  const loopEnded = async (): Promise<void> => {
-    // The poll stops at the run's end too, so a run that never writes the line leaves no timer behind.
-    const dir = (): string | null => ref.probe?.dir ?? null;
-    while (!ref.ended && (dir() === null || !exists(dir()!, "conversation.md") || !read(dir()!, "conversation.md").includes(withdrawnLine))) await new Promise((r) => setTimeout(r, 20));
+  // The late answer waits for the work review's LoopFinished, a signal independent of the withdrawn line under test, and
+  // every wait is bounded, so a run that never ends the loop fails promptly instead of holding the suite gate (W2-R1-S9-3).
+  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+  const failures: unknown[] = [];
+  const loopFinished = async (): Promise<void> => {
+    const finished = (): boolean => (ref.probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify(e.subject) === JSON.stringify({ work: 1 }));
+    while (!finished()) await new Promise((r) => setTimeout(r, 20));
   };
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
-  const script = withdrawalScript([{ beside: "1", when: async () => { await loopEnded(); answered(); } }], [{ output: noQuestions } as never], 3);
-  const { probe, code } = runProgram({ ...script, suite: [{ gate: async () => { await given; await new Promise((r) => setTimeout(r, 200)); }, result: passed }, passed, passed, passed, passed, passed] });
+  const script = withdrawalScript([{ beside: "1", when: async () => { try { await within(loopFinished(), 120_000, "the work review's LoopFinished"); } catch (e) { failures.push(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
+  const gate = async (): Promise<void> => {
+    try { await within(given, 120_000, "the late answer"); } catch (e) { failures.push(e); }
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  const { probe, code } = runProgram({ ...script, suite: [{ gate, result: passed }, passed, passed, passed, passed, passed] });
   ref.probe = probe;
-  const ended = await code.catch(() => -1).finally(() => (ref.ended = true));
+  const ended = await within(code, 240_000, "the run's end").catch(() => -1);
+  assert.deepEqual(failures.map(String), []);
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), "the withdrawn line");
   assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report") && p.includes(ID)), "no amendment call names the id");
   assert.equal(ended, 0);
   assert.ok(!exists(probe.dir, "execution-1/report-amendment.json") || !read(probe.dir, "execution-1/report-amendment.json").includes(ID), "no amendment names the id");
