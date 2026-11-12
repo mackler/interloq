@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createHash } from "node:crypto";
 import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
 import { describe, FileSystemError, GitError } from "./errors.ts";
-import { WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
+import { ExecOutcome, WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
 import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
@@ -498,6 +498,10 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       saveRound: (subject, record) => saveRecord({ kind: "round", subject, round: record.round }, { version: VERSION, ...record }),
       savePlanWrite: (phase, result) => saveRecord({ kind: "planWrite", phase }, result),
       saveExecution: (phase, outcome) => saveRecord({ kind: "execution", phase }, outcome),
+      loadExecution: (phase) => {
+        const file = at({ kind: "execution", phase });
+        return readText(file).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(file, ExecOutcome, text))));
+      },
       saveReportAmendment: (phase, file) => saveRecord({ kind: "reportAmendment", phase }, file),
       saveQuestions: (task, list) => saveRecord({ kind: "questions" }, questionsFile(task, list)),
       // The readers accept the version-1 files of earlier runs as well (Q5's follow-up).

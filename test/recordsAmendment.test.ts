@@ -71,3 +71,36 @@ test("the validation (property) accepts iff the reply's ids equal the collected 
     { numRuns: 300 },
   );
 });
+
+// Issue #267, S10 (W1-R1-S3-1): the amendment prompt lists every entry of each collected id, superseded ones included,
+// in the log's order, over logs appendRound and appendUserDecision wrote.
+import { logOf } from "./correctionScopeFixtures.ts";
+
+const lineOf = (text: string, needle: string): string => text.split("\n").find((l) => l.includes(needle)) ?? "";
+
+test("amendment prompt lists every entry of each id with its cycle and action, cycle 1's accepted part included where cycle 2 rejected it", () => {
+  const log = logOf([{ issues: [["A", "partially_accepted"], ["B", "accepted"]] }, { issues: [["A", "partially_accepted"], ["B", "rejected"]] }]);
+  const text = prompts.recordsAmendmentPrompt(TEST_ROOT, 1, [collected("A"), collected("B")], log, outcome);
+  for (const [needle, cycle, action] of [["r A 1", 1, "partially_accepted"], ["r A 2", 2, "partially_accepted"], ["r B 1", 1, "accepted"], ["r B 2", 2, "rejected"]] as const) {
+    const line = lineOf(text, needle);
+    assert.ok(line.includes(`Cycle ${cycle}`) && line.includes(action), `${needle}: ${line}`);
+  }
+  assert.ok(text.indexOf("r B 1") < text.indexOf("r B 2"), "in the log's order");
+});
+
+test("amendment prompt shows a rejected self-correction as a withdrawal and a decision of the developer", () => {
+  const log = logOf([{ issues: [["A", "accepted"]] }, { issues: [["Z", "rejected"]], selfs: [["A", "rejected"]], user: "A" }]);
+  const text = prompts.recordsAmendmentPrompt(TEST_ROOT, 1, [collected("A")], log, outcome);
+  assert.match(lineOf(text, "x A 2"), /Cycle 2.*withdr/);
+  assert.match(lineOf(text, "kept Claude Code's position"), /Cycle 2.*developer/);
+});
+
+test("amendment prompt labels a self-correction overridden by its cycle's disposition as overridden, not as a withdrawal", () => {
+  const log = logOf([{ issues: [["A", "partially_accepted"]] }, { issues: [["A", "rejected"]], selfs: [["A", "rejected"]] }]);
+  const text = prompts.recordsAmendmentPrompt(TEST_ROOT, 1, [collected("A")], log, outcome);
+  const line = lineOf(text, "x A 2");
+  assert.match(line, /overridden/);
+  assert.doesNotMatch(line, /withdr/);
+  assert.ok(lineOf(text, "r A 1").includes("Cycle 1"), "cycle 1's accepted part is carried");
+  assert.match(text, /overridden by the same cycle's disposition has no effect/);
+});

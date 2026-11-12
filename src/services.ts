@@ -335,6 +335,8 @@ export interface StoreShape {
   savePlanWrite(phase: number, result: PlanWriteResult): Effect.Effect<void, StoreError>;
   /** The outcome of an execution phase (`execution-<k>/result.json`). */
   saveExecution(phase: number, outcome: ExecOutcome): Effect.Effect<void, StoreError>;
+  /** Issue #267: the outcome of execution phase k as `execution-<k>/result.json` holds it; a missing or undecodable file is a StoreError. */
+  loadExecution(phase: number): Effect.Effect<ExecOutcome, StoreError>;
   /** Issue #267: the amendment of execution k's report by its code review (`execution-<k>/report-amendment.json`), beside result.json. */
   saveReportAmendment(phase: number, file: ReportAmendmentFile): Effect.Effect<void, StoreError>;
   /** The agreed question list as the program records it (`questions.json`, version 2). */

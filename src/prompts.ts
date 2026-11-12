@@ -16,7 +16,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
-import type { AmendmentProblem, CollectedIssue } from "./correctionScope.ts";
+import { type AmendmentProblem, type CollectedIssue, overriddenSelfCorrection } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -5392,20 +5392,35 @@ export const recordsAmendmentRepairPrompt = (problems: readonly AmendmentProblem
  * Issue #267: the amendment of execution k's report that applies the corrections its code review collected, which both
  * agents stated change only the run's records; in the code review's own session, read-only.
  */
+/** Issue #267, S10: what the amendment prompt says of a self-correction overridden by the same cycle's disposition. */
+const OVERRIDDEN_SELF_CORRECTION_SENTENCE = "a self-correction overridden by the same cycle's disposition has no effect and does not qualify the accepted correction.";
+/** Issue #267, S10: one entry of a collected id's log as the amendment prompt shows it, from the fields the log persists. */
+const amendmentEntryLine = (e: LogEntry, log: readonly LogEntry[]): string => {
+  switch (e.source) {
+    case "review": {
+      const resolution = e.resolution === null ? "" : ` Your resolution: ${e.resolution.text}`;
+      return `Cycle ${e.round}, Codex raised it (${e.location}): Codex's problem: ${e.problem} Codex's evidence: ${e.evidence} Your disposition: ${e.action}. Your rationale: ${e.rationale}${resolution}`;
+    }
+    case "self_correction":
+      if (overriddenSelfCorrection(e, log)) return `Cycle ${e.round}, your self-correction (${e.action}), overridden by that cycle's disposition, so it has no effect: ${e.rationale}`;
+      return e.action === "correction_disputed" ? `Cycle ${e.round}, you withdrew your correction: ${e.rationale}` : `Cycle ${e.round}, your self-correction (${e.action}): ${e.rationale}`;
+    case "user":
+      return `Cycle ${e.round}, the developer decided: ${e.rationale}`;
+  }
+};
 export function recordsAmendmentPrompt(root: RunRoot, phase: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], outcome: ExecOutcome): string {
   const steps = [...new Set(outcome.testFirst.map((r) => r.step))];
   const testFirst = steps.length === 0 ? NO_TEST_FIRST_REPORTED : steps.map((step) => `${step}:\n${testFirstText(outcome, step)}`).join("\n");
+  // Every entry of the id in this code review, superseded ones included, in the log's order (W1-R1-S3-1).
   const issueText = (issue: CollectedIssue): string => {
-    const entry = entries.filter((e) => e.id === issue.id && e.source === "review").at(-1);
-    if (entry === undefined || entry.source !== "review") return `- ${issue.id} (cycle ${issue.round})`;
-    const resolution = entry.resolution === null ? "" : `\n  Your resolution: ${entry.resolution.text}`;
-    return `- ${issue.id} (cycle ${issue.round}, ${entry.location})\n  Codex's problem: ${entry.problem}\n  Codex's evidence: ${entry.evidence}\n  Your rationale: ${entry.rationale}${resolution}`;
+    const own = entries.filter((e) => e.id === issue.id);
+    return [`- ${issue.id} (first accepted in cycle ${issue.round})`, ...own.map((e) => `  ${amendmentEntryLine(e, entries)}`)].join("\n");
   };
   return `In code review ${phase} you accepted the corrections below, and you and Codex both stated that each changes only the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and nothing in the project. Interloq applies them by an amendment of that report, recorded beside it, without a new plan.
 You cannot use any tool and cannot modify any file in this call: the report and the corrections are below. Answer with the final structured output only.
 ${RECORDS_AMENDMENT_RULE} Each text states only facts that the report, the review and its log already show, and nothing about the project changing.
 
-The corrections:
+The corrections, each with every entry of its issue log in this code review, in order. The correction to record is the part you accepted, as any later entry qualifies it; a later cycle that rejects what Codex raised again does not withdraw the part already accepted, and ${OVERRIDDEN_SELF_CORRECTION_SENTENCE}
 ${issues.map(issueText).join("\n")}
 
 The report of execution phase ${phase} (${recordPath(root, { kind: "execution", phase })}):

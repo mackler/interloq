@@ -887,3 +887,28 @@ test("issue #267: saveReportAmendment writes execution-<k>/report-amendment.json
   assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "execution-1/report-amendment.json"), "journaled, so a read-only call's records guard passes it");
   assert.deepEqual(fs.readdirSync(path.dirname(written)).sort(), ["report-amendment.json", "result.json"]);
 });
+
+// Issue #267, S10 (W1-R1-S3-2): the amendment call reads the report as execution-<k>/result.json holds it.
+test("loadExecution returns what saveExecution wrote", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  const outcome: S.ExecOutcome = { status: "finished", summary: "the summary as saved", question: "", remainingWork: "", userInput: null, checks: [{ step: "S1", command: "npm run check", seconds: 3, selection: false, counts: null }], testFirst: [] };
+  await run(store.saveExecution(1, outcome));
+  assert.deepEqual(await run(store.loadExecution(1)), outcome);
+});
+
+test("loadExecution fails with a StoreError on a missing file and an undecodable one", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  const missing = await Effect.runPromise(Effect.flip(store.loadExecution(1)));
+  assert.ok(isStoreError(missing), String(missing));
+  fs.mkdirSync(path.join(repo, "plan-review", TEST_ROOT, "execution-1"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "plan-review", TEST_ROOT, "execution-1/result.json"), '{"status": 7}');
+  const undecodable = await Effect.runPromise(Effect.flip(store.loadExecution(1)));
+  assert.ok(isStoreError(undecodable), String(undecodable));
+});
+function isStoreError(e: unknown): boolean {
+  return typeof e === "object" && e !== null && "_tag" in e && ["FileSystemError", "StateFileInvalid", "GitError"].includes(String((e as { _tag: unknown })._tag));
+}

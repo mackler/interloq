@@ -404,7 +404,9 @@ export function workSubject(task: string, phase: number, withRequirements: boole
       Effect.gen(function* () {
         const store = yield* Store;
         const entries = (yield* store.loadLog(id)).filter((e) => e.phase === phase);
-        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, execution.outcome), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)));
+        // The report as execution-<k>/result.json holds it (W1-R1-S3-2), not the outcome this subject was built with.
+        const report = yield* store.loadExecution(phase);
+        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)));
         const texts = new Map(call.output.amendments.map((a) => [a.id, a.text] as const));
         const amendments = issues.map((i) => ({ id: i.id, round: i.round, text: texts.get(i.id) ?? "" }));
         yield* store.saveReportAmendment(phase, { version: 2, phase, review: phase, amendments });
