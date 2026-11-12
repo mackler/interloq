@@ -35,18 +35,24 @@ const runProgram = (options: TestOptions) => {
 const phasesBegun = (notified: readonly { _tag: string }[]) => notified.flatMap((e) => (e._tag === "PhaseBegan" ? [(e as unknown as { phase: { kind: string } }).phase.kind] : []));
 
 test("case 1, the run of item #139: a report-only correction is amended, the final commands run, and the run ends 0 with one planning and one execution phase", async () => {
+  // The report as the execution phase saved it, read right after its first save, so a later rewrite is not taken for it (W1-R1-S2-1).
+  const saved: { text: string | null } = { text: null };
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
     partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+    store: (store) => ({ ...store, saveExecution: (phase, outcome) => Effect.tap(store.saveExecution(phase, outcome), () => Effect.sync(() => (saved.text ??= read(probe.dir, "execution-1/result.json")))) }),
   });
   assert.equal(await code, 0);
+  assert.ok(saved.text !== null, "the execution phase saved its report");
+  assert.equal(read(probe.dir, "execution-1/result.json"), saved.text, "result.json is unchanged byte for byte at the run's end");
+  const foreseen = (probe.ui.notified.filter((e) => e._tag === "PhasesForeseen").at(-1) as unknown as { phases: { kind: string }[] }).phases.map((p) => p.kind);
+  assert.deepEqual(foreseen.filter((k) => k === "planning" || k === "execution"), ["planning", "execution"], "the last forecast foresees one planning and one execution phase");
   assert.ok(!exists(probe.dir, "planning-2"), "no planning phase 2");
   assert.ok(!exists(probe.dir, "execution-2"), "no execution phase 2");
   assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
   const amendmentFile = JSON.parse(read(probe.dir, "execution-1/report-amendment.json"));
   assert.deepEqual(amendmentFile, { version: 2, phase: 1, review: 1, amendments: [{ id: ID, round: 1, text: AMENDED }] });
-  assert.ok(!read(probe.dir, "execution-1/result.json").includes(AMENDED), "result.json stays as the execution wrote it");
   const prompt = [...probe.planner.history.entries()].flatMap(([session, sent]) => sent.filter((p) => p.includes("by an amendment of that report")).map((p) => [session, p, sent] as const));
   assert.equal(prompt.length, 1, "one amendment call");
   const [session, text, sent] = prompt[0]!;

@@ -4,7 +4,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { test } from "node:test";
-import { Cause, Clock, Effect, Exit, Option, Result, Schema } from "effect";
+import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Result, Schema } from "effect";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
+import type { Platform } from "../src/platform.ts";
 import * as S from "../src/schema.ts";
 import { branchNameOf, type ParkRecord } from "../src/park.ts";
 import { GitError } from "../src/errors.ts";
@@ -870,9 +874,26 @@ test("issue #252: two trees built at the same instant share no temporary file", 
 });
 
 // Issue #267: the amendment of an execution's report, a record of its own beside result.json, which it leaves unchanged.
-test("issue #267: saveReportAmendment writes execution-<k>/report-amendment.json and leaves result.json byte for byte", async () => {
+/** Issue #267, S11 (W1-R1-S3-3): the live platform with a file system that records every write and rename with its paths. */
+const recordingPlatform = (calls: { op: "write" | "rename"; from: string; to: string }[]): Layer.Layer<Platform> => {
+  const recording = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      return FileSystem.make({
+        ...live,
+        writeFile: (p, data, options) => Effect.suspend(() => (calls.push({ op: "write", from: p, to: p }), live.writeFile(p, data, options))),
+        rename: (from, to) => Effect.suspend(() => (calls.push({ op: "rename", from, to }), live.rename(from, to))),
+      });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  return Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(recording, NodePath.layer));
+};
+
+test("saveReportAmendment, issue #267: writes execution-<k>/report-amendment.json through a temporary name and leaves result.json byte for byte", async () => {
   const repo = tempRepo();
-  const store = await storeOf(repo);
+  const calls: { op: "write" | "rename"; from: string; to: string }[] = [];
+  const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(recordingPlatform(calls))));
   await run(store.init("task"));
   await run(store.saveExecution(1, { status: "finished", summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] }));
   const result = path.join(repo, "plan-review", TEST_ROOT, "execution-1/result.json");
@@ -886,6 +907,13 @@ test("issue #267: saveReportAmendment writes execution-<k>/report-amendment.json
   assert.deepEqual(fs.readFileSync(result), before);
   assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "execution-1/report-amendment.json"), "journaled, so a read-only call's records guard passes it");
   assert.deepEqual(fs.readdirSync(path.dirname(written)).sort(), ["report-amendment.json", "result.json"]);
+  // Published through a temporary name: the content is written elsewhere, then renamed onto the record, never written to it directly.
+  const onto = calls.filter((c) => c.to === written);
+  assert.ok(!onto.some((c) => c.op === "write"), "no write targets report-amendment.json directly");
+  const renamed = onto.filter((c) => c.op === "rename");
+  assert.equal(renamed.length, 1, "one rename onto report-amendment.json");
+  assert.notEqual(renamed[0]!.from, written);
+  assert.ok(calls.some((c) => c.op === "write" && c.to === renamed[0]!.from), "the content is written to the temporary name first");
 });
 
 // Issue #267, S10 (W1-R1-S3-2): the amendment call reads the report as execution-<k>/result.json holds it.
