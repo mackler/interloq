@@ -1,0 +1,83 @@
+// Issue #267, W2-R2-S9-1: after a final boundary the review loop reopens its own questions to answers only where a next
+// command leads to another review or response of the loop; an amendment of the records, a finish and a halt do not.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fc from "fast-check";
+import { resumesReview, type ReviewCommand } from "../src/reviewState.ts";
+import type { IssueId } from "../src/round.ts";
+
+type Kind = ReviewCommand["kind"];
+type Payload = Readonly<{ round: number; attempt: number; text: string; ids: readonly string[] }>;
+
+/** The reference table: every kind of command, decided by whether it leads to another review or response of this loop. */
+const RESUMES = {
+  Say: false,
+  Notify: false,
+  Converse: false,
+  RecordDecision: false,
+  RecordFeedback: false,
+  SaveReview: false,
+  SaveResponse: false,
+  SaveLog: false,
+  SaveRound: false,
+  Checkpoint: false,
+  AskDecision: true,
+  OpenBeside: false,
+  CloseBeside: false,
+  AcknowledgeDisputes: false,
+  AwaitBoundary: false,
+  CallReviewer: true,
+  CallPlanner: true,
+  CallInvestigation: true,
+  CallCorrective: true,
+  ApplyDecisions: true,
+  Amend: true,
+  AmendRecords: false,
+  ObserveFile: true,
+  Halt: false,
+  Finish: false,
+} as const satisfies Record<Kind, boolean>;
+
+/** A command of each kind with the generated payload in the fields the kind carries; the opaque ones are placeholders. */
+const build = (kind: Kind, p: Payload): ReviewCommand => {
+  const ids = p.ids as readonly IssueId[];
+  switch (kind) {
+    case "Say": return { kind, text: p.text };
+    case "Notify": return { kind, event: { _tag: "LoopFinished", subject: { work: p.round }, result: "converged" } };
+    case "Converse": return { kind, markdown: p.text };
+    case "RecordDecision": return { kind, decision: { text: p.text } as never };
+    case "RecordFeedback": return { kind, round: p.round, text: p.text };
+    case "SaveReview": return { kind, round: p.round, review: { issues: [] } };
+    case "SaveResponse": return { kind, round: p.round, response: { text: p.text } as never };
+    case "SaveLog": return { kind, log: [] };
+    case "SaveRound": return { kind, record: { round: p.round } as never };
+    case "Checkpoint": return { kind, point: { round: p.round } as never };
+    case "AskDecision": return { kind, asks: [] as never, id: ids[0] ?? null, options: [] };
+    case "OpenBeside": return { kind, beside: { key: p.text } as never };
+    case "CloseBeside": return { kind, key: p.text as never };
+    case "AcknowledgeDisputes": return { kind, keys: p.ids as never };
+    case "AwaitBoundary": return { kind };
+    case "CallReviewer": return { kind, round: p.round, unexplained: null };
+    case "CallPlanner": return { kind, round: p.round, investigating: ids };
+    case "CallInvestigation": return { kind, round: p.round, ids, attempt: p.attempt };
+    case "CallCorrective": return { kind, round: p.round, attempt: p.attempt };
+    case "ApplyDecisions": return { kind };
+    case "Amend": return { kind, round: p.round };
+    case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records" })) };
+    case "ObserveFile": return { kind, stage: "response" as never };
+    case "Halt": return { kind, error: { _tag: "RoundLimitStop", text: p.text } as never };
+    case "Finish": return { kind, result: "revise" };
+  }
+};
+const payload: fc.Arbitrary<Payload> = fc.record({ round: fc.integer({ min: 1, max: 20 }), attempt: fc.integer({ min: 1, max: 3 }), text: fc.string(), ids: fc.array(fc.string({ minLength: 1 }), { maxLength: 3 }) });
+const kinds = Object.keys(RESUMES) as Kind[];
+
+test("resumesReview: an amendment of the records, a finish and a halt end the loop; a review, a response and an application of decisions resume it", () => {
+  const p: Payload = { round: 3, attempt: 1, text: "t", ids: ["W1-R1-S1-1"] };
+  for (const kind of ["AmendRecords", "Finish", "Halt"] as const) assert.equal(resumesReview(build(kind, p)), false, kind);
+  for (const kind of ["CallReviewer", "CallPlanner", "ApplyDecisions"] as const) assert.equal(resumesReview(build(kind, p)), true, kind);
+});
+
+test("resumesReview (property): its value is the reference table's for the command's kind, whatever its payload", () => {
+  fc.assert(fc.property(fc.constantFrom(...kinds), payload, (kind, p) => resumesReview(build(kind, p)) === RESUMES[kind]), { numRuns: 500 });
+});

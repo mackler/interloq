@@ -594,6 +594,45 @@ const amendOrFinish = (s: ReviewState, n: number, before: readonly ReviewCommand
   return { state: { ...s, step: { name: "amendingRecords", final } }, commands: [...before, { kind: "AmendRecords", round: n, issues: amend }] };
 };
 
+/**
+ * Issue #267, W2-R2-S9-1: whether a command leads to another review or response of this loop, after which the loop's
+ * own questions may be answered again. An amendment of the records, a finish and a halt end the loop.
+ */
+export const resumesReview = (command: ReviewCommand): boolean => {
+  switch (command.kind) {
+    // An agent's call of this loop, an application or an amendment of the reviewed file, and the observation that leads
+    // to the next review; a question of Claude Code's whose answer the next response applies.
+    case "CallReviewer":
+    case "CallPlanner":
+    case "CallInvestigation":
+    case "CallCorrective":
+    case "ApplyDecisions":
+    case "Amend":
+    case "ObserveFile":
+    case "AskDecision":
+      return true;
+    // The loop's last acts, and the commands that only write, say, notify, checkpoint, or open, close or read questions.
+    case "AmendRecords":
+    case "Finish":
+    case "Halt":
+    case "Say":
+    case "Notify":
+    case "Converse":
+    case "RecordDecision":
+    case "RecordFeedback":
+    case "SaveReview":
+    case "SaveResponse":
+    case "SaveLog":
+    case "SaveRound":
+    case "Checkpoint":
+    case "OpenBeside":
+    case "CloseBeside":
+    case "AcknowledgeDisputes":
+    case "AwaitBoundary":
+      return false;
+  }
+};
+
 /** After the reraised prompts: the planner's response. */
 const toResponse = (s: ReviewState, before: readonly ReviewCommand[] = []): Transition => ({
   state: { ...s, step: { name: "awaitingResponse" } },

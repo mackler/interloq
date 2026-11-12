@@ -257,3 +257,67 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
   assert.ok(!exists(probe.dir, "planning-2"));
   assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
 });
+
+// Issue #267, S20 (W2-R2-S9-1): while the amendment is written, the loop's own questions take no answer; a dispute in the
+// run's registry keeps its acceptance after the loop.
+test("case 11, an answer to the review's idle question given while the amendment is written is refused, and the run ends 0 with one planning and one execution phase", async () => {
+  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+  const failures: unknown[] = [];
+  let inFlight: () => void = () => {};
+  const amending = new Promise<void>((r) => (inFlight = r));
+  const taken = async (): Promise<void> => {
+    while (!(ref.probe?.ui.takes ?? []).some((t) => t.text === "1")) await new Promise((r) => setTimeout(r, 20));
+  };
+  const gate = async (): Promise<void> => {
+    inFlight();
+    try { await within(taken(), 60_000, "the idle answer's take"); } catch (e) { failures.push(e); }
+  };
+  const { probe, code } = runProgram({
+    config: { ...config, maxIdleRounds: 1 },
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }],
+    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }] },
+    answers: [{ beside: "1", when: () => within(amending, 120_000, "the amendment call").catch((e: unknown) => void failures.push(e)) }],
+  });
+  ref.probe = probe;
+  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
+  assert.deepEqual(failures.map(String), []);
+  assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["refused"], "the late answer is refused");
+  assert.equal(ended, 0);
+  const conversation = read(probe.dir, "conversation.md");
+  assert.ok(!conversation.includes("**User decision**"), conversation.slice(-2000));
+  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
+  assert.ok(!exists(probe.dir, "planning-2"));
+  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+});
+
+test("case 12, a dispute in the run's registry, unanswered when the loop amends and ends, answered after it for Codex's position: the run revises", async () => {
+  const B = "W1-R1-S1-2";
+  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+  const failures: unknown[] = [];
+  const loopFinished = async (): Promise<void> => {
+    const finished = (): boolean => (ref.probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify(e.subject) === JSON.stringify({ work: 1 }));
+    while (!finished()) await new Promise((r) => setTimeout(r, 20));
+  };
+  let answered: () => void = () => {};
+  const given = new Promise<void>((r) => (answered = r));
+  const gate = async (): Promise<void> => {
+    try { await within(given, 120_000, "the late answer"); } catch (e) { failures.push(e); }
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
+    reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
+    partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+    answers: [{ beside: "1", when: async () => { try { await within(loopFinished(), 120_000, "the work review's LoopFinished"); } catch (e) { failures.push(e); } finally { answered(); } } }],
+    suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
+  });
+  ref.probe = probe;
+  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
+  assert.deepEqual(failures.map(String), []);
+  assert.ok(exists(probe.dir, "execution-1/report-amendment.json"), read(probe.dir, "conversation.md").slice(-5000));
+  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: B, round: 1, text: AMENDED }], "the loop amended the correction still standing");
+  assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+  assert.ok(probe.ui.takes.some((t) => t.text === "1" && t.taken === "kept"), "the dispute's answer is kept after the loop");
+  assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+});

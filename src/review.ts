@@ -18,7 +18,7 @@ import { correctiveValidation, investigationValidation, partCollisionValidation,
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
 import type { OpenDispute } from "./openDisputes.ts";
 import { parseUnchangedAnswer } from "./input.ts";
-import { advance, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
+import { advance, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
@@ -793,8 +793,10 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           if (outcome === null) continue;
           if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round };
           const next = advance(transition.state, outcome);
-          // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow.
-          if (transition.state.step.name === "finishingAtBoundary" && !next.commands.some((c) => c.kind === "Finish" || c.kind === "Halt"))
+          // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow; one that
+          // amends the records, finishes or halts keeps it closed, so a late answer to the loop's own questions is refused
+          // as one after the loop's end is (W2-R2-S9-1).
+          if (transition.state.step.name === "finishingAtBoundary" && next.commands.some(resumesReview))
             yield* Ref.update(loopAnswers, (l) => ({ ...l, accepting: true }));
           return yield* interpret(next);
         }

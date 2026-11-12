@@ -136,6 +136,8 @@ export class ScriptedUi implements UiShape {
   readonly said: string[] = [];
   readonly asked: string[] = [];
   readonly notified: UiEvent[] = [];
+  /** Issue #267, W2-R2-S9-1: every answer handed to an asker's onTaken, with what it decided (kept or refused). */
+  readonly takes: { prompt: string; text: string; taken: Taken }[] = [];
   /** The presentations and asks in the order they happened (S7): "presented <n>" and "ask". */
   readonly order: string[] = [];
   /** Issue #185: what each prompt's expiry would do, in the order asked. */
@@ -191,7 +193,7 @@ export class ScriptedUi implements UiShape {
      * W1-R1-1: an answer onTaken refuses is not delivered, and the question stays unanswered until interrupted.
      */
     const taking = (prompt: string, kind: AskKind, onTaken: (text: string) => Effect.Effect<Taken>, text: string): Effect.Effect<string, UserStopped> =>
-      Effect.uninterruptible(onTaken(text)).pipe(
+      Effect.uninterruptible(Effect.tap(onTaken(text), (taken) => Effect.sync(() => this.takes.push({ prompt, text, taken })))).pipe(
         Effect.flatMap((taken) => {
           if (taken === "refused") return Effect.never;
           const parsed = kind === "line" ? parseAskLine(text) : parseMessage(text);
