@@ -262,9 +262,13 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
       const predicted = (): "revise" | "converged" => (codexAnswered || [...model.values()].some((m) => m.work) ? "revise" : "converged");
       const amendIds = (): CollectedIssue[] => [...model].filter(([, m]) => !m.withdrawn).map(([id, m]) => records(id, m.round));
       // Drives the loop from a transition until it asks for the next review or finishes; returns null at a Finish it checked.
-      const drive = (t0: Transition, response: TestEvent | null): Transition | null => {
+      // `final` is true for the review with no counted issue, the sequence's last: only there may the loop amend or end,
+      // except right after a boundary whose answer adopted Codex's position in a dispute (W2-R1-S9-2); the round limit
+      // (10) is never reached by the four generated cycles.
+      const drive = (t0: Transition, response: TestEvent | null, final: boolean): Transition | null => {
         let t = t0;
         let amendedWith: readonly CollectedIssue[] | null = null;
+        let codexAtBoundary = false;
         for (let steps = 0; steps < 50; steps++) {
           const c = last(t);
           switch (c.kind) {
@@ -283,13 +287,14 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
               const answers = t.state.beside.flatMap((b) => {
                 if (b.question.kind !== "dispute") return [];
                 const kind = answerKinds[answerAt++ % answerKinds.length]!;
-                if (kind === "reviewer") codexAnswered = true;
+                if (kind === "reviewer") codexAnswered = codexAtBoundary = true;
                 return kind === "none" ? [] : [{ key: b.key, text: kind === "planner" ? prompts.PLANNER_POSITION : prompts.REVIEWER_POSITION }];
               });
               t = advance(t.state, { kind: "BoundaryReached", answers });
               break;
             }
             case "AmendRecords":
+              assert.ok(final, `an amendment before the review with no counted issue: ${JSON.stringify(c)}`);
               assert.equal(predicted(), "converged");
               assert.deepEqual(c.issues, amendIds());
               amendedWith = c.issues;
@@ -297,6 +302,7 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
               break;
             case "Finish": {
               assert.ok(c.result === "revise" || c.result === "converged", JSON.stringify(c));
+              assert.ok(final || (codexAtBoundary && c.result === "revise"), `the loop ended before the review with no counted issue: ${JSON.stringify(c)}`);
               assert.equal(c.result, predicted());
               if (c.result === "converged") assert.deepEqual(amendedWith ?? [], amendIds());
               return null;
@@ -339,11 +345,11 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
           const was = model.get(sc.id)!;
           model.set(sc.id, sc.action === "rejected" ? { ...was, withdrawn: true } : { ...was, work: true });
         }
-        t = drive(t, response);
+        t = drive(t, response, false);
         if (t === null) return;
       }
       t = advance(t!.state, reviewOf());
-      assert.equal(drive(t, null), null);
+      assert.equal(drive(t, null, true), null);
     }),
     { numRuns: 300 },
   );
