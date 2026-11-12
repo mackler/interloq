@@ -135,6 +135,12 @@ const withdrawalScript = (answers: TestOptions["answers"], after: readonly never
   partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, ...Array.from({ length: laterReviews }, () => ({ issues: [] }))] },
   answers,
 });
+/** A promise that fails the test after `ms`, so a regression fails instead of hanging. */
+const within = <A>(promise: Promise<A>, ms: number, what: string): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms: ${what}`)), ms)));
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
 const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
 
 test("case 6, a withdrawal answered for Claude Code's position: no amendment, the withdrawn line, one planning and one execution phase", async () => {
@@ -215,4 +221,33 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
   const conversation = read(probe.dir, "conversation.md");
   assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
   assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 3, [collected(ID, 1)])), conversation.slice(-1500));
+});
+
+// Issue #267, S17 (W2-R1-S9-1): a withdrawal whose question opens in a cycle before the final review, answered there.
+
+test("case 13, a withdrawal answered for Claude Code's position in cycle 3, before the final review: recorded before cycle 4, the other correction amended", async () => {
+  const B = "W1-R3-S1-1";
+  const atCycle4: { log: string | null } = { log: null };
+  const ref: { dir: () => string | null } = { dir: () => null };
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
+    // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
+    reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
+    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log = dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
+    answers: [{ beside: "2" }],
+  });
+  ref.dir = () => probe.dir;
+  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
+  assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+  assert.ok(atCycle4.log !== null, "cycle 4's review was called");
+  const userEntries = (JSON.parse(atCycle4.log!).entries as { source: string; id: string }[]).filter((e) => e.source === "user" && e.id === ID);
+  assert.equal(userEntries.length, 1, "the developer's decision on the withdrawn id is in the log before cycle 4's review");
+  const amended = JSON.parse(read(probe.dir, "execution-1/report-amendment.json"));
+  assert.deepEqual(amended.amendments, [{ id: B, round: 3, text: AMENDED }]);
+  assert.ok(!JSON.stringify(amended).includes(ID));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), conversation.slice(-2000));
+  assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 4, [collected(B, 3)])), conversation.slice(-2000));
+  assert.ok(!exists(probe.dir, "planning-2"));
+  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
 });
