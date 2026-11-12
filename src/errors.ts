@@ -10,9 +10,10 @@ import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
 import { type ManifestProblem, ManifestProblemSchema } from "./manifestCheck.ts";
 import { FINDING_PROBLEM_KINDS, type FindingProblem } from "./requirementsFindings.ts";
+import { AMENDMENT_PROBLEM_KINDS, type AmendmentProblem } from "./correctionScope.ts";
 import { type SkipProblem, SkipProblemSchema, type TurnProblem, TurnProblemSchema } from "./premises.ts";
 import type { TrackerError } from "./services.ts";
-import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText } from "./prompts.ts";
+import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, recordsAmendmentInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText } from "./prompts.ts";
 
 export class UserStopped extends Data.TaggedError("UserStopped")<{ readonly where: string }> {}
 export class ProjectChanged extends Data.TaggedError("ProjectChanged")<{ readonly during: "planning" | "review"; readonly fileLabel: string | null; readonly changes: readonly Change[] }> {}
@@ -177,6 +178,8 @@ export class PassageMissing extends Data.TaggedError("PassageMissing")<{ readonl
  * twice (the validation repair turn of behavior 10 first).
  */
 export class FindingsInvalid extends Data.TaggedError("FindingsInvalid")<{ readonly problems: readonly FindingProblem[] }> {}
+/** Issue #267: an amendment of an execution's report refused twice (the validation repair turn of behavior 10 first). */
+export class RecordsAmendmentInvalid extends Data.TaggedError("RecordsAmendmentInvalid")<{ readonly problems: readonly AmendmentProblem[] }> {}
 /** A clarification turn that asks a skipped question or one before its premise, or omits a skipped one from its summary (issue #99). */
 export class ClarificationTurnInvalid extends Data.TaggedError("ClarificationTurnInvalid")<{ readonly problems: readonly TurnProblem[] }> {}
 /** A report of report_step that names no step of the plan (Q3): an error for Claude Code, not a halt. */
@@ -305,6 +308,7 @@ export type RunError =
   | PassageMissing
   | CorrectionDropped
   | FindingsInvalid
+  | RecordsAmendmentInvalid
   | ClarificationTurnInvalid
   | AgentUnreachable
   | TrackerStepFailed
@@ -398,6 +402,8 @@ export const describe = (error: RunErrorFields): string => {
       return correctionDroppedText(error.problems);
     case "FindingsInvalid":
       return findingsInvalidText(error.problems);
+    case "RecordsAmendmentInvalid":
+      return recordsAmendmentInvalidText(error.problems);
     case "ClarificationTurnInvalid":
       return clarificationTurnInvalidText(error.problems);
     case "TrackerStepFailed":
@@ -486,6 +492,7 @@ const RunErrorData = Schema.Union([
     _tag: Schema.Literal("FindingsInvalid"),
     problems: Schema.Array(Schema.Union([Schema.Struct({ kind: Schema.Literals(FINDING_PROBLEM_KINDS.filter((k) => k !== "documentUnchanged") as readonly Exclude<(typeof FINDING_PROBLEM_KINDS)[number], "documentUnchanged">[]), id: Schema.String }), Schema.Struct({ kind: Schema.Literal("documentUnchanged"), ids: Strings })])),
   }),
+  Schema.Struct({ _tag: Schema.Literal("RecordsAmendmentInvalid"), problems: Schema.Array(Schema.Struct({ kind: Schema.Literals(AMENDMENT_PROBLEM_KINDS), id: Schema.String })) }),
   Schema.Struct({ _tag: Schema.Literal("ClarificationTurnInvalid"), problems: Schema.Array(TurnProblemSchema) }),
   Schema.Struct({ _tag: Schema.Literal("AgentUnreachable"), agent: Schema.Literals(["claude", "codex"]), attempts: Schema.Number, lastFault: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("TrackerStepFailed"), item: Schema.String, step: Schema.Literals(TRACKER_STEPS), cause: Schema.String, done: Schema.NullOr(Schema.String), check: Schema.NullOr(WriteCheckSchema) }),

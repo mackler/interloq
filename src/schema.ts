@@ -116,6 +116,16 @@ export const WorkIssue = Schema.Struct({ ...EffectIssue.fields, [CORRECTION_SCOP
 export const WorkReview = Schema.Struct({ issues: Schema.Array(WorkIssue) });
 /** A disposition of the code review's response (issue #267): the effect disposition with Claude Code's scope; ignored unless accepted. */
 export const WorkDisposition = Schema.Struct({ ...EffectDisposition.fields, [CORRECTION_SCOPE_FIELD]: CorrectionScope });
+/**
+ * Issue #267: Claude Code's amendment of an execution's report, one entry per records-only correction the code review
+ * collected, each the text to add to or correct in the report. Plain strings, as Codex's strict mode wants;
+ * recordsAmendmentValidation of src/subjects.ts refuses a missing, unknown, repeated or blank amendment.
+ */
+export const RecordsAmendment = Schema.Struct({ amendments: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })) });
+export type RecordsAmendment = typeof RecordsAmendment.Type;
+/** Issue #267: execution-<k>/report-amendment.json, the amendment of execution k's report by code review k, each with its cycle. */
+export const ReportAmendmentFile = Schema.Struct({ version: Schema.Literal(2), phase: Schema.Int, review: Schema.Int, amendments: Schema.Array(Schema.Struct({ id: Schema.String, round: Schema.Int, text: Schema.String })) });
+export type ReportAmendmentFile = typeof ReportAmendmentFile.Type;
 /** A text with a character other than whitespace: the difference of a stated effect (issue #183). */
 export const EffectText = Schema.String.check(Schema.isPattern(/\S/u)).pipe(Schema.brand("EffectText"));
 export type EffectText = typeof EffectText.Type;

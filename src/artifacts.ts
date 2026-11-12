@@ -24,6 +24,8 @@ export type Artifact =
   /** The raw reply of investigation turn `attempt` of a round (issue #38), beside the round's response. */
   | Readonly<{ kind: "investigation"; subject: SubjectId; round: number; attempt: number }>
   | Readonly<{ kind: "planWrite" | "execution"; phase: number }>
+  /** Issue #267: execution-<k>/report-amendment.json, the amendment of execution k's report by its code review. */
+  | Readonly<{ kind: "reportAmendment"; phase: number }>
   /** The tree of the project at the start of the run (Q7), and the change record a work review reads. */
   | Readonly<{ kind: "baseline" }>
   | Readonly<{ kind: "changes"; phase: number }>
@@ -209,6 +211,8 @@ export const pathOf = (artifact: Artifact): string => {
       return `planning-${artifact.phase}/cc-0.json`;
     case "execution":
       return `execution-${artifact.phase}/result.json`;
+    case "reportAmendment":
+      return `execution-${artifact.phase}/report-amendment.json`;
     case "baseline":
       return "baseline.json";
     case "changes":

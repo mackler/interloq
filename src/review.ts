@@ -22,6 +22,7 @@ import { advance, type Asks, type Beside, type BesideKey, subjectOf, type Disput
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
+import type { CollectedIssue } from "./correctionScope.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
 import { compareJournaled, compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
@@ -61,6 +62,12 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
   respond: Operation<R>;
   /** The call that applies the user's decisions; its prompt does not depend on the round. */
   applyDecisions: Readonly<{ prompt: (root: RunRoot) => string; schema: Schema.Decoder<D>; after: ((output: D) => Effect.Effect<void, RunError, Store | Ui>) | null; validate: ValidationSource<D> }>;
+  /**
+   * Issue #267: at the end of a collecting review whose every collected correction both agents stated `records`, the
+   * amendment of the execution's report that applies them, with the cycle the review ended in; null for every subject
+   * but the work (a subject that never collects).
+   */
+  amendRecords: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<void, RunError, Services>) | null;
   /** After the response of a round, an amendment that requires the user (the requirements); null otherwise. */
   amend: ((review: Review, response: R, round: number) => Effect.Effect<void, RunError, Services>) | null;
   /** Text of the "p" choice at the round limit; null: no such choice (the work review, Q13). */

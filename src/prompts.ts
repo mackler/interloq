@@ -16,6 +16,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
+import type { AmendmentProblem, CollectedIssue } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -5346,6 +5347,60 @@ export const FINDINGS_RULES = `For each issue you accepted or partially accepted
 - 'reopened': the user answered the point, but what his answer rested on changed; set changed to what changed; the program puts it to him again in the follow-up clarification.
 requirements is the complete requirements.md with every 'answered' and 'corrected' finding written in, or null where there is none; the program writes it.`;
 /** The validation repair turn of a refused classification (issue #47). */
+/** Issue #267: one problem of an amendment of an execution's report. */
+export function amendmentProblemText(problem: AmendmentProblem): string {
+  switch (problem.kind) {
+    case "missing":
+      return `the correction ${problem.id} has no entry in amendments`;
+    case "unknown":
+      return `amendments has an entry for ${problem.id}, which is not a correction this amendment is for`;
+    case "duplicate":
+      return `amendments has more than one entry for ${problem.id}`;
+    case "blank":
+      return `the amendment of ${problem.id} has a blank text`;
+  }
+}
+/** Issue #267: the heading of an amendment of an execution's report in conversation.md. */
+export const REPORT_AMENDMENT_HEADING = "Amendment of the execution's report";
+/** Issue #267: the amendment in conversation.md, each correction's id with its cycle and text. */
+export const reportAmendmentMarkdown = (amendments: readonly Readonly<{ id: string; round: number; text: string }>[]): string =>
+  `**${REPORT_AMENDMENT_HEADING}:**\n\n${amendments.map((a) => `- **[${a.id}]** (cycle ${a.round}) ${a.text}`).join("\n")}\n\n`;
+/** Issue #267: the halt's text of an amendment refused twice. */
+export const recordsAmendmentInvalidText = (problems: readonly AmendmentProblem[]): string => `the amendment of the execution's report is invalid: ${problems.map(amendmentProblemText).join("; ")}`;
+/** Issue #267: what an amendment must hold, shared by its prompt and its repair prompt, which recordsAmendmentValidation checks. */
+export const RECORDS_AMENDMENT_RULE = "Return in amendments exactly one entry for each correction listed below, with its id and, in text, what to add to or correct in the execution's report; give no entry for any other id, and no blank text.";
+/** Issue #267: the repair turn of an amendment refused for its problems. */
+export const recordsAmendmentRepairPrompt = (problems: readonly AmendmentProblem[]): string => validationRepairPrompt(problems.map(amendmentProblemText), [RECORDS_AMENDMENT_RULE]);
+/**
+ * Issue #267: the amendment of execution k's report that applies the corrections its code review collected, which both
+ * agents stated change only the run's records; in the code review's own session, read-only.
+ */
+export function recordsAmendmentPrompt(root: RunRoot, phase: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], outcome: ExecOutcome): string {
+  const steps = [...new Set(outcome.testFirst.map((r) => r.step))];
+  const testFirst = steps.length === 0 ? NO_TEST_FIRST_REPORTED : steps.map((step) => `${step}:\n${testFirstText(outcome, step)}`).join("\n");
+  const issueText = (issue: CollectedIssue): string => {
+    const entry = entries.filter((e) => e.id === issue.id && e.source === "review").at(-1);
+    if (entry === undefined || entry.source !== "review") return `- ${issue.id} (cycle ${issue.round})`;
+    const resolution = entry.resolution === null ? "" : `\n  Your resolution: ${entry.resolution.text}`;
+    return `- ${issue.id} (cycle ${issue.round}, ${entry.location})\n  Codex's problem: ${entry.problem}\n  Codex's evidence: ${entry.evidence}\n  Your rationale: ${entry.rationale}${resolution}`;
+  };
+  return `In code review ${phase} you accepted the corrections below, and you and Codex both stated that each changes only the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and nothing in the project. Interloq applies them by an amendment of that report, recorded beside it, without a new plan.
+You cannot use any tool and cannot modify any file in this call: the report and the corrections are below. Answer with the final structured output only.
+${RECORDS_AMENDMENT_RULE} Each text states only facts that the report, the review and its log already show, and nothing about the project changing.
+
+The corrections:
+${issues.map(issueText).join("\n")}
+
+The report of execution phase ${phase} (${recordPath(root, { kind: "execution", phase })}):
+Status: ${outcome.status}
+Summary: ${outcome.summary}
+Remaining work: ${outcome.remainingWork === "" ? "(none)" : outcome.remainingWork}
+Question: ${outcome.question === "" ? "(none)" : outcome.question}
+The check commands it reported, per step:
+${reportedChecksText({ outcome, plan: "" })}
+The test-first record it reported, per step:
+${testFirst}`;
+}
 export const findingsRepairPrompt = (problems: readonly FindingProblem[]): string => validationRepairPrompt(problems.map(findingProblemText), [FINDINGS_RULES]);
 /** Issue #47: what became of one accepted finding of the requirements review, said and written. */
 export function requirementsFindingLine(finding: ClarificationFinding | WrittenFinding): string {

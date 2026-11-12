@@ -16,7 +16,7 @@ import type { SuiteResult } from "./suite.ts";
 import type { SuiteRecord } from "./testCounts.ts";
 import type { CommitCheck } from "./commitCheck.ts";
 import type { BranchName, GitState, LeftoverCommit, MergeOutcome, ParkRecord } from "./park.ts";
-import type { CommandLine, Config, DecisionAnalysis, IssueFile, ExecCallOutcome, ExecOutcome, LogEntry, PlannerResponse, PlanWriteResult, QuestionOption, QuestionsFile, RecordedPlan, Review, TermsWrite } from "./schema.ts";
+import type { CommandLine, Config, DecisionAnalysis, IssueFile, ExecCallOutcome, ExecOutcome, LogEntry, PlannerResponse, ReportAmendmentFile, PlanWriteResult, QuestionOption, QuestionsFile, RecordedPlan, Review, TermsWrite } from "./schema.ts";
 import type * as SchemaModule from "./schema.ts";
 import type { LoopResult, Phase, UiEvent } from "./uiEvents.ts";
 import type { ContextRequest } from "./prompts.ts";
@@ -335,6 +335,8 @@ export interface StoreShape {
   savePlanWrite(phase: number, result: PlanWriteResult): Effect.Effect<void, StoreError>;
   /** The outcome of an execution phase (`execution-<k>/result.json`). */
   saveExecution(phase: number, outcome: ExecOutcome): Effect.Effect<void, StoreError>;
+  /** Issue #267: the amendment of execution k's report by its code review (`execution-<k>/report-amendment.json`), beside result.json. */
+  saveReportAmendment(phase: number, file: ReportAmendmentFile): Effect.Effect<void, StoreError>;
   /** The agreed question list as the program records it (`questions.json`, version 2). */
   saveQuestions(task: string, questions: QuestionsFile["questions"]): Effect.Effect<void, StoreError>;
   loadQuestions(): Effect.Effect<QuestionsFile, StoreError>;

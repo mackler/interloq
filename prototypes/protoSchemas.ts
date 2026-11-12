@@ -101,6 +101,8 @@ export const protoSchemas: Record<string, Schema.Top> = {
   effectReview: Schema.Struct({ issues: Schema.Array(EffectIssue) }),
   workReview: Schema.Struct({ issues: Schema.Array(WorkIssue) }),
   workResponse: Schema.Struct({ ...effectFields, dispositions: Schema.Array(WorkDisposition) }),
+  // Issue #267: the amendment of an execution's report by a records-only correction of the code review.
+  recordsAmendment: Schema.Struct({ amendments: Schema.Array(Schema.Struct({ id: Str, text: Str })) }),
   plannerResponse: Schema.Struct(plannerFields),
   planWrite: Schema.Struct({ questions_for_user: Schema.Array(UserQuestion) }),
   execReport: Schema.Struct({ status: Schema.Literals(["finished", "continuing", "needs_input", "blocked", "not_refined"]), summary: Str, question: Str, remaining_work: Str, checks: Schema.Array(Schema.Struct({ step: Str, command: Str, seconds: Schema.Finite, selection: Schema.Boolean, counts: Schema.NullOr(Schema.Struct({ passed: Schema.Int, failed: Schema.Int, skipped: Schema.Int })) })), test_first: Schema.Array(Schema.Struct({ step: Str, tests: Schema.Array(Schema.Struct({ test: Str, observed: Str })), refactor: Str })), missing: Str }),

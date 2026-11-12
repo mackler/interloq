@@ -498,6 +498,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       saveRound: (subject, record) => saveRecord({ kind: "round", subject, round: record.round }, { version: VERSION, ...record }),
       savePlanWrite: (phase, result) => saveRecord({ kind: "planWrite", phase }, result),
       saveExecution: (phase, outcome) => saveRecord({ kind: "execution", phase }, outcome),
+      saveReportAmendment: (phase, file) => saveRecord({ kind: "reportAmendment", phase }, file),
       saveQuestions: (task, list) => saveRecord({ kind: "questions" }, questionsFile(task, list)),
       // The readers accept the version-1 files of earlier runs as well (Q5's follow-up).
       loadQuestions: () => readText(questions).pipe(Effect.flatMap((text) => Effect.fromResult(readQuestions(questions, text)))),

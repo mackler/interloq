@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { test } from "node:test";
-import { Cause, Clock, Effect, Exit, Option, Result } from "effect";
+import { Cause, Clock, Effect, Exit, Option, Result, Schema } from "effect";
+import * as S from "../src/schema.ts";
 import { branchNameOf, type ParkRecord } from "../src/park.ts";
 import { GitError } from "../src/errors.ts";
 import * as prompts from "../src/prompts.ts";
@@ -866,4 +867,23 @@ test("issue #252: two trees built at the same instant share no temporary file", 
   assert.equal(a, b);
   assert.notEqual(a, "");
   assert.deepEqual(fs.readdirSync(path.join(repo, ".git")).filter((n) => n.startsWith("plan-review-index") || n.startsWith("plan-review-pathspecs")), []);
+});
+
+// Issue #267: the amendment of an execution's report, a record of its own beside result.json, which it leaves unchanged.
+test("issue #267: saveReportAmendment writes execution-<k>/report-amendment.json and leaves result.json byte for byte", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.saveExecution(1, { status: "finished", summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] }));
+  const result = path.join(repo, "plan-review", TEST_ROOT, "execution-1/result.json");
+  const before = fs.readFileSync(result);
+  const file = { version: 2 as const, phase: 1, review: 1, amendments: [{ id: "W1-R1-S1-1", round: 1, text: "The name after selection was not recorded." }] };
+  const mark = await run(store.journalMark);
+  await run(store.saveReportAmendment(1, file));
+  const written = path.join(repo, "plan-review", TEST_ROOT, "execution-1/report-amendment.json");
+  assert.ok(fs.existsSync(written), "execution-1/report-amendment.json exists");
+  assert.deepEqual(Schema.decodeUnknownSync(S.ReportAmendmentFile)(json(repo, "execution-1/report-amendment.json")), file);
+  assert.deepEqual(fs.readFileSync(result), before);
+  assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "execution-1/report-amendment.json"), "journaled, so a read-only call's records guard passes it");
+  assert.deepEqual(fs.readdirSync(path.dirname(written)).sort(), ["report-amendment.json", "result.json"]);
 });

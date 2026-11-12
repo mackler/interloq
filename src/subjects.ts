@@ -11,10 +11,11 @@ import * as prompts from "./prompts.ts";
 import type { ReviewThread } from "./reviewThread.ts";
 import { renderQuestions, renderTerms, subjectHeading } from "./render.ts";
 import type { ShownDocument } from "./reviewedDocument.ts";
-import { bothValidations, questionsValidation, type Subject, userQuestionsValidation, type Validation } from "./review.ts";
+import { bothValidations, planningCall, questionsValidation, type Subject, userQuestionsValidation, type Validation } from "./review.ts";
 import * as S from "./schema.ts";
 import type { DecisionAnalysis, DecisionApplied, DecisionResponse, Plan, PlannerResponse, PlanResponse, PlanWrite, PlanWriteResult, QuestionList, QuestionListResponse, QuestionsFile, RecordedPlan, TermsEntry, TermsResponse, TermsWrite } from "./schema.ts";
-import { FindingsInvalid, QuestionInvalid, SkipConditionInvalid } from "./errors.ts";
+import { FindingsInvalid, QuestionInvalid, RecordsAmendmentInvalid, SkipConditionInvalid } from "./errors.ts";
+import { amendmentProblems } from "./correctionScope.ts";
 import { findingsProblems, clarificationFindingsOf } from "./requirementsFindings.ts";
 import { skipConditionProblems } from "./premises.ts";
 import type { QuestionProblem, QuestionProblems } from "./prompts.ts";
@@ -72,6 +73,7 @@ const questionListLoop = (task: string, id: prompts.QuestionListSubject, reviewP
   respond: { prompt: (root, round) => prompts.questionRespondPrompt(root, round, id), schema: S.QuestionListResponse, after: (output) => writeQuestions(task, output), capability: "records", validate: bothValidations(questionListValidation<QuestionListResponse>(), userQuestionsValidation<QuestionListResponse>()) },
   applyDecisions: { prompt: (root) => prompts.questionApplyDecisionsPrompt(root, id), schema: S.QuestionList, after: (output) => writeQuestions(task, output), validate: questionListValidation() },
   amend: null,
+  amendRecords: null,
   proceed: prompts.PROCEED_TO_CLARIFICATION,
   onAcceptance: "continue",
   leaveOnDecision: false,
@@ -134,6 +136,7 @@ export function updateSubject(): Subject<S.UpdateResponse, S.UpdateWrite> {
       validate: { _tag: "Loaded", load: Effect.map(protection, ({ protection: p, file }) => issueApplyValidation(p, file)) },
     },
     amend: null,
+    amendRecords: null,
     proceed: prompts.PROCEED_WITHOUT_UPDATE,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -176,6 +179,7 @@ export function termsSubject(questions: QuestionsFile["questions"]): Subject<Ter
     respond: { prompt: prompts.termsRespondPrompt, schema: S.TermsResponse, after: (output) => saveTerms(output.entries), capability: "records", validate: bothValidations(validate, userQuestionsValidation<TermsResponse>()) },
     applyDecisions: { prompt: prompts.termsApplyDecisionsPrompt, schema: S.TermsWrite, after: (output) => saveTerms(output.entries), validate: termsValidation<TermsWrite>(questions) },
     amend: null,
+    amendRecords: null,
     proceed: prompts.PROCEED_TO_CLARIFICATION_WITH_TERMS,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -200,6 +204,14 @@ export const findingsValidation =
   (output) => {
     const problems = findingsProblems(output.dispositions, output.findings, output.requirements, current);
     return problems.length > 0 ? Result.fail({ error: new FindingsInvalid({ problems }), repair: prompts.findingsRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
+  };
+
+/** Issue #267: an amendment of an execution's report holds exactly one non-blank entry per collected correction. */
+export const recordsAmendmentValidation =
+  (ids: readonly string[]): Validation<S.RecordsAmendment> =>
+  (output) => {
+    const problems = amendmentProblems(ids, output.amendments);
+    return problems.length > 0 ? Result.fail({ error: new RecordsAmendmentInvalid({ problems }), repair: prompts.recordsAmendmentRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** Issue #47: requirements.md amended outside a clarification, the one mechanism a response and the application of decisions share. */
@@ -240,6 +252,7 @@ export function requirementsSubject(): Subject<S.RequirementsResponse, S.Require
       validate: { _tag: "Loaded", load: Effect.map(currentRequirements, (current) => bothValidations(findingsValidation(current), userQuestionsValidation<S.RequirementsResponse>())) },
     },
     applyDecisions: { prompt: prompts.requirementsApplyDecisionsPrompt, schema: S.RequirementsWrite, after: (output) => writeRequirements(output.requirements), validate: null },
+    amendRecords: null,
     amend: (_review, response, round) =>
       Effect.gen(function* () {
         const toClarify = clarificationFindingsOf(response.findings);
@@ -283,6 +296,7 @@ export function planSubject(root: RunRoot, phase: number, withRequirements: bool
     respond: { prompt: (root, round) => prompts.planRespondPrompt(root, phase, round, checks), schema: S.PlanResponse, after: (output) => savePlan(phase, output.plan, previous), capability: "records", validate: bothValidations(planField<PlanResponse>(validate), userQuestionsValidation<PlanResponse>()) },
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks, phase), schema: S.PlanWrite, after: (output) => savePlan(phase, output.plan, previous), validate: bothValidations(planField<PlanWrite>(validate), userQuestionsValidation<PlanWrite>()) },
     amend: null,
+    amendRecords: null,
     proceed: prompts.PROCEED_TO_IMPLEMENTATION,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -346,6 +360,7 @@ export function decisionSubject(k: number, phase: number, format: string, valida
     respond: { prompt: (root, round) => prompts.decisionRespondPrompt(root, k, round), schema: S.DecisionResponse, after: (output) => save(output.analysis), capability: "records", validate: bothValidations(validatingField<DecisionResponse>(validate), userQuestionsValidation<DecisionResponse>()) },
     applyDecisions: { prompt: (root) => prompts.decisionApplyDecisionsPrompt(root, k), schema: S.DecisionApplied, after: (output) => save(output.analysis), validate: validatingField(validate) },
     amend: null,
+    amendRecords: null,
     proceed: prompts.PROCEED_TO_CHOICE,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -384,6 +399,17 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     // Never issued: leaveOnDecision ends the loop instead of a planning call (G-R1-1); typed as the plan's.
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks), schema: S.PlanWrite, after: null, validate: null },
     amend: null,
+    // Issue #267: one read-only call in this code review's own session writes the amendment, with no Codex turn over it.
+    amendRecords: (_round, issues) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const entries = (yield* store.loadLog(id)).filter((e) => e.phase === phase);
+        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, execution.outcome), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)));
+        const texts = new Map(call.output.amendments.map((a) => [a.id, a.text] as const));
+        const amendments = issues.map((i) => ({ id: i.id, round: i.round, text: texts.get(i.id) ?? "" }));
+        yield* store.saveReportAmendment(phase, { version: 2, phase, review: phase, amendments });
+        yield* store.converse(prompts.reportAmendmentMarkdown(amendments));
+      }),
     proceed: null,
     // Issue #252 (requirements Q1): every finding of every cycle before it leaves.
     onAcceptance: "collect",
@@ -435,6 +461,7 @@ export function verdictSubject(n: number, phase: number, phaseRecord: VerdictRec
     // Never issued: leaveOnDecision ends the loop instead of a planning call.
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, S.NO_STEP_CHECKS), schema: S.PlanOnly, after: null, validate: null },
     amend: null,
+    amendRecords: null,
     proceed: null,
     onAcceptance: "leave",
     leaveOnDecision: true,
