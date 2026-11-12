@@ -1,6 +1,6 @@
 import { ENDINGS, endedEvent } from "./endingFixtures.ts";
 import { PREPARATION_VIEW_OFF } from "../src/preparationSwitch.ts";
-import { NO_STEP_CHECKS } from "../src/schema.ts";
+import { CORRECTION_SCOPE_FIELD, NO_STEP_CHECKS, WORK_EFFECT_FIELD } from "../src/schema.ts";
 import assert from "node:assert/strict";
 import { NETWORK_CODES } from "../src/transport.ts";
 import { test } from "node:test";
@@ -396,14 +396,14 @@ const decisionResponseSchema = decisionSubject(1, 1, "format", (a) => Result.suc
 test("every subject's response, as its own schema decodes it, survives the round trip inside a ResponseReceived", () => {
   const { questions: _questions, ...plannerResponse } = questionListResponse;
   // Issue #183: the plan's and the work's responses state each disposition's effect on the work.
-  const effectResponse = { ...plannerResponse, dispositions: plannerResponse.dispositions.map((d) => ({ ...d, work_effect: { kind: "differs", difference: "a test" } })) };
+  const effectResponse = { ...plannerResponse, dispositions: plannerResponse.dispositions.map((d) => ({ ...d, [WORK_EFFECT_FIELD]: { kind: "differs", difference: "a test" } })) };
   const subjects = [
     { subject: "questions" as SubjectId, schema: questionSubject("t").respond.schema, example: questionListResponse },
     { subject: "requirements" as const, schema: requirementsSubject().respond.schema, example: { ...plannerResponse, findings: [], requirements: null } },
     // Issue #6: the plan's response carries the whole plan.
     { subject: { plan: 1 }, schema: planSubject(TEST_ROOT, 1, true, null, NO_STEP_CHECKS).respond.schema, example: { ...effectResponse, plan: { stages: [{ number: 1, title: "t", steps: [{ id: "S1", number: 1, label: "l", text: "x" }] }] } } },
     // Issue #267: the work's response also states each correction's scope.
-    { subject: { work: 1 }, schema: workSubject("t", 1, true, workExecution, NO_STEP_CHECKS, null).respond.schema, example: { ...effectResponse, dispositions: effectResponse.dispositions.map((d) => ({ ...d, correction_scope: "records" })) } },
+    { subject: { work: 1 }, schema: workSubject("t", 1, true, workExecution, NO_STEP_CHECKS, null).respond.schema, example: { ...effectResponse, dispositions: effectResponse.dispositions.map((d) => ({ ...d, [CORRECTION_SCOPE_FIELD]: "records" })) } },
     // W2-R1-1: a decision's response carries the amended analysis.
     { subject: { decision: 1 }, schema: decisionResponseSchema, example: { ...plannerResponse, analysis: decisionAnalysis } },
     // Issue #216: Bring Up to Date's response carries the issue brought up to date; the page stopped on it, 2 Nov 2026.

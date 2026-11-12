@@ -53,7 +53,7 @@ test("prompt and validation together: a reply that follows the rule passes; a bl
 test("the corrective prompt names the field, and the corrective validation lets an accepted disposition move to rejected with a statement", () => {
   for (const text of [prompts.correctivePrompt(TEST_ROOT, "plan.json", 1, ["P1-R1-1"]), prompts.correctionRepairPrompt({ changedIds: [], other: [] }, ["P1-R1-1"])]) assert.ok(text.includes(S.WORK_EFFECT_FIELD), text);
   const base = { self_corrections: [], reviewer_feedback: "", questions_for_user: [] };
-  const previous: S.WorkResponse = { ...base, dispositions: [{ id: "P1-R1-1", action: "accepted", rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null, work_effect: { kind: "none" }, correction_scope: "work" }] };
-  const corrected: S.WorkResponse = { ...base, dispositions: [{ id: "P1-R1-1", action: "rejected", rationale: "no change is needed", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null, work_effect: { kind: "differs", difference: "the test runs twice" }, correction_scope: "work" }] };
+  const previous: S.WorkResponse = { ...base, dispositions: [{ id: "P1-R1-1", action: "accepted", rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null, [S.WORK_EFFECT_FIELD]: { kind: "none" }, [S.CORRECTION_SCOPE_FIELD]: "work" }] };
+  const corrected: S.WorkResponse = { ...base, dispositions: [{ id: "P1-R1-1", action: "rejected", rationale: "no change is needed", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null, [S.WORK_EFFECT_FIELD]: { kind: "differs", difference: "the test runs twice" }, [S.CORRECTION_SCOPE_FIELD]: "work" }] };
   assert.ok(Result.isSuccess(correctiveValidation<S.WorkResponse>(previous, ["P1-R1-1"])(corrected)));
 });
