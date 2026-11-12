@@ -15,6 +15,7 @@ import type { Config, FileChange, Investigation, LogEntry, PlannerResponse, Posi
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
+import { type CollectedIssue, recordsOnly } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -64,6 +65,8 @@ export type ReviewCommand =
   | Readonly<{ kind: "CallCorrective"; round: number; attempt: number }>
   | Readonly<{ kind: "ApplyDecisions" }>
   | Readonly<{ kind: "Amend"; round: number }>
+  /** Issue #267: the amendment of the execution's report that applies a collecting review's records-only corrections; RecordsAmended follows. */
+  | Readonly<{ kind: "AmendRecords"; round: number; issues: readonly CollectedIssue[] }>
   | Readonly<{ kind: "ObserveFile"; stage: Stage }>
   | Readonly<{ kind: "Halt"; error: RunError }>
   | Readonly<{ kind: "Finish"; result: LoopResult }>;
@@ -83,6 +86,8 @@ export type ReviewEvent =
   | Readonly<{ kind: "DecisionGiven"; text: string }>
   | Readonly<{ kind: "DecisionsApplied" }>
   | Readonly<{ kind: "Amended" }>
+  /** Issue #267: the amendment of AmendRecords is written. */
+  | Readonly<{ kind: "RecordsAmended" }>
   | Readonly<{ kind: "FileObserved"; hash: string; text: string }>;
 
 /** What the loop is set up with: the subject's names and the configuration. */
@@ -214,6 +219,8 @@ export type Step =
   | Readonly<{ name: "askingPauses"; asking: Ask; queue: readonly Ask[] }>
   | Readonly<{ name: "applyingPauseDecisions" }>
   | Readonly<{ name: "amending" }>
+  /** Issue #267: awaiting the amendment of the execution's report, then the loop's end held in `pending`. */
+  | Readonly<{ name: "amendingRecords"; pending: Ending }>
   /** A measured subject: the observation after the response, before the round is logged (issue #31). */
   | Readonly<{ name: "measuring" }>
   /** Issue #30: awaiting the reply of a corrective turn. */
@@ -264,8 +271,11 @@ export type OnAcceptance = "continue" | "leave" | "collect";
 
 export type ReviewState = Readonly<{
   setup: ReviewSetup;
-  /** Issue #252: a round of this collecting loop had a correction due. */
-  collected: boolean;
+  /**
+   * Issue #252: the corrections due this collecting loop collected; issue #267: each with the cycle of its first
+   * acceptance and whether it changes the work or only the run's records.
+   */
+  collected: readonly CollectedIssue[];
   step: Step;
   round: number;
   limit: number;
@@ -295,7 +305,7 @@ const freshRound: RoundInProgress = { review: null, validatedReview: null, round
  */
 export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds" | "maxIdleRounds" | "countMinor">, continueFrom: Readonly<{ round: number }> | null = null): ReviewState => ({
   setup: { ...setup, maxRounds: config.maxRounds, maxIdleRounds: config.maxIdleRounds, countMinor: config.countMinor },
-  collected: false,
+  collected: [],
   step: { name: "idle" },
   round: continueFrom?.round ?? 0,
   limit: (continueFrom?.round ?? 0) + config.maxRounds,
@@ -788,7 +798,11 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
     // Issue #243: the asks of a review with no counted issue are opened beside the run, and the loop ends.
     const opened = openDisputes(state, [...authority, ...selfCorrections.asked]);
     const ended = endOfLoop(state, n);
-    return ending(opened.state, ended.result, [...before, ...agreed, ...selfCorrections.settled, ...opened.commands], [...ended.lines, checkpoint(state, "reviewed"), ...finished(state, ended.result)]);
+    const final = [...ended.lines, checkpoint(state, "reviewed"), ...finished(state, ended.result)];
+    const head = [...before, ...agreed, ...selfCorrections.settled, ...opened.commands];
+    // Issue #267: corrections of the records alone are applied by an amendment before the loop ends in agreement.
+    if (ended.amend) return { state: { ...opened.state, step: { name: "amendingRecords", pending: { result: ended.result, final } } }, commands: [...head, { kind: "AmendRecords", round: n, issues: state.collected }] };
+    return ending(opened.state, ended.result, head, final);
   }
   const disputes = [...standing, ...reraisedAsks(state, review, validated, standing)];
   const { asked, settled } = askedOrSettled(state, disputes);
@@ -966,10 +980,31 @@ const recorded = (text: string): readonly ReviewCommand[] => [say(text), { kind:
  * (issue #252), the leave for planning with every accepted finding; the agreement block, which src/earlierPlan.ts reads
  * as a review that ended in agreement, is written only for agreement.
  */
-const endOfLoop = (s: ReviewState, n: number): Readonly<{ result: LoopResult; lines: readonly ReviewCommand[] }> =>
-  s.collected
-    ? { result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n)) }
-    : { result: "converged", lines: [{ kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) }] };
+const endOfLoop = (s: ReviewState, n: number): Readonly<{ result: LoopResult; lines: readonly ReviewCommand[]; amend: boolean }> =>
+  s.collected.length === 0
+    ? { result: "converged", lines: [{ kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) }], amend: false }
+    : s.collected.some((c) => c.scope === "work")
+      ? { result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, s.collected)), amend: false }
+      : // Issue #267: no reviewConvergedMarkdown block, whose text says the review raised nothing.
+        { result: "converged", lines: recorded(prompts.recordsAmendedLine(s.setup.heading, n, s.collected)), amend: true };
+
+/**
+ * Issue #267: the corrections due of a round of a collecting loop added to those collected: each accepting disposition,
+ * records-only where both agents state it (recordsOnly), and each effective self-correction as work. An id keeps the
+ * cycle of its first acceptance, and one work acceptance anywhere makes it work.
+ */
+const collectedAfter = (collected: readonly CollectedIssue[], round: ValidatedRound, review: ValidatedReview | null): readonly CollectedIssue[] => {
+  const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
+  const due: readonly CollectedIssue[] = [
+    ...round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d): CollectedIssue => ({ id: d.id, round: round.round, scope: recordsOnly(review?.issues.find((i) => i.id === d.id), d) ? "records" : "work" })),
+    ...round.selfCorrections.filter((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error")).map((sc): CollectedIssue => ({ id: sc.id, round: round.round, scope: "work" })),
+  ];
+  return due.reduce<readonly CollectedIssue[]>((acc, c) => {
+    const at = acc.findIndex((x) => x.id === c.id);
+    if (at < 0) return [...acc, c];
+    return c.scope === "work" ? acc.map((x, k) => (k === at ? { ...x, scope: "work" as const } : x)) : acc;
+  }, collected);
+};
 
 /** The loop leaves for a planning phase (a work review, plan 2.4). */
 const leave = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ending(s, "revise", before, finished(s, "revise"));
@@ -984,7 +1019,7 @@ const logStep = (s: ReviewState, before: readonly ReviewCommand[] = []): Transit
   const { state, logged } = logRound(s, null, before);
   const due = log.correctionsDue(s.current.round!);
   if (s.setup.onAcceptance === "leave" && due) return leave(state, logged);
-  const collected = state.collected || (s.setup.onAcceptance === "collect" && due);
+  const collected = s.setup.onAcceptance === "collect" ? collectedAfter(state.collected, s.current.round!, s.current.validatedReview) : state.collected;
   return { state: { ...state, collected, step: { name: "observingResponse" } }, commands: [...logged, { kind: "ObserveFile", stage: "response" }] };
 };
 const logRound = (s: ReviewState, change: FileChange | null, before: readonly ReviewCommand[]): { state: ReviewState; logged: readonly ReviewCommand[] } => {
@@ -1137,6 +1172,8 @@ export const advance = (state: ReviewState, event: ReviewEvent): Transition => {
       return onDecisionsApplied(state);
     case "Amended":
       return state.step.name === "amending" ? logStep(state) : noop(state);
+    case "RecordsAmended":
+      return state.step.name === "amendingRecords" ? ending(state, state.step.pending.result, [], state.step.pending.final) : noop(state);
     case "FileObserved":
       return onFileObserved(state, event.hash, event.text);
   }

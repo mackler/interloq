@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { Result } from "effect";
 import fc from "fast-check";
 import { advance as advanceState, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
-import { validateReview } from "../src/round.ts";
+import { type IssueId, validateReview } from "../src/round.ts";
+import * as S from "../src/schema.ts";
 import type { Action, LogEntry, PlannerResponse, Review } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
 import { issue, respond } from "./helpers.ts";
@@ -34,14 +35,14 @@ const opensLimit = (t: Transition): boolean => t.commands.some((c) => c.kind ===
 test("S3 (1): a round with an accepted issue is followed by the next round's review, not by the end", () => {
   const t = run(begin(), reviewOf("A"), answer([["A", "accepted"]]), observed);
   assert.equal(last(t).kind, "CallReviewer");
-  assert.equal(t.state.collected, true);
+  assert.deepEqual(t.state.collected, [{ id: "A", round: 1, scope: "work" }]);
 });
 
 test("S3 (2): a later review with no counted issue leaves with revise and the collected line, and no agreement block", () => {
   const t = run(begin(), reviewOf("A"), answer([["A", "accepted"]]), observed, reviewOf());
   assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
   const text = said(t);
-  assert.ok(text.includes(prompts.collectedLeaveLine("Work review 1", 2)));
+  assert.ok(text.includes(prompts.collectedLeaveLine("Work review 1", 2, [{ id: "A" as IssueId, round: 1, scope: "work" }])));
   assert.ok(!text.includes(prompts.reviewConvergedMarkdown("Work review 1", 2, "changes.diff", prompts.passNoun({ work: 1 }))));
 });
 
@@ -100,6 +101,86 @@ test("S3 (property): a collecting loop ends only at a review with no counted iss
           return;
         }
         assert.equal(last(t).kind, "CallReviewer");
+      }
+    }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #267: a collecting review whose every collected correction both agents stated records-only amends the
+// execution's report and converges; any correction stated work, a disagreement or a self-correction re-plans.
+const scopedReview = (...issues: readonly (readonly [string, S.CorrectionScope])[]): TestEvent => ({ kind: "ReviewDecoded", review: { issues: issues.map(([id, scope]) => ({ ...issue(id), [S.CORRECTION_SCOPE_FIELD]: scope })) } });
+const scopedAnswer = (pairs: readonly (readonly [string, Action, S.CorrectionScope])[], selfCorrections: PlannerResponse["self_corrections"] = []): TestEvent => ({
+  kind: "ResponseDecoded",
+  response: respond([], { self_corrections: selfCorrections, dispositions: pairs.map(([id, action, scope]) => ({ id, action, rationale: "r", duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never) }),
+});
+const amended: TestEvent = { kind: "RecordsAmended" };
+const records = (id: string, round: number) => ({ id: id as IssueId, round, scope: "records" as const });
+
+test("issue #267 (1): a correction both agents state records, then a review with no counted issue, amends the report and converges", () => {
+  const before = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "partially_accepted", "records"]]), observed, reviewOf());
+  assert.deepEqual(last(before), { kind: "AmendRecords", round: 2, issues: [records("A", 1)] });
+  const t = advance(before.state, amended);
+  assert.deepEqual(last(t), { kind: "Finish", result: "converged" });
+  const text = said(t);
+  assert.ok(text.includes(prompts.recordsAmendedLine("Work review 1", 2, [records("A", 1)])));
+  assert.ok(!said(before).includes(prompts.collectedLeaveLine("Work review 1", 2, [records("A", 1)])));
+  assert.ok(!text.includes(prompts.reviewConvergedMarkdown("Work review 1", 2, "changes.diff", prompts.passNoun({ work: 1 }))));
+});
+
+test("issue #267 (2): a work correction, a disagreement or a self-correction still leaves with revise and the new leave line", () => {
+  const work = run(begin(), scopedReview(["A", "records"], ["B", "work"]), scopedAnswer([["A", "accepted", "records"], ["B", "accepted", "work"]]), observed, reviewOf());
+  assert.deepEqual(last(work), { kind: "Finish", result: "revise" });
+  assert.ok(said(work).includes(prompts.collectedLeaveLine("Work review 1", 2, [records("A", 1), { id: "B" as IssueId, round: 1, scope: "work" }])));
+  const disagreement = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "work"]]), observed, reviewOf());
+  assert.deepEqual(last(disagreement), { kind: "Finish", result: "revise" });
+  const self = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]], [{ id: "", new_action: "plan_error", explanation: "x", concern: "c", remedy: "m", resolution: null } as never]), observed, reviewOf());
+  assert.deepEqual(last(self), { kind: "Finish", result: "revise" });
+});
+
+test("issue #267 (3): an id accepted records and then work is work; nothing collected converges; the limit still leaves", () => {
+  const promoted = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, scopedReview(["A", "work"]), scopedAnswer([["A", "accepted", "work"]]), observed, reviewOf());
+  assert.deepEqual(last(promoted), { kind: "Finish", result: "revise" });
+  assert.deepEqual(promoted.state.collected, [{ id: "A", round: 1, scope: "work" }]);
+  assert.deepEqual(last(run(begin(), reviewOf())), { kind: "Finish", result: "converged" });
+  const limit = run(begin({}, 1), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
+  assert.deepEqual(last(limit), { kind: "Finish", result: "revise" });
+});
+
+test("issue #267 (property): revise iff a work acceptance or a self-correction occurred; else amend the accepted ids, each with its first cycle", () => {
+  const scope = fc.constantFrom<S.CorrectionScope>("work", "records");
+  const newIssue = fc.record({ action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected", "no_change_needed"), issueScope: scope, dispositionScope: scope });
+  const cycle = fc.record({ fresh: fc.array(newIssue, { maxLength: 2 }), repeats: fc.array(fc.record({ pick: fc.nat(), accept: fc.constantFrom<Action>("accepted", "partially_accepted"), issueScope: scope, dispositionScope: scope }), { maxLength: 1 }), selfCorrection: fc.boolean() });
+  fc.assert(
+    fc.property(fc.array(cycle, { minLength: 1, maxLength: 4 }), fc.boolean(), (cycles, withSelf) => {
+      let t = begin({}, 10);
+      const first = new Map<string, number>();
+      let work = false;
+      for (const [k, c] of cycles.entries()) {
+        const round = k + 1;
+        const accepted = [...first.keys()];
+        const repeated = accepted.length === 0 ? [] : c.repeats.map((r) => ({ ...r, id: accepted[r.pick % accepted.length]! })).filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
+        const fresh = c.fresh.map((f, i) => ({ ...f, id: `W1-R${round}-${i + 1}` }));
+        const all = [...fresh.map((f) => ({ id: f.id, action: f.action, issueScope: f.issueScope, dispositionScope: f.dispositionScope })), ...repeated.map((r) => ({ id: r.id, action: r.accept, issueScope: r.issueScope, dispositionScope: r.dispositionScope }))];
+        if (all.length === 0) break;
+        const self = withSelf && c.selfCorrection;
+        t = advance(t.state, scopedReview(...all.map((a) => [a.id, a.issueScope] as const)));
+        t = run(t, scopedAnswer(all.map((a) => [a.id, a.action, a.dispositionScope] as const), self ? [{ id: "", new_action: "plan_error", explanation: "x", concern: "c", remedy: "m", resolution: null } as never] : []), observed);
+        for (const a of all) {
+          if (a.action !== "accepted" && a.action !== "partially_accepted") continue;
+          if (!first.has(a.id)) first.set(a.id, round);
+          if (!(a.issueScope === "records" && a.dispositionScope === "records")) work = true;
+        }
+        if (self) work = true;
+        if (last(t).kind !== "CallReviewer") return;
+      }
+      const end = advance(t.state, reviewOf());
+      const ended = last(end);
+      if (work) assert.deepEqual(ended, { kind: "Finish", result: "revise" });
+      else if (first.size === 0) assert.deepEqual(ended, { kind: "Finish", result: "converged" });
+      else {
+        assert.deepEqual(ended, { kind: "AmendRecords", round: end.state.round, issues: [...first].map(([id, round]) => records(id, round)) });
+        assert.deepEqual(last(advance(end.state, amended)), { kind: "Finish", result: "converged" });
       }
     }),
     { numRuns: 300 },

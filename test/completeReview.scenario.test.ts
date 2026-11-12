@@ -9,6 +9,7 @@ import { exitCodeOf, program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import { diffSections } from "../src/lateFindings.ts";
 import { makeStore } from "../src/store.ts";
+import type { IssueId } from "../src/round.ts";
 import { fakeTrackerOf, finished, issue, respond, runTask, scriptedItem, scriptedStart, TEST_ROOT, tempRepo, testLayer, testWiring } from "./helpers.ts";
 
 // Issue #252: a code review collects every finding before it leaves for planning (requirements Q1), and later code
@@ -20,6 +21,7 @@ const read = (dir: string, name: string): string => fs.readFileSync(path.join(di
 const workLog = (dir: string) => (JSON.parse(read(dir, "work-review-log.json")).entries as { id: string; action: string; source: string }[]).filter((e) => e.source === "review");
 const workPrompts = (prompts: readonly string[], k: number): readonly string[] => prompts.filter((p) => p.includes(`work-review-${k}/changes.diff`) && p.includes(prompts_REVIEW_PART));
 const prompts_REVIEW_PART = prompts.REVIEW_PART_MARKER;
+const work = (id: string, round: number) => ({ id: id as IssueId, round, scope: "work" as const });
 
 test("S4 (a): an accepted finding is followed by further cycles, and the review leaves after the cycle with no counted issue, with every finding", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
@@ -35,7 +37,7 @@ test("S4 (a): an accepted finding is followed by further cycles, and the review 
   for (const n of [1, 3]) assert.ok(revision.includes(`work-review-1/round-${n}.json`), `round ${n}`);
   assert.ok(revision.includes("work-review-log.json"));
   assert.deepEqual(workLog(probe.dir).map((e) => [e.id, e.action]), [["W1-R1-1", "accepted"], ["W1-R2-1", "accepted"]]);
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 3)));
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 3, [work("W1-R1-1", 1), work("W1-R2-1", 2)])));
 });
 
 test("S4 (b): a clarification raised again under its id keeps the review going; with nothing accepted it ends in agreement", async () => {
@@ -46,7 +48,7 @@ test("S4 (b): a clarification raised again under its id keeps the review going; 
   });
   assert.equal(await runTask(layer), 1);
   assert.equal(workPrompts(probe.reviewer.prompts, 1).length, 3, "code review 1 ran three cycles");
-  assert.ok(!read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 3)));
+  assert.ok(!read(probe.dir, "conversation.md").includes("returns to planning"));
 });
 
 // S7: the work subject's parts come from plan.json, and code review k is given the change since code review k−1.
@@ -91,7 +93,7 @@ test("S7 (d): a code review with two completed steps sends three requests a cycl
   assert.equal(workPrompts(probe.reviewer.prompts, 1).length, 2, "one whole-work request in each cycle");
   assert.ok(review1.some((p) => p.startsWith(prompts.reviewPartLine({ _tag: "Step", id: "S2", label: "", text: "" })) && p.includes("Write test/second.test.ts.")));
   assert.deepEqual(workLog(probe.dir).map((e) => [e.id, e.action]), [["W1-R1-S1-1", "accepted"]]);
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2)));
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [work("W1-R1-S1-1", 1)])));
 });
 
 test("S7 (e): an execution that stopped with no step done is still reviewed by the whole-work request", async () => {

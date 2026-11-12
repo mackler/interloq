@@ -1322,9 +1322,21 @@ export const laterCycleCompleteness = (kind: CompletenessKind): string => {
   return kind === "work" ? `${base}\n${WORK_ACCEPTED_NOT_REPEATED}` : base;
 };
 
-/** Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted. */
-export const collectedLeaveLine = (heading: string, round: number): string =>
-  `${heading} raised no new issue in cycle ${round}; Interloq leaves for planning with the issues accepted in every cycle of this review.`;
+/** Issue #267: the issues a collecting code review accepted, grouped by the cycle each was first accepted in, in cycle order. */
+const acceptedText = (issues: readonly CollectedIssue[]): string => {
+  const cycles = [...new Set(issues.map((i) => i.round))].sort((a, b) => a - b);
+  const groups = cycles.map((r) => `${issues.filter((i) => i.round === r).map((i) => i.id).join(", ")}, cycle ${r}`).join("; ");
+  return `accepted ${issues.length} issue${issues.length === 1 ? "" : "s"} (${groups})`;
+};
+/**
+ * Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted;
+ * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing.
+ */
+export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
+  `${heading} ${acceptedText(issues)} and raised none in cycle ${round}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.`;
+/** Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended without a new plan. */
+export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and raised none in cycle ${round}; Interloq recorded the amendment and goes on without a new plan.`;
 /** Issue #252: a collecting code review that reached its limit of cycles leaves for planning. */
 export const collectedLimitLine = (heading: string, round: number): string =>
   `${heading} reached its limit of cycles after cycle ${round}; Interloq leaves for planning with every issue of this review, accepted or not, in its log.`;

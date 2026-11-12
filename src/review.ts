@@ -776,6 +776,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             if (subject.amend !== null) yield* subject.amend(state.current.review!, state.current.response as R, command.round);
             yield* publishDocument;
             return { kind: "Amended" };
+          case "AmendRecords":
+            // Issue #267: only a collecting subject collects, and only the work subject collects and amends its records.
+            if (subject.amendRecords === null) return yield* Effect.die(new Error(`${subject.heading} cannot amend the run's records`));
+            yield* subject.amendRecords(command.round, command.issues);
+            return { kind: "RecordsAmended" };
           case "ObserveFile":
             return { kind: "FileObserved", ...(yield* store.observeFile(id)) };
         }
