@@ -42,7 +42,9 @@ const WorkEffectRecord = Schema.NullOr(S.WorkEffect).pipe(Schema.withDecodingDef
 /** Issue #38: a position or a resolution of a round record, null where a record written before the field has none. */
 const PositionRecord = Schema.NullOr(S.Position).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
 const ResolutionRecord = Schema.NullOr(S.Resolution).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
-const IssueRecord = Schema.Struct({ id: S.IssueId, severity: S.Severity, location: Schema.String, problem: Schema.String, evidence: Schema.String, workEffect: WorkEffectRecord, position: PositionRecord });
+/** Issue #267: the scope of a correction of the code review, null where a record written before the field has none. */
+const ScopeRecord = Schema.NullOr(S.CorrectionScope).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
+const IssueRecord = Schema.Struct({ id: S.IssueId, severity: S.Severity, location: Schema.String, problem: Schema.String, evidence: Schema.String, workEffect: WorkEffectRecord, position: PositionRecord, correctionScope: ScopeRecord });
 export const ValidatedReviewRecord = Schema.Struct({ issues: Schema.Array(IssueRecord) });
 const DispositionRecord = Schema.Struct({
   id: S.IssueId,
@@ -54,6 +56,7 @@ const DispositionRecord = Schema.Struct({
   workEffect: WorkEffectRecord,
   position: PositionRecord,
   resolution: ResolutionRecord,
+  correctionScope: ScopeRecord,
 });
 const SelfCorrectionRecord = Schema.Struct({ id: S.IssueId, newAction: Schema.Literals(["accepted", "rejected", "plan_error"]), explanation: Schema.String, generated: Schema.Boolean, position: PositionRecord, resolution: ResolutionRecord });
 const NoteRecord = Schema.Struct({ id: S.IssueId, field: Schema.Literals(["duplicate_of", "reverses"]), named: Schema.String, reason: Schema.Literals(["unknown", "not_accepted"]) });

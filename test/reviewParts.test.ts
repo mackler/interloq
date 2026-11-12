@@ -5,6 +5,8 @@ import fc from "fast-check";
 import * as prompts from "../src/prompts.ts";
 import { partCollisionValidation } from "../src/round.ts";
 import type { Review, StepCheckRun } from "../src/schema.ts";
+import * as S from "../src/schema.ts";
+import { mergePartReviews } from "../src/review.ts";
 import { issue, TEST_ROOT, workExecution } from "./helpers.ts";
 
 // Issue #252, S2: the prompts of a code review's parts, their id forms, and the validation that keeps a cycle's new ids
@@ -100,5 +102,27 @@ test("S2 (property): a step's id form never equals a generated self-correction i
       return !form.startsWith(`W${phase}-S`);
     }),
     { numRuns: 300 },
+  );
+});
+
+// Issue #267: a logged id raised by several parts is records-only in the merged review only where every part said so.
+const scopedIssue = (id: string, scope: S.CorrectionScope): S.WorkIssue => ({ ...(issue(id) as S.EffectIssue), [S.CORRECTION_SCOPE_FIELD]: scope });
+
+test("issue #267: merging a logged id stated records by one part and work by another gives work", () => {
+  const merged = mergePartReviews(new Set(["A"]), [
+    { key: "step-S1", review: { issues: [scopedIssue("A", "records")] } },
+    { key: "whole", review: { issues: [scopedIssue("A", "work")] } },
+  ]);
+  assert.deepEqual(merged.issues.map((i) => [i.id, i[S.CORRECTION_SCOPE_FIELD]]), [["A", "work"]]);
+});
+
+test("issue #267 (property): the merged scope of a logged id is records iff every part stated records", () => {
+  fc.assert(
+    fc.property(fc.array(fc.constantFrom<S.CorrectionScope>("work", "records"), { minLength: 1, maxLength: 6 }), (scopes) => {
+      const merged = mergePartReviews(new Set(["A"]), scopes.map((scope, k) => ({ key: `part-${k}`, review: { issues: [scopedIssue("A", scope)] } })));
+      assert.equal(merged.issues.length, 1);
+      assert.equal(merged.issues[0]![S.CORRECTION_SCOPE_FIELD], scopes.every((s) => s === "records") ? "records" : "work");
+    }),
+    { numRuns: 200 },
   );
 });

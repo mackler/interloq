@@ -1,0 +1,52 @@
+// Issue #267: what both agents are told to state of where an accepted correction of the code review lands, and the
+// validation that keeps what they return, written and tested together (Rules for changes).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Result, Schema } from "effect";
+import * as prompts from "../src/prompts.ts";
+import { validateReview, validateRound } from "../src/round.ts";
+import * as S from "../src/schema.ts";
+import { TEST_ROOT, issue, workExecution } from "./helpers.ts";
+
+const SCOPES = S.CorrectionScope.literals;
+const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "the label", text: "the text" };
+const work = (round: number, thread: "continued" | "new", part: prompts.ReviewPart) => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, part, null);
+const context = { review: { issues: [] }, log: [], records: { changes: "", requirements: null, decisions: "" } };
+const respondText = prompts.workRespondPrompt(TEST_ROOT, 1, 1, context, workExecution, "t");
+
+test("both rules name the field and both scopes as the schema has them", () => {
+  assert.deepEqual([...SCOPES], ["work", "records"]);
+  for (const rule of [prompts.correctionScopeReviewRule, prompts.CORRECTION_SCOPE_RESPONSE_RULE]) {
+    assert.ok(rule.includes(S.CORRECTION_SCOPE_FIELD), rule);
+    for (const scope of SCOPES) assert.ok(rule.includes(`"${scope}"`), `${scope}: ${rule}`);
+  }
+});
+
+test("the code review's first round and a new thread carry the review rule for every part; the plan review does not", () => {
+  for (const part of [{ _tag: "Whole" } as const, step]) for (const text of [work(1, "continued", part), work(3, "new", part)]) assert.ok(text.includes(prompts.correctionScopeReviewRule));
+  assert.ok(!prompts.planReviewPrompt(TEST_ROOT, 1, 1, false, S.NO_STEP_CHECKS, "continued").includes(prompts.correctionScopeReviewRule));
+  assert.ok(!prompts.planRespondPrompt(TEST_ROOT, 1, 1, S.NO_STEP_CHECKS).includes(prompts.CORRECTION_SCOPE_RESPONSE_RULE));
+});
+
+test("the work response carries the response rule and states both cases, no longer that every correction waits for an execution phase", () => {
+  assert.ok(respondText.includes(prompts.CORRECTION_SCOPE_RESPONSE_RULE));
+  assert.ok(!respondText.includes("Every correction, including one that a self-correction calls for, is made in a later execution phase"));
+  assert.match(respondText, /amendment of the execution's report, without a new plan/);
+  assert.match(respondText, /later execution phase after the plan has been revised/);
+});
+
+test("the corrective prompt and its repair name the field", () => {
+  assert.ok(prompts.correctivePrompt(TEST_ROOT, "plan.json", 1, ["A"]).includes(S.CORRECTION_SCOPE_FIELD));
+  assert.ok(prompts.correctionRepairPrompt({ changedIds: ["A"], other: [] }, ["A"]).includes(S.CORRECTION_SCOPE_FIELD));
+});
+
+test("a reply with the field decodes through the work's schemas and keeps its scope through the validation", () => {
+  const decode = <T extends Schema.Top>(schema: T, value: unknown) => Schema.decodeUnknownSync(schema as unknown as Schema.Decoder<unknown>)(value) as T["Type"];
+  const review = decode(S.WorkReview, { issues: [{ ...issue("W1-R1-S1-1"), [S.WORK_EFFECT_FIELD]: { kind: "none" }, [S.CORRECTION_SCOPE_FIELD]: "records" }] });
+  const validated = validateReview(review);
+  assert.ok(Result.isSuccess(validated));
+  const response = decode(S.WorkResponse, { dispositions: [{ id: "W1-R1-S1-1", action: "partially_accepted", rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "m", resolution: null, [S.WORK_EFFECT_FIELD]: { kind: "none" }, [S.CORRECTION_SCOPE_FIELD]: "records" }], self_corrections: [], reviewer_feedback: "", questions_for_user: [] });
+  const round = validateRound(validated.success, response, [], 1, 1, "W");
+  assert.ok(Result.isSuccess(round));
+  assert.deepEqual([validated.success.issues[0]!.correctionScope, round.success.dispositions[0]!.correctionScope], ["records", "records"]);
+});

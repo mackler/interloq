@@ -26,6 +26,10 @@ const MarkedDisposition = Schema.Struct({ ...Disposition.fields, task_dispute: S
 const WorkEffect = Schema.Union([Schema.Struct({ kind: Schema.Literal("none") }), Schema.Struct({ kind: Schema.Literal("differs"), difference: Str })]);
 const EffectIssue = Schema.Struct({ ...Issue.fields, work_effect: WorkEffect });
 const EffectDisposition = Schema.Struct({ ...Disposition.fields, work_effect: WorkEffect });
+// Issue #267: the code review's issues and dispositions state where an accepted correction lands.
+const CorrectionScope = Schema.Literals(["work", "records"]);
+const WorkIssue = Schema.Struct({ ...EffectIssue.fields, correction_scope: CorrectionScope });
+const WorkDisposition = Schema.Struct({ ...EffectDisposition.fields, correction_scope: CorrectionScope });
 const SelfCorrection = Schema.Struct({ id: Str, new_action: Schema.Literals(["accepted", "rejected", "plan_error"]), explanation: Str, concern: Str, remedy: Str, resolution: Resolution });
 // Issue #36 (30 Sep 2026): a question's text is blocks and pieces, and its explanations a list the pieces refer to.
 const Piece = Schema.Struct({ text: Str, ref: Str, code: Schema.Boolean });
@@ -95,7 +99,8 @@ export const RECURSIVE = new Set(["decisionAnalysis", "decisionResponse", "decis
 export const protoSchemas: Record<string, Schema.Top> = {
   review: Schema.Struct({ issues: Schema.Array(Issue) }),
   effectReview: Schema.Struct({ issues: Schema.Array(EffectIssue) }),
-  workResponse: Schema.Struct(effectFields),
+  workReview: Schema.Struct({ issues: Schema.Array(WorkIssue) }),
+  workResponse: Schema.Struct({ ...effectFields, dispositions: Schema.Array(WorkDisposition) }),
   plannerResponse: Schema.Struct(plannerFields),
   planWrite: Schema.Struct({ questions_for_user: Schema.Array(UserQuestion) }),
   execReport: Schema.Struct({ status: Schema.Literals(["finished", "continuing", "needs_input", "blocked", "not_refined"]), summary: Str, question: Str, remaining_work: Str, checks: Schema.Array(Schema.Struct({ step: Str, command: Str, seconds: Schema.Finite, selection: Schema.Boolean, counts: Schema.NullOr(Schema.Struct({ passed: Schema.Int, failed: Schema.Int, skipped: Schema.Int })) })), test_first: Schema.Array(Schema.Struct({ step: Str, tests: Schema.Array(Schema.Struct({ test: Str, observed: Str })), refactor: Str })), missing: Str }),

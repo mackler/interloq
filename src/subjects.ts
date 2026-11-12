@@ -390,7 +390,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     leaveOnDecision: true,
     onUnchanged: null,
     disputesSettledBy: "noWorkEffect",
-    reviewSchema: S.EffectReview,
+    reviewSchema: S.WorkReview,
     // Issue #252 (requirements Q2): the whole work first, then each step recorded done; an execution that completed no
     // step is still reviewed by the whole-work request.
     reviewParts: Effect.gen(function* () {

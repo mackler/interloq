@@ -21,6 +21,7 @@ import { parseUnchangedAnswer } from "./input.ts";
 import { advance, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
+import { isWorkIssue } from "./workEffect.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
 import { compareJournaled, compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
@@ -81,7 +82,7 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    * work, the user otherwise (issue #183).
    */
   disputesSettledBy: DisputesSettledBy;
-  /** The schema of Codex's review (issue #183): S.EffectReview for the plan and the work, S.Review otherwise. */
+  /** The schema of Codex's review (issue #183): S.EffectReview for the plan, S.WorkReview for the work (issue #267), S.Review otherwise. */
   reviewSchema: ReviewSchema;
   /**
    * Issue #252 (requirements Q2): the parts of each cycle's review, one Codex request each, all at once, the whole part
@@ -116,6 +117,12 @@ const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], numbe
  * once, under its id: the first part's issue, at the highest severity any part gave it, with each later part's evidence
  * appended. New ids are unique across the parts by then (the collision repair turn).
  */
+/**
+ * Issue #267: the scope of a logged id raised by two parts, `records` only where both state it; nothing where the issues
+ * carry no scope (every review but the code review's).
+ */
+const mergedScope = (kept: Review["issues"][number], next: Review["issues"][number]): Partial<S.WorkIssue> =>
+  isWorkIssue(kept) && isWorkIssue(next) ? { [S.CORRECTION_SCOPE_FIELD]: kept[S.CORRECTION_SCOPE_FIELD] === "records" && next[S.CORRECTION_SCOPE_FIELD] === "records" ? "records" : "work" } : {};
 export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, parts: readonly Readonly<{ key: string; review: T }>[]): T => {
   const issues: T["issues"][number][] = [];
   for (const { key, review } of parts) {
@@ -126,7 +133,7 @@ export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, 
         continue;
       }
       const kept = issues[at]!;
-      issues[at] = { ...kept, severity: SEVERITY_RANK[i.severity] > SEVERITY_RANK[kept.severity] ? i.severity : kept.severity, evidence: `${kept.evidence}\nAlso raised by ${key}: ${i.evidence}` };
+      issues[at] = { ...kept, ...mergedScope(kept, i), severity: SEVERITY_RANK[i.severity] > SEVERITY_RANK[kept.severity] ? i.severity : kept.severity, evidence: `${kept.evidence}\nAlso raised by ${key}: ${i.evidence}` };
     }
   }
   return { ...parts[0]!.review, issues } as T;

@@ -20,3 +20,7 @@ export const changesNothing = (effects: S.WorkEffects): boolean => effects.revie
 export const isEffectIssue = Schema.is(S.EffectIssue);
 /** A disposition whose response carries the statement: only the plan's and the work's responses keep the field when decoded. */
 export const isEffectDisposition = Schema.is(S.EffectDisposition);
+/** Issue #267: an issue whose review carries the scope of its correction: only the code review keeps the field when decoded. */
+export const isWorkIssue = Schema.is(S.WorkIssue);
+/** Issue #267: a disposition whose response carries the scope: only the code review's response keeps the field when decoded. */
+export const isWorkDisposition = Schema.is(S.WorkDisposition);

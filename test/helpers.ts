@@ -783,7 +783,7 @@ export class ScriptedReviewer implements ReviewerShape {
 }
 
 /** A scripted issue; it states SCRIPTED_WORK_EFFECT (issue #183), which the plan's and the work's reviews require and every other drops. */
-export const issue = (id: string, problem = "p"): Review["issues"][number] => ({ id, severity: "major", location: "s", problem, evidence: "e", ...SCRIPTED_POSITION, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT }) as Review["issues"][number];
+export const issue = (id: string, problem = "p"): Review["issues"][number] => ({ id, severity: "major", location: "s", problem, evidence: "e", ...SCRIPTED_POSITION, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT, [S.CORRECTION_SCOPE_FIELD]: SCRIPTED_CORRECTION_SCOPE }) as Review["issues"][number];
 
 /** Issue #38: the scripted position, a concern apart from a remedy, of every scripted issue, disposition and self-correction. */
 export const SCRIPTED_POSITION = { concern: "scripted concern", remedy: "scripted remedy" } as const;
@@ -804,12 +804,17 @@ export const withPositions = (output: unknown): unknown => {
  * every pause a test expects is still asked. The plan's and the work's schemas require the field; every other drops it.
  */
 export const SCRIPTED_WORK_EFFECT = { kind: "differs", difference: "scripted" } as const;
+/**
+ * The default scope of a scripted correction of the code review (issue #267): `work`, so every existing scenario still
+ * re-plans after an accepted issue; a scenario states "records" explicitly. Every subject but the code review drops it.
+ */
+export const SCRIPTED_CORRECTION_SCOPE = "work" as const;
 /** A scripted issue given SCRIPTED_WORK_EFFECT where it states none: the plan's and the work's reviews require it, every other drops it. */
-export const withIssueEffect = (i: Review["issues"][number]): Review["issues"][number] => (S.WORK_EFFECT_FIELD in i ? i : ({ ...i, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT } as Review["issues"][number]));
+export const withIssueEffect = (i: Review["issues"][number]): Review["issues"][number] => ({ [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT, [S.CORRECTION_SCOPE_FIELD]: SCRIPTED_CORRECTION_SCOPE, ...i }) as Review["issues"][number];
 /** A scripted response with each disposition given SCRIPTED_WORK_EFFECT where it states none; any other output unchanged. */
 export const withWorkEffects = (output: unknown): unknown => {
   if (output === null || typeof output !== "object" || Array.isArray(output) || !("dispositions" in output) || !Array.isArray(output.dispositions)) return output;
-  return { ...output, dispositions: output.dispositions.map((d: unknown) => (d !== null && typeof d === "object" && !(S.WORK_EFFECT_FIELD in d) ? { ...d, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT } : d)) };
+  return { ...output, dispositions: output.dispositions.map((d: unknown) => (d !== null && typeof d === "object" ? { [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT, [S.CORRECTION_SCOPE_FIELD]: SCRIPTED_CORRECTION_SCOPE, ...d } : d)) };
 };
 /**
  * A scripted response given, where it states no correction_passages (issue #232), one entry with no passage per
@@ -841,8 +846,9 @@ export const respond = (
     [S.RESOLUTION_FIELD]: null,
     [TASK_DISPUTE_FIELD]: mark ?? false,
     [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT,
+    [S.CORRECTION_SCOPE_FIELD]: SCRIPTED_CORRECTION_SCOPE,
   }));
-  return { self_corrections: [], reviewer_feedback: "", questions_for_user: [], ...extra, dispositions: extra.dispositions?.map((d) => ({ ...NO_RESOLUTION, [TASK_DISPUTE_FIELD]: false, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT, ...d })) ?? marked };
+  return { self_corrections: [], reviewer_feedback: "", questions_for_user: [], ...extra, dispositions: extra.dispositions?.map((d) => ({ ...NO_RESOLUTION, [TASK_DISPUTE_FIELD]: false, [S.WORK_EFFECT_FIELD]: SCRIPTED_WORK_EFFECT, [S.CORRECTION_SCOPE_FIELD]: SCRIPTED_CORRECTION_SCOPE, ...d })) ?? marked };
 };
 /** Issue #47: a response to the requirements review, with Claude Code's classification of its accepted findings and the amended document. */
 export const requirementsRespond = (
@@ -862,7 +868,7 @@ export const unmarked = (dispositions: readonly S.Disposition[]): readonly S.Dis
     return S.WORK_EFFECT_FIELD in d ? { ...base, [S.WORK_EFFECT_FIELD]: d[S.WORK_EFFECT_FIELD] } : base;
   });
 /** A response whose dispositions carry the mark, which every subject's response accepts. */
-export type MarkedResponse = Omit<PlannerResponse, "dispositions"> & Readonly<{ dispositions: readonly (MarkedDisposition & Partial<Pick<S.EffectDisposition, typeof S.WORK_EFFECT_FIELD>>)[] }>;
+export type MarkedResponse = Omit<PlannerResponse, "dispositions"> & Readonly<{ dispositions: readonly (MarkedDisposition & Partial<Pick<S.WorkDisposition, typeof S.WORK_EFFECT_FIELD | typeof S.CORRECTION_SCOPE_FIELD>>)[] }>;
 
 export const finished: ExecOutcome = { status: "finished", summary: "done", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] };
 /** The execution a work response is given (issue #117): a finished report and a plan text of its own. */

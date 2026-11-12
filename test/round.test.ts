@@ -180,7 +180,7 @@ test("validateReview: a stated difference that is blank is RoundInvalid naming t
 });
 
 const effectDisposition = (id: string, action: S.Disposition["action"], effect: unknown) => ({ id, action, rationale: `rationale ${id}`, duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null, [S.WORK_EFFECT_FIELD]: effect });
-const workResponse = (dispositions: readonly unknown[]): PlannerResponse => decodeAs(S.WorkResponse, { dispositions, self_corrections: [], reviewer_feedback: "", questions_for_user: [] });
+const workResponse = (dispositions: readonly unknown[]): PlannerResponse => decodeAs(S.WorkResponse, { dispositions: dispositions.map((d) => ({ [S.CORRECTION_SCOPE_FIELD]: "work", ...(d as object) })), self_corrections: [], reviewer_feedback: "", questions_for_user: [] });
 
 test("validateRound: a disposition of the work's response that is not accepted gets its statement; an accepted one none", () => {
   const r = validated(review(issue("A"), issue("B"), issue("C")));
@@ -208,4 +208,24 @@ test("validateRound carries correction_passages into the validated round, [] whe
   const entries = [{ id: "A", passages: ["retry twice"] }];
   assert.deepEqual(ok(validateRound(r, { ...respond([["A", "accepted"]]), [S.CORRECTION_PASSAGES_FIELD]: entries } as PlannerResponse, [], 1, 1, "P")).correctionPassages, entries);
   assert.deepEqual(ok(validateRound(r, respond([["A", "accepted"]]), [], 1, 1, "P")).correctionPassages, []);
+});
+
+// ---- issue #267: where an accepted correction of the code review lands ------------------------------------------------
+
+const scoped = (id: string, scope: S.CorrectionScope) => ({ ...stated(id, NONE), [S.CORRECTION_SCOPE_FIELD]: scope });
+const scopedDisposition = (id: string, action: S.Disposition["action"], scope: S.CorrectionScope) => ({ ...effectDisposition(id, action, NONE), [S.CORRECTION_SCOPE_FIELD]: scope });
+
+test("issue #267: a work review's issues keep each stated scope; the plan's review gives none", () => {
+  const work = decodeAs(S.WorkReview, { issues: [scoped("A", "records"), scoped("B", "work")] });
+  assert.deepEqual(validated(work).issues.map((i) => [i.id, i.correctionScope]), [["A", "records"], ["B", "work"]]);
+  const plan = decodeAs(S.EffectReview, { issues: [scoped("A", "records")] });
+  assert.deepEqual(validated(plan).issues.map((i) => i.correctionScope), [null]);
+});
+
+test("issue #267: a work response's accepted dispositions keep their scope; a rejection's is null; the plan's response none", () => {
+  const r = validated(decodeAs(S.WorkReview, { issues: [scoped("A", "records"), scoped("B", "work"), scoped("C", "records")] }));
+  const response = decodeAs(S.WorkResponse, { dispositions: [scopedDisposition("A", "accepted", "records"), scopedDisposition("B", "partially_accepted", "work"), scopedDisposition("C", "rejected", "records")], self_corrections: [], reviewer_feedback: "", questions_for_user: [] });
+  assert.deepEqual(ok(validateRound(r, response, [], 1, 1, "W")).dispositions.map((d) => [d.id, d.correctionScope]), [["A", "records"], ["B", "work"], ["C", null]]);
+  const plan = decodeAs(S.PlanResponse, { dispositions: [scopedDisposition("A", "accepted", "records")], self_corrections: [], reviewer_feedback: "", questions_for_user: [], correction_passages: [], plan: { stages: [] } });
+  assert.deepEqual(ok(validateRound(validated(review(issue("A"))), plan, [], 1, 1, "P")).dispositions.map((d) => d.correctionScope), [null]);
 });

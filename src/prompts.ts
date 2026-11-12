@@ -8,7 +8,7 @@ import type { AbandonLabel, ChainEndReason, ChainEntry, ChainState, ParkNote, Sk
 import type { ChainSource } from "./chainQueue.ts";
 import type { ParkedEnding } from "./runEnding.ts";
 import type { CompletedWork, Ending, ItemReturn } from "./ending.ts";
-import { CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
+import { CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
 import type { ShownBlock } from "./pieces.ts";
 import type { ClarificationStage } from "./uiEvents.ts";
 import type { AttachedKind, PassNoun, PauseOrigin, QuestionOrigin } from "./question.ts";
@@ -1335,6 +1335,10 @@ export const workEffectReviewRule = (kind: "plan" | "work"): string => {
   return `Every issue has ${WORK_EFFECT_FIELD}: what would differ in ${work} if your position were adopted. Where something would differ, give { "kind": "differs", "difference": … }, naming the code, tests, files committed or delivered behavior that would differ; where nothing in ${work} would differ and the point concerns only what the review records, give { "kind": "none" }. A point you raise again, by its id or as a repetition under a new id, on which you and the planner both state that nothing in ${work} would differ, is not put to the user: the planner's disposition stands. So raise such a point again only where you name a difference.`;
 };
 /** Issue #183: Claude Code's rule on stating a disposition's effect on the work, in the plan's and the work's responses. */
+/** Issue #267: Codex's rule on stating where each issue's correction lands, in the code review. */
+export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: where its correction would land. Give "records" only where carrying out the correction would change nothing in the project, and only the execution's report (its summary, remaining work, checks or test-first record) would change. Give "work" otherwise, including a missing test, a check that was never run, or any file to change. Where in doubt, give "work". A correction you and the planner both state "records" is applied after this review by an amendment of the execution's report, without a new plan.`;
+/** Issue #267: Claude Code's rule on stating where each correction it accepts lands, in the code review's response. */
+export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: where the correction you accept would land. Give "records" only where carrying out the correction would change nothing in the project, and only the execution's report (its summary, remaining work, checks or test-first record) would change. Give "work" otherwise, including a missing test, a check that was never run, or any file to change. Where in doubt, give "work". It is ignored on a disposition that does not accept the issue. Your "records" must agree with the issue's for the correction to be applied by an amendment of the execution's report, without a new plan.`;
 export const WORK_EFFECT_RESPONSE_RULE = `Every disposition has ${WORK_EFFECT_FIELD}. On a disposition that does not accept the issue in full, state what would differ in the work (for the plan, in the work the plan would produce) if Codex's position were adopted, naming the code, tests, files committed or delivered behavior, as { "kind": "differs", "difference": … }, or give { "kind": "none" } where nothing would differ. On an accepted disposition it is ignored. A disagreement on which both you and Codex state that nothing in the work would differ is not put to the user, and your disposition stands; where either of you names a difference, the user decides, and his options name that difference. State a difference only where one exists: a stated difference stops the run to ask the user.`;
 
 export function planRespondPrompt(root: RunRoot, phase: number, round: number, checks: StepChecks): string {
@@ -1554,9 +1558,9 @@ const correctableIds = (ids: readonly string[]): string => ids.join(", ");
  */
 export function correctivePrompt(root: RunRoot, fileLabel: string, round: number, acceptedIds: readonly string[]): string {
   return `${runDir(root)}/${fileLabel} did not change during your response to the review of cycle ${round}, although you accepted ${correctableIds(acceptedIds)} in full or in part.
-Either apply the amendments you described, or change the action of those dispositions and give the reason in the rationale; where your response carries ${TASK_DISPUTE_FIELD} and the disagreement is about what the task requires, set it on them; where your response carries ${WORK_EFFECT_FIELD}, state it on each disposition you no longer accept in full; state ${CONCERN_FIELD}, ${REMEDY_FIELD} and ${RESOLUTION_FIELD}, as the rules of your response say, on each disposition you no longer accept in full.
+Either apply the amendments you described, or change the action of those dispositions and give the reason in the rationale; where your response carries ${TASK_DISPUTE_FIELD} and the disagreement is about what the task requires, set it on them; where your response carries ${WORK_EFFECT_FIELD}, state it on each disposition you no longer accept in full; where your response carries ${CORRECTION_SCOPE_FIELD}, state it on each disposition; state ${CONCERN_FIELD}, ${REMEDY_FIELD} and ${RESOLUTION_FIELD}, as the rules of your response say, on each disposition you no longer accept in full.
 Return the complete response again in the same form as before; where your response carries the plan, the question list or the analysis, return it whole, with the amendments applied.
-Only the action, the rationale, ${correctedFields()} and, where your response carries them, ${TASK_DISPUTE_FIELD} and ${WORK_EFFECT_FIELD} of ${correctableIds(acceptedIds)} may differ from your previous response. Return every other disposition, every duplicate_of and reverses, the self_corrections, the reviewer_feedback and the questions_for_user exactly as before.
+Only the action, the rationale, ${correctedFields()} and, where your response carries them, ${TASK_DISPUTE_FIELD}, ${WORK_EFFECT_FIELD} and ${CORRECTION_SCOPE_FIELD} of ${correctableIds(acceptedIds)} may differ from your previous response. Return every other disposition, every duplicate_of and reverses, the self_corrections, the reviewer_feedback and the questions_for_user exactly as before.
 Where your response carries ${CORRECTION_PASSAGES_FIELD}, it may differ too: give it as the file you now return requires, and keep every passage the log lists in ${KEPT_PASSAGES_FIELD} under the same rule as in your response.
 Do not modify any file.`;
 }
@@ -1571,7 +1575,7 @@ export function correctionInvalidText(changedIds: readonly string[], other: read
 /** The repair turn of a corrective reply that changed what it may not. */
 export function correctionRepairPrompt(error: Readonly<{ changedIds: readonly string[]; other: readonly string[] }>, acceptedIds: readonly string[]): string {
   return `Your structured output matched the schema, but the program cannot accept it: ${correctionInvalidText(error.changedIds, error.other)}.
-Only the action, the rationale, ${correctedFields()} and, where your response carries them, ${TASK_DISPUTE_FIELD} and ${WORK_EFFECT_FIELD} of ${correctableIds(acceptedIds)} may differ from your previous response; everything else must be returned exactly as before.
+Only the action, the rationale, ${correctedFields()} and, where your response carries them, ${TASK_DISPUTE_FIELD}, ${WORK_EFFECT_FIELD} and ${CORRECTION_SCOPE_FIELD} of ${correctableIds(acceptedIds)} may differ from your previous response; everything else must be returned exactly as before.
 Return the complete output again, corrected. Do not modify any file.`;
 }
 
@@ -2137,6 +2141,7 @@ function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix:
   const sinceText = sincePreviousText(root, phase, since);
   const shared = `${LIFECYCLE_CHECK}
 ${sinceText === "" ? "" : `${sinceText}\n`}${workEffectReviewRule("work")}
+${correctionScopeReviewRule}
 ${completenessDemand("work")}
 ${WORK_ACCEPTED_NOT_REPEATED}
 ${logRules(root, log, prefix, round, part)}`;
@@ -2205,9 +2210,10 @@ export function workRespondPrompt(root: RunRoot, phase: number, round: number, c
   const requirements = requirementsText === null ? "" : `\n\nThe requirements (${runDir(root)}/${pathOf({ kind: "requirements" })}):\n${requirementsText}`;
   return `${runDir(root)}/${pathOf({ kind: "review", subject: { work: phase }, round })} contains a review of the work done in the project (the diff in ${runDir(root)}/${pathOf({ kind: "changes", phase })}).
 You cannot use any tool in this response: the task, the review, the earlier entries of this work review's log, the diff, ${requirementsText === null ? "" : "the requirements, "}the user's decisions, the report of execution phase ${phase} and the plan with its steps' statuses are below. This response runs in a Claude Code session of its own, which has not seen the planning or the execution: it has only what is below. Answer with the final structured output only.
-${respondRules(root, "the correction will be made in a later execution phase after the plan has been revised; do not modify any file")}
+${respondRules(root, "a correction you and Codex both state \"records\" is applied after this review by an amendment of the execution's report, without a new plan, and every other correction is made in a later execution phase after the plan has been revised; do not modify any file")}
 ${WORK_EFFECT_RESPONSE_RULE}
-Every correction, including one that a self-correction calls for, is made in a later execution phase; state in the rationale what the correction requires.
+${CORRECTION_SCOPE_RESPONSE_RULE}
+A correction you and Codex both state "records" is applied after this review by an amendment of the execution's report, without a new plan; every other correction, including one that a self-correction calls for, is made in a later execution phase after the plan has been revised. Neither modifies any file now; state in the rationale what the correction requires.
 Do not modify any file.
 
 The task:

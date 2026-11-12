@@ -9,8 +9,8 @@ const id = (s: string) => s as IssueId;
 const round = (dispositions: [string, ValidatedRound["dispositions"][number]["action"]][], self: [string, "accepted" | "rejected" | "plan_error"][] = []): ValidatedRound => ({
   phase: 1,
   round: 1,
-  review: { issues: dispositions.map(([i]) => ({ id: id(i), severity: "major", location: "l", problem: "p", evidence: "e", workEffect: null, position: null })) },
-  dispositions: dispositions.map(([i, action]) => ({ id: id(i), action, rationale: "r", duplicateOf: null, reverses: null, taskDispute: false, workEffect: null, position: null, resolution: null })),
+  review: { issues: dispositions.map(([i]) => ({ id: id(i), severity: "major", location: "l", problem: "p", evidence: "e", workEffect: null, position: null, correctionScope: null })) },
+  dispositions: dispositions.map(([i, action]) => ({ id: id(i), action, rationale: "r", duplicateOf: null, reverses: null, taskDispute: false, workEffect: null, position: null, resolution: null, correctionScope: null })),
   selfCorrections: self.map(([i, newAction]) => ({ id: id(i), newAction, explanation: "x", generated: false, position: null, resolution: null })),
   notes: [],
   reviewerFeedback: "",

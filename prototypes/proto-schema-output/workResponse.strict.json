@@ -97,6 +97,13 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "correction_scope": {
+            "type": "string",
+            "enum": [
+              "work",
+              "records"
+            ]
           }
         },
         "required": [
@@ -108,7 +115,8 @@
           "concern",
           "remedy",
           "resolution",
-          "work_effect"
+          "work_effect",
+          "correction_scope"
         ],
         "additionalProperties": false
       }

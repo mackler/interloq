@@ -98,6 +98,24 @@ export const EffectIssue = Schema.Struct({ ...Issue.fields, [WORK_EFFECT_FIELD]:
 export const EffectReview = Schema.Struct({ issues: Schema.Array(EffectIssue) });
 /** A disposition of the plan's or the work's response, with Claude Code's statement of the effect (issue #183); ignored on `accepted`. */
 export const EffectDisposition = Schema.Struct({ ...Disposition.fields, [WORK_EFFECT_FIELD]: WorkEffectReply });
+/**
+ * The name of each agent's statement of where an accepted correction of the code review lands (issue #267), the one
+ * source of it for the schemas, the prompts and the tests.
+ */
+export const CORRECTION_SCOPE_FIELD = "correction_scope";
+/**
+ * Where a correction of the code review lands (issue #267): `work`, the project (code, tests, documentation, the commit),
+ * or `records`, only the run's records of the execution (its report's summary, remaining work, checks or test-first
+ * record). recordsOnly of src/correctionScope.ts requires both agents to state `records`.
+ */
+export const CorrectionScope = Schema.Literals(["work", "records"]);
+export type CorrectionScope = typeof CorrectionScope.Type;
+/** An issue of the code review (issue #267): the effect issue with Codex's statement of where its correction lands. */
+export const WorkIssue = Schema.Struct({ ...EffectIssue.fields, [CORRECTION_SCOPE_FIELD]: CorrectionScope });
+/** The code review (issue #267): every issue states its effect on the work and its correction's scope. */
+export const WorkReview = Schema.Struct({ issues: Schema.Array(WorkIssue) });
+/** A disposition of the code review's response (issue #267): the effect disposition with Claude Code's scope; ignored unless accepted. */
+export const WorkDisposition = Schema.Struct({ ...EffectDisposition.fields, [CORRECTION_SCOPE_FIELD]: CorrectionScope });
 /** A text with a character other than whitespace: the difference of a stated effect (issue #183). */
 export const EffectText = Schema.String.check(Schema.isPattern(/\S/u)).pipe(Schema.brand("EffectText"));
 export type EffectText = typeof EffectText.Type;
@@ -230,8 +248,8 @@ export const PlannerResponse = Schema.Struct(plannerResponseFields);
 
 /** The fields of a response whose dispositions state their effect on the work (issue #183): the plan and the work. */
 const effectResponseFields = { ...plannerResponseFields, dispositions: Schema.Array(EffectDisposition) };
-/** Claude Code's response to a review of the work (issue #183). */
-export const WorkResponse = Schema.Struct(effectResponseFields);
+/** Claude Code's response to a review of the work (issue #183), each disposition stating its correction's scope (issue #267). */
+export const WorkResponse = Schema.Struct({ ...effectResponseFields, dispositions: Schema.Array(WorkDisposition) });
 
 /** The fields of a response whose dispositions carry Claude Code's mark (issue #156): the question list and the terms. */
 const markedResponseFields = { ...plannerResponseFields, dispositions: Schema.Array(MarkedDisposition) };
@@ -944,6 +962,9 @@ export type MarkedDisposition = typeof MarkedDisposition.Type;
 export type EffectIssue = typeof EffectIssue.Type;
 export type EffectReview = typeof EffectReview.Type;
 export type EffectDisposition = typeof EffectDisposition.Type;
+export type WorkIssue = typeof WorkIssue.Type;
+export type WorkReview = typeof WorkReview.Type;
+export type WorkDisposition = typeof WorkDisposition.Type;
 export type SelfCorrection = typeof SelfCorrection.Type;
 export type UserQuestion = typeof UserQuestion.Type;
 export type Piece = typeof Piece.Type;

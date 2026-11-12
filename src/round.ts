@@ -9,13 +9,13 @@ import type { Validation } from "./review.ts";
 import type { Action, LogEntry, PlannerResponse, Review, UserQuestion, WorkEffect } from "./schema.ts";
 
 import * as S from "./schema.ts";
-import { isEffectDisposition, isEffectIssue, workEffectOf } from "./workEffect.ts";
+import { isEffectDisposition, isEffectIssue, isWorkDisposition, isWorkIssue, workEffectOf } from "./workEffect.ts";
 import { positionOf, resolutionOf } from "./resolution.ts";
 import type { IssueId } from "./schema.ts";
 export type { IssueId };
 
 /** `workEffect` (issue #183): Codex's statement of the issue's effect on the work, null where the review carries none. */
-export type ValidatedIssue = Readonly<{ id: IssueId; severity: Review["issues"][number]["severity"]; location: string; problem: string; evidence: string; workEffect: WorkEffect | null; position: S.Position | null }>;
+export type ValidatedIssue = Readonly<{ id: IssueId; severity: Review["issues"][number]["severity"]; location: string; problem: string; evidence: string; workEffect: WorkEffect | null; position: S.Position | null; correctionScope: S.CorrectionScope | null }>;
 export type ValidatedReview = Readonly<{ issues: readonly ValidatedIssue[] }>;
 
 /** A reference that decision Q3 dropped: what the response named, in which field, and why it was dropped. */
@@ -42,6 +42,8 @@ export type ValidatedDisposition = Readonly<{
   /** Issue #38: Claude Code's position, null exactly where carriesPosition is false, and its resolution or null. */
   position: S.Position | null;
   resolution: S.Resolution | null;
+  /** Issue #267: Claude Code's scope of the correction, null where the response carries none and on a disposition not accepting. */
+  correctionScope: S.CorrectionScope | null;
 }>;
 export type ValidatedSelfCorrection = Readonly<{ id: IssueId; newAction: "accepted" | "rejected" | "plan_error"; explanation: string; generated: boolean; position: S.Position | null; resolution: S.Resolution | null }>;
 export type ValidatedRound = Readonly<{
@@ -78,6 +80,8 @@ const statedOf = (reply: S.Issue | S.Disposition): Stated => {
   return Result.isSuccess(effect) ? { kind: "stated", effect: effect.success } : { kind: "blank" };
 };
 const effectOf = (stated: Stated): WorkEffect | null => (stated.kind === "stated" ? stated.effect : null);
+/** Issue #267: a reply's scope of its correction, null where its schema lacks the field (every subject but the code review). */
+const scopeOf = (reply: S.Issue | S.Disposition): S.CorrectionScope | null => (isWorkIssue(reply) || isWorkDisposition(reply) ? reply[S.CORRECTION_SCOPE_FIELD] : null);
 
 /**
  * Issue #38: where a reply carries a position (concern and remedy), the one statement of the rule: wherever it gives a
@@ -108,7 +112,7 @@ export const validateReview = (review: Review): Result.Result<ValidatedReview, R
   return Result.succeed({
     issues: review.issues.map((i, k) => {
       const position = positions[k];
-      return { id: i.id as IssueId, severity: i.severity, location: i.location, problem: i.problem, evidence: i.evidence, workEffect: effectOf(stated[k]), position: Result.isSuccess(position) ? position.success : null };
+      return { id: i.id as IssueId, severity: i.severity, location: i.location, problem: i.problem, evidence: i.evidence, workEffect: effectOf(stated[k]), position: Result.isSuccess(position) ? position.success : null, correctionScope: scopeOf(i) };
     }),
   });
 };
@@ -166,6 +170,8 @@ export const validateRound = (review: ValidatedReview, response: PlannerResponse
       taskDispute: taskDisputeOf(d),
       workEffect: effectOf(stated[k]),
       ...positionedOr(positioned[k]),
+      // The scope means nothing on a disposition that does not accept the issue, as workEffect means nothing on `accepted`.
+      correctionScope: ACCEPTED.has(d.action) ? scopeOf(d) : null,
     };
   });
 

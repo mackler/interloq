@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createHash } from "node:crypto";
 import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
 import { describe, FileSystemError, GitError } from "./errors.ts";
-import { EffectReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
+import { WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
 import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
@@ -656,7 +656,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
             }).sort((a, b) => a - b);
             const findings = new Map<string, string>();
             for (const round of files) {
-              const decoded = yield* decodedOrNull(at({ kind: "review", subject: { work: review }, round }), EffectReview);
+              const decoded = yield* decodedOrNull(at({ kind: "review", subject: { work: review }, round }), WorkReview);
               for (const i of decoded?.issues ?? []) if (!findings.has(i.id)) findings.set(i.id, i.location);
             }
             records.push({ review, diff: yield* readText(diffFile), findings: [...findings].map(([id, location]) => ({ id, location })) });

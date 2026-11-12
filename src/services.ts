@@ -165,7 +165,7 @@ export class Planner extends Context.Service<Planner, PlannerShape>()("plan-revi
  */
 export type ReviewReply = Readonly<{ text: string; inputTokens: number | null }>;
 /** The output schema of a review turn (issue #183): the plan's and the work's reviews state each issue's effect on the work. */
-export type ReviewSchema = typeof SchemaModule.Review | typeof SchemaModule.EffectReview;
+export type ReviewSchema = typeof SchemaModule.Review | typeof SchemaModule.EffectReview | typeof SchemaModule.WorkReview;
 export interface ReviewSession {
   /** One review turn. Returns the reply with the turn's input tokens; the caller decodes the text. */
   review(prompt: string, schema: ReviewSchema): Effect.Effect<ReviewReply, ReviewerError | TransportFault | UsageLimited | CodexThreadNotResumable>;
