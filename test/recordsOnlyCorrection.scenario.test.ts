@@ -28,9 +28,10 @@ const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition
 const response = (...dispositions: readonly never[]) => ({ output: respond([], { dispositions }) });
 const amendment = (...ids: readonly string[]) => ({ output: { amendments: ids.map((id) => ({ id, text: AMENDED })) } });
 const collected = (id: string, round: number, scope: S.CorrectionScope = "records"): CollectedIssue => ({ id: id as IssueId, round, scope });
-const runProgram = (options: TestOptions) => {
+/** The program over the scripted wiring; aborting `stop` interrupts it, so a case that ends or times out leaves nothing running (W2-R1-S9-3). */
+const runProgram = (options: TestOptions, stop?: AbortSignal) => {
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fakeTrackerOf([scriptedItem]), config, suite: [passed, passed, passed, passed], execs: [report, finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}], ...options });
-  return { probe, code: Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring))) };
+  return { probe, code: Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)), stop === undefined ? undefined : { signal: stop }) };
 };
 const phasesBegun = (notified: readonly { _tag: string }[]) => notified.flatMap((e) => (e._tag === "PhaseBegan" ? [(e as unknown as { phase: { kind: string } }).phase.kind] : []));
 
@@ -135,12 +136,54 @@ const withdrawalScript = (answers: TestOptions["answers"], after: readonly never
   partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, ...Array.from({ length: laterReviews }, () => ({ issues: [] }))] },
   answers,
 });
-/** A promise that fails the test after `ms`, so a regression fails instead of hanging. */
-const within = <A>(promise: Promise<A>, ms: number, what: string): Promise<A> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms: ${what}`)), ms)));
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-};
+/**
+ * Settles with the first defined value `check` gives, checked every 20 ms; rejects naming `what` when `ms` has passed or
+ * `stop` aborts. It clears its timer and its listener on every exit, so it schedules nothing after it settles (W2-R1-S9-3).
+ */
+const pollUntil = <A>(check: () => A | undefined | Promise<A | undefined>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+  new Promise<A>((resolve, reject) => {
+    const deadline = Date.now() + ms;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop.removeEventListener("abort", onAbort);
+      settle();
+    };
+    const onAbort = (): void => end(() => reject(new Error(`stopped before ${what}`)));
+    const tick = async (): Promise<void> => {
+      let value: A | undefined;
+      try { value = await check(); } catch (e) { end(() => reject(e)); return; }
+      if (settled) return;
+      if (value !== undefined) end(() => resolve(value));
+      else if (Date.now() >= deadline) end(() => reject(new Error(`timed out after ${ms} ms: ${what}`)));
+      else timer = setTimeout(() => void tick(), 20);
+    };
+    if (stop.aborted) { onAbort(); return; }
+    stop.addEventListener("abort", onAbort, { once: true });
+    void tick();
+  });
+/** `promise`, or a rejection naming `what` after `ms` or when `stop` aborts; its timer is cleared as soon as either side settles. */
+const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+  new Promise<A>((resolve, reject) => {
+    let settled = false;
+    const end = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop.removeEventListener("abort", onAbort);
+      settle();
+    };
+    const onAbort = (): void => end(() => reject(new Error(`stopped before ${what}`)));
+    const timer = setTimeout(() => end(() => reject(new Error(`timed out after ${ms} ms: ${what}`))), ms);
+    if (stop.aborted) { onAbort(); return; }
+    stop.addEventListener("abort", onAbort, { once: true });
+    promise.then((a) => end(() => resolve(a)), (e: unknown) => end(() => reject(e)));
+  });
+const workLoopFinished = (probe: { ui: { notified: readonly { _tag: string }[] } } | null): true | undefined =>
+  (probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify((e as { subject?: unknown }).subject) === JSON.stringify({ work: 1 })) ? true : undefined;
 const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
 
 test("case 6, a withdrawal answered for Claude Code's position: no amendment, the withdrawn line, one planning and one execution phase", async () => {
@@ -164,30 +207,33 @@ test("case 7, the withdrawal answered for Codex's position at the final boundary
 });
 
 test("case 8, the withdrawal unanswered when the loop ends and answered for Codex's position after it: no amendment naming the id, and the run revises", async () => {
-  // The late answer waits for the work review's LoopFinished, a signal independent of the withdrawn line under test, and
-  // every wait is bounded, so a run that never ends the loop fails promptly instead of holding the suite gate (W2-R1-S9-3).
+  // The late answer waits for the work review's LoopFinished, a signal independent of the withdrawn line under test. Every
+  // wait is bounded and the case's controller stops the polls and the program when it ends, so a run that never ends the
+  // loop fails promptly and leaves nothing running (W2-R1-S9-3).
+  const stop = new AbortController();
   const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
   const failures: unknown[] = [];
-  const loopFinished = async (): Promise<void> => {
-    const finished = (): boolean => (ref.probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify(e.subject) === JSON.stringify({ work: 1 }));
-    while (!finished()) await new Promise((r) => setTimeout(r, 20));
-  };
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
-  const script = withdrawalScript([{ beside: "1", when: async () => { try { await within(loopFinished(), 120_000, "the work review's LoopFinished"); } catch (e) { failures.push(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
-  const gate = async (): Promise<void> => {
-    try { await within(given, 120_000, "the late answer"); } catch (e) { failures.push(e); }
-    await new Promise((r) => setTimeout(r, 200));
-  };
-  const { probe, code } = runProgram({ ...script, suite: [{ gate, result: passed }, passed, passed, passed, passed, passed] });
-  ref.probe = probe;
-  const ended = await within(code, 240_000, "the run's end").catch(() => -1);
-  assert.deepEqual(failures.map(String), []);
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), "the withdrawn line");
-  assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report") && p.includes(ID)), "no amendment call names the id");
-  assert.equal(ended, 0);
-  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json") || !read(probe.dir, "execution-1/report-amendment.json").includes(ID), "no amendment names the id");
-  assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+  try {
+    const script = withdrawalScript([{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failures.push(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
+    const gate = async (): Promise<void> => {
+      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failures.push(e); }
+      await new Promise((r) => setTimeout(r, 200));
+    };
+    const { probe, code } = runProgram({ ...script, suite: [{ gate, result: passed }, passed, passed, passed, passed, passed] }, stop.signal);
+    ref.probe = probe;
+    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch(() => -1);
+    assert.deepEqual(failures.map(String), []);
+    assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), "the withdrawn line");
+    assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report") && p.includes(ID)), "no amendment call names the id");
+    assert.equal(ended, 0);
+    assert.ok(!exists(probe.dir, "execution-1/report-amendment.json") || !read(probe.dir, "execution-1/report-amendment.json").includes(ID), "no amendment names the id");
+    assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+  } finally {
+    stop.abort();
+    answered();
+  }
 });
 
 // Issue #267, S10 (W1-R1-S3-1, W1-R1-S3-2): the amendment call reads the report through the Store and every entry of each id.
@@ -232,92 +278,102 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
 // Issue #267, S17 (W2-R1-S9-1): a withdrawal whose question opens in a cycle before the final review, answered there.
 
 test("case 13, a withdrawal answered for Claude Code's position in cycle 3, before the final review: recorded before cycle 4, the other correction amended", async () => {
-  const B = "W1-R3-S1-1";
-  const atCycle4: { log: string | null } = { log: null };
-  const ref: { dir: () => string | null } = { dir: () => null };
-  const { probe, code } = runProgram({
-    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
-    // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
-    reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log = dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
-    answers: [{ beside: "2" }],
-  });
-  ref.dir = () => probe.dir;
-  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
-  assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
-  assert.ok(atCycle4.log !== null, "cycle 4's review was called");
-  const userEntries = (JSON.parse(atCycle4.log!).entries as { source: string; id: string }[]).filter((e) => e.source === "user" && e.id === ID);
-  assert.equal(userEntries.length, 1, "the developer's decision on the withdrawn id is in the log before cycle 4's review");
-  const amended = JSON.parse(read(probe.dir, "execution-1/report-amendment.json"));
-  assert.deepEqual(amended.amendments, [{ id: B, round: 3, text: AMENDED }]);
-  assert.ok(!JSON.stringify(amended).includes(ID));
-  const conversation = read(probe.dir, "conversation.md");
-  assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), conversation.slice(-2000));
-  assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 4, [collected(B, 3)])), conversation.slice(-2000));
-  assert.ok(!exists(probe.dir, "planning-2"));
-  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  const stop = new AbortController();
+  try {
+    const B = "W1-R3-S1-1";
+    const atCycle4: { log: string | null } = { log: null };
+    const ref: { dir: () => string | null } = { dir: () => null };
+    const { probe, code } = runProgram({
+      steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
+      // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
+      reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log = dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
+      answers: [{ beside: "2" }],
+    }, stop.signal);
+    ref.dir = () => probe.dir;
+    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+    assert.ok(atCycle4.log !== null, "cycle 4's review was called");
+    const userEntries = (JSON.parse(atCycle4.log!).entries as { source: string; id: string }[]).filter((e) => e.source === "user" && e.id === ID);
+    assert.equal(userEntries.length, 1, "the developer's decision on the withdrawn id is in the log before cycle 4's review");
+    const amended = JSON.parse(read(probe.dir, "execution-1/report-amendment.json"));
+    assert.deepEqual(amended.amendments, [{ id: B, round: 3, text: AMENDED }]);
+    assert.ok(!JSON.stringify(amended).includes(ID));
+    const conversation = read(probe.dir, "conversation.md");
+    assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), conversation.slice(-2000));
+    assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 4, [collected(B, 3)])), conversation.slice(-2000));
+    assert.ok(!exists(probe.dir, "planning-2"));
+    assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  } finally {
+    stop.abort();
+  }
 });
 
 // Issue #267, S20 (W2-R2-S9-1): while the amendment is written, the loop's own questions take no answer; a dispute in the
 // run's registry keeps its acceptance after the loop.
 test("case 11, an answer to the review's idle question given while the amendment is written is refused, and the run ends 0 with one planning and one execution phase", async () => {
+  const stop = new AbortController();
   const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
   const failures: unknown[] = [];
   let inFlight: () => void = () => {};
   const amending = new Promise<void>((r) => (inFlight = r));
-  const taken = async (): Promise<void> => {
-    while (!(ref.probe?.ui.takes ?? []).some((t) => t.text === "1")) await new Promise((r) => setTimeout(r, 20));
-  };
-  const gate = async (): Promise<void> => {
+  try {
+    const gate = async (): Promise<void> => {
+      inFlight();
+      try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failures.push(e); }
+    };
+    const { probe, code } = runProgram({
+      config: { ...config, maxIdleRounds: 1 },
+      steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }],
+      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }] },
+      answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch((e: unknown) => void failures.push(e)) }],
+    }, stop.signal);
+    ref.probe = probe;
+    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    assert.deepEqual(failures.map(String), []);
+    assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["refused"], "the late answer is refused");
+    assert.equal(ended, 0);
+    const conversation = read(probe.dir, "conversation.md");
+    assert.ok(!conversation.includes("**User decision**"), conversation.slice(-2000));
+    assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
+    assert.ok(!exists(probe.dir, "planning-2"));
+    assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  } finally {
+    stop.abort();
     inFlight();
-    try { await within(taken(), 60_000, "the idle answer's take"); } catch (e) { failures.push(e); }
-  };
-  const { probe, code } = runProgram({
-    config: { ...config, maxIdleRounds: 1 },
-    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }],
-    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }] },
-    answers: [{ beside: "1", when: () => within(amending, 120_000, "the amendment call").catch((e: unknown) => void failures.push(e)) }],
-  });
-  ref.probe = probe;
-  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
-  assert.deepEqual(failures.map(String), []);
-  assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["refused"], "the late answer is refused");
-  assert.equal(ended, 0);
-  const conversation = read(probe.dir, "conversation.md");
-  assert.ok(!conversation.includes("**User decision**"), conversation.slice(-2000));
-  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
-  assert.ok(!exists(probe.dir, "planning-2"));
-  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  }
 });
 
 test("case 12, a dispute in the run's registry, unanswered when the loop amends and ends, answered after it for Codex's position: the run revises", async () => {
   const B = "W1-R1-S1-2";
+  const stop = new AbortController();
   const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
   const failures: unknown[] = [];
-  const loopFinished = async (): Promise<void> => {
-    const finished = (): boolean => (ref.probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify(e.subject) === JSON.stringify({ work: 1 }));
-    while (!finished()) await new Promise((r) => setTimeout(r, 20));
-  };
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
-  const gate = async (): Promise<void> => {
-    try { await within(given, 120_000, "the late answer"); } catch (e) { failures.push(e); }
-    await new Promise((r) => setTimeout(r, 200));
-  };
-  const { probe, code } = runProgram({
-    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
-    reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }] },
-    answers: [{ beside: "1", when: async () => { try { await within(loopFinished(), 120_000, "the work review's LoopFinished"); } catch (e) { failures.push(e); } finally { answered(); } } }],
-    suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
-  });
-  ref.probe = probe;
-  const ended = await within(code, 240_000, "the run's end").catch((e: unknown) => e);
-  assert.deepEqual(failures.map(String), []);
-  assert.ok(exists(probe.dir, "execution-1/report-amendment.json"), read(probe.dir, "conversation.md").slice(-5000));
-  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: B, round: 1, text: AMENDED }], "the loop amended the correction still standing");
-  assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
-  assert.ok(probe.ui.takes.some((t) => t.text === "1" && t.taken === "kept"), "the dispute's answer is kept after the loop");
-  assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+  try {
+    const gate = async (): Promise<void> => {
+      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failures.push(e); }
+      await new Promise((r) => setTimeout(r, 200));
+    };
+    const { probe, code } = runProgram({
+      steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
+      reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+      answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failures.push(e); } finally { answered(); } } }],
+      suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
+    }, stop.signal);
+    ref.probe = probe;
+    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    assert.deepEqual(failures.map(String), []);
+    assert.ok(exists(probe.dir, "execution-1/report-amendment.json"), read(probe.dir, "conversation.md").slice(-5000));
+    assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: B, round: 1, text: AMENDED }], "the loop amended the correction still standing");
+    assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+    assert.ok(probe.ui.takes.some((t) => t.text === "1" && t.taken === "kept"), "the dispute's answer is kept after the loop");
+    assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+  } finally {
+    stop.abort();
+    answered();
+  }
 });
