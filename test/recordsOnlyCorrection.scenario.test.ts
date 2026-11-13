@@ -185,6 +185,11 @@ const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSi
     stop.addEventListener("abort", onAbort, { once: true });
     promise.then((a) => end(() => resolve(a)), (e: unknown) => end(() => reject(e)));
   });
+/** The handler of an inner wait's failure: it records the error and stops the program at once, so the case reports it promptly (W2-R1-S9-3). */
+const failAndStop = (failures: unknown[], stop: AbortController) => (e: unknown): void => {
+  failures.push(e);
+  stop.abort();
+};
 const workLoopFinished = (probe: { ui: { notified: readonly { _tag: string }[] } } | null): true | undefined =>
   (probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify((e as { subject?: unknown }).subject) === JSON.stringify({ work: 1 })) ? true : undefined;
 /** Whether a presented question's origin is the disputed self-correction pause of `id`, the withdrawal's question. */
@@ -231,9 +236,9 @@ test("case 8, the withdrawal unanswered when the loop ends and answered for Code
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
   try {
-    const script = withdrawalScript([{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failures.push(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
+    const script = withdrawalScript([{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
     const gate = async (): Promise<void> => {
-      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failures.push(e); }
+      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
       await new Promise((r) => setTimeout(r, 200));
     };
     const { probe, code } = runProgram({ ...script, suite: [{ gate, result: passed }, passed, passed, passed, passed, passed] }, stop.signal);
@@ -319,8 +324,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
       try {
         await (gated.wait = pollUntil(withdrawalPresented, 120_000, "the presentation of the withdrawal question", stop.signal));
       } catch (e) {
-        failures.push(e);
-        stop.abort();
+        failAndStop(failures, stop)(e);
         throw e;
       }
     };
@@ -372,14 +376,14 @@ test("case 11, an answer to the review's idle question given while the amendment
   try {
     const gate = async (): Promise<void> => {
       inFlight();
-      try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failures.push(e); }
+      try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
     };
     const { probe, code } = runProgram({
       config: { ...config, maxIdleRounds: 1 },
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }],
       reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
       partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }] },
-      answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch((e: unknown) => void failures.push(e)) }],
+      answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
     }, stop.signal);
     ref.probe = probe;
     const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
@@ -406,14 +410,14 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
   const given = new Promise<void>((r) => (answered = r));
   try {
     const gate = async (): Promise<void> => {
-      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failures.push(e); }
+      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
       await new Promise((r) => setTimeout(r, 200));
     };
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
       reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
       partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }] },
-      answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failures.push(e); } finally { answered(); } } }],
+      answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
     ref.probe = probe;
