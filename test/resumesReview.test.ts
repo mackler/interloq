@@ -44,7 +44,7 @@ const RESUMES = {
 const issueIdOf = Schema.decodeUnknownSync(S.IssueId);
 const besideKeyOf = Brand.nominal<BesideKey>();
 
-/** A command of each kind, its payload complete as the state machine's types admit, the generated values in the fields that vary. */
+/** A command of each kind, its payload complete to the extent the state machine's types admit, the generated values in the fields that vary. */
 const build = (kind: Kind, p: Payload): ReviewCommand => {
   const ids = p.ids.map((id) => issueIdOf(id));
   const key = besideKeyOf(`work-review-1/1/R${p.round}/${p.text}`);
@@ -77,7 +77,8 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
   }
 };
 const payload: fc.Arbitrary<Payload> = fc.record({ round: fc.integer({ min: 1, max: 20 }), attempt: fc.integer({ min: 1, max: 3 }), text: fc.string(), ids: fc.array(fc.string({ minLength: 1 }), { maxLength: 3 }) });
-const kinds = Object.keys(RESUMES) as Kind[];
+const isKind = (key: string): key is Kind => Object.hasOwn(RESUMES, key);
+const kinds = Object.keys(RESUMES).filter(isKind);
 
 test("resumesReview: an amendment of the records, a finish and a halt end the loop; a review, a response and an application of decisions resume it", () => {
   const p: Payload = { round: 3, attempt: 1, text: "t", ids: ["W1-R1-S1-1"] };
