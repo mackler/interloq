@@ -192,23 +192,33 @@ const isWithdrawalOf = (origin: QuestionOrigin, id: string): boolean => origin.k
 const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
 
 test("case 6, a withdrawal answered for Claude Code's position: no amendment, the withdrawn line, one planning and one execution phase", async () => {
-  // The amendment reply is scripted so that a defective run writes the amendment rather than halting for want of a step.
-  const { probe, code } = runProgram(withdrawalScript([{ beside: "2" }], [amendment(ID) as never]));
-  assert.equal(await code, 0);
-  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"), "no amendment");
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])));
-  assert.ok(!exists(probe.dir, "planning-2"));
-  assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  const stop = new AbortController();
+  try {
+    // The amendment reply is scripted so that a defective run writes the amendment rather than halting for want of a step.
+    const { probe, code } = runProgram(withdrawalScript([{ beside: "2" }], [amendment(ID) as never]), stop.signal);
+    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"), "no amendment");
+    assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])));
+    assert.ok(!exists(probe.dir, "planning-2"));
+    assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+  } finally {
+    stop.abort();
+  }
 });
 
 test("case 7, the withdrawal answered for Codex's position at the final boundary: no amendment call, a planning phase 2", async () => {
-  const { probe, code } = runProgram(withdrawalScript([{ beside: "1" }], [{ output: noQuestions } as never], 3));
-  // A defective run dies at a planning step it was not scripted for; the amendment's assertion comes first.
-  const ended = await code.catch(() => -1);
-  assert.ok(!amendmentAsked(probe), "no amendment call");
-  assert.equal(ended, 0);
-  assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"));
-  assert.ok(exists(probe.dir, "planning-2"));
+  const stop = new AbortController();
+  try {
+    const { probe, code } = runProgram(withdrawalScript([{ beside: "1" }], [{ output: noQuestions } as never], 3), stop.signal);
+    // A defective run dies at a planning step it was not scripted for; the amendment's assertion comes first.
+    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch(() => -1);
+    assert.ok(!amendmentAsked(probe), "no amendment call");
+    assert.equal(ended, 0);
+    assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"));
+    assert.ok(exists(probe.dir, "planning-2"));
+  } finally {
+    stop.abort();
+  }
 });
 
 test("case 8, the withdrawal unanswered when the loop ends and answered for Codex's position after it: no amendment naming the id, and the run revises", async () => {
@@ -245,39 +255,49 @@ test("case 8, the withdrawal unanswered when the loop ends and answered for Code
 const amendmentPrompts = (probe: ReturnType<typeof runProgram>["probe"]): readonly string[] => [...probe.planner.history.values()].flat().filter((p) => p.includes("by an amendment of that report"));
 
 test("case 9, the amendment call reads the report the Store loads, not the one the execution phase held", async () => {
-  const MARKER = "MARKER-OF-THE-SAVED-REPORT";
-  const { probe, code } = runProgram({
-    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
-    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
-    store: (store) => ({ ...store, loadExecution: (phase: number) => Effect.map(store.loadExecution(phase), (o) => ({ ...o, summary: `${o.summary} ${MARKER}` })) }),
-  });
-  assert.equal(await code, 0);
-  const [prompt] = amendmentPrompts(probe);
-  assert.ok(prompt?.includes(MARKER), "the prompt carries the report as the Store loads it");
+  const stop = new AbortController();
+  try {
+    const MARKER = "MARKER-OF-THE-SAVED-REPORT";
+    const { probe, code } = runProgram({
+      steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
+      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+      store: (store) => ({ ...store, loadExecution: (phase: number) => Effect.map(store.loadExecution(phase), (o) => ({ ...o, summary: `${o.summary} ${MARKER}` })) }),
+    }, stop.signal);
+    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    const [prompt] = amendmentPrompts(probe);
+    assert.ok(prompt?.includes(MARKER), "the prompt carries the report as the Store loads it");
+  } finally {
+    stop.abort();
+  }
 });
 
 test("case 10, an id accepted in part in cycle 1, raised again and rejected in cycle 2: the prompt carries both entries and the amendment names cycle 1", async () => {
-  const CYCLE_1 = "the report omits the name after selection";
-  const CYCLE_2 = "nothing further is missing from the report";
-  const { probe, code } = runProgram({
-    steps: [
-      { output: noQuestions, plan: "v1" },
-      response({ ...(disposition(ID, "records") as object), rationale: CYCLE_1 } as never),
-      response({ ...(disposition(ID, "records", "rejected") as object), rationale: CYCLE_2 } as never),
-      amendment(ID),
-    ],
-    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }] },
-  });
-  assert.equal(await code, 0);
-  const [prompt] = amendmentPrompts(probe);
-  assert.ok(prompt?.includes(CYCLE_1), "cycle 1's entry is in the prompt");
-  assert.ok(prompt?.includes(CYCLE_2), "cycle 2's entry is in the prompt");
-  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
-  const conversation = read(probe.dir, "conversation.md");
-  assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
-  assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 3, [collected(ID, 1)])), conversation.slice(-1500));
+  const stop = new AbortController();
+  try {
+    const CYCLE_1 = "the report omits the name after selection";
+    const CYCLE_2 = "nothing further is missing from the report";
+    const { probe, code } = runProgram({
+      steps: [
+        { output: noQuestions, plan: "v1" },
+        response({ ...(disposition(ID, "records") as object), rationale: CYCLE_1 } as never),
+        response({ ...(disposition(ID, "records", "rejected") as object), rationale: CYCLE_2 } as never),
+        amendment(ID),
+      ],
+      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }] },
+    }, stop.signal);
+    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    const [prompt] = amendmentPrompts(probe);
+    assert.ok(prompt?.includes(CYCLE_1), "cycle 1's entry is in the prompt");
+    assert.ok(prompt?.includes(CYCLE_2), "cycle 2's entry is in the prompt");
+    assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
+    const conversation = read(probe.dir, "conversation.md");
+    assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
+    assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 3, [collected(ID, 1)])), conversation.slice(-1500));
+  } finally {
+    stop.abort();
+  }
 });
 
 // Issue #267, S17 (W2-R1-S9-1): a withdrawal whose question opens in a cycle before the final review, answered there.
