@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import type { CollectedIssue } from "../src/correctionScope.ts";
 import { program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
+import type { QuestionOrigin } from "../src/question.ts";
 import type { IssueId } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { SuiteResult } from "../src/suite.ts";
@@ -184,6 +185,8 @@ const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSi
   });
 const workLoopFinished = (probe: { ui: { notified: readonly { _tag: string }[] } } | null): true | undefined =>
   (probe?.ui.notified ?? []).some((e) => e._tag === "LoopFinished" && JSON.stringify((e as { subject?: unknown }).subject) === JSON.stringify({ work: 1 })) ? true : undefined;
+/** Whether a presented question's origin is the disputed self-correction pause of `id`, the withdrawal's question. */
+const isWithdrawalOf = (origin: QuestionOrigin, id: string): boolean => origin.kind === "pause" && origin.pause === "disputedSelfCorrection" && origin.id === id;
 const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
 
 test("case 6, a withdrawal answered for Claude Code's position: no amendment, the withdrawn line, one planning and one execution phase", async () => {
@@ -279,8 +282,26 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
 
 test("case 13, a withdrawal answered for Claude Code's position in cycle 3, before the final review: recorded before cycle 4, the other correction amended", async () => {
   const stop = new AbortController();
+  const failures: unknown[] = [];
   try {
     const B = "W1-R3-S1-1";
+    const ref0: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+    // The answer is given only once A's withdrawal question is presented (W3-R1-S17-1).
+    const withdrawalPresented = (): number | undefined => {
+      const shown = (ref0.probe?.ui.notified ?? []).find((e) => e._tag === "QuestionPresented" && isWithdrawalOf(e.question.origin, ID));
+      return shown?._tag === "QuestionPresented" ? shown.question.number : undefined;
+    };
+    // The gate as it was started, so the case awaits its outcome even where the run ends without the answer.
+    const gated: { wait: Promise<unknown> | null } = { wait: null };
+    const when = async (): Promise<void> => {
+      try {
+        await (gated.wait = pollUntil(withdrawalPresented, 120_000, "the presentation of the withdrawal question", stop.signal));
+      } catch (e) {
+        failures.push(e);
+        stop.abort();
+        throw e;
+      }
+    };
     const atCycle4: { log: string | null } = { log: null };
     const ref: { dir: () => string | null } = { dir: () => null };
     const { probe, code } = runProgram({
@@ -288,11 +309,20 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
       // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
       reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
       partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log = dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
-      answers: [{ beside: "2" }],
+      answers: [{ beside: "2", when }],
     }, stop.signal);
     ref.dir = () => probe.dir;
+    ref0.probe = probe;
     const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    await gated.wait?.catch(() => {});
+    assert.deepEqual(failures.map(String), []);
     assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+    const number = withdrawalPresented();
+    const take = probe.ui.takes.find((t) => t.text === "2");
+    assert.ok(number !== undefined && take !== undefined, "the withdrawal question was presented and answered");
+    const presentedAt = probe.ui.order.indexOf(`presented ${number}`);
+    const takenAt = probe.ui.order.indexOf(`taken ${take.prompt}`);
+    assert.ok(presentedAt !== -1 && presentedAt < takenAt, `the question is presented before its answer is taken: ${JSON.stringify(probe.ui.order)}`);
     assert.ok(atCycle4.log !== null, "cycle 4's review was called");
     const userEntries = (JSON.parse(atCycle4.log!).entries as { source: string; id: string }[]).filter((e) => e.source === "user" && e.id === ID);
     assert.equal(userEntries.length, 1, "the developer's decision on the withdrawn id is in the log before cycle 4's review");

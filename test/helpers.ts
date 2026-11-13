@@ -138,7 +138,7 @@ export class ScriptedUi implements UiShape {
   readonly notified: UiEvent[] = [];
   /** Issue #267, W2-R2-S9-1: every answer handed to an asker's onTaken, with what it decided (kept or refused). */
   readonly takes: { prompt: string; text: string; taken: Taken }[] = [];
-  /** The presentations and asks in the order they happened (S7): "presented <n>" and "ask". */
+  /** The presentations, asks and takes in the order they happened (S7): "presented <n>", "ask" and "taken <prompt>" (issue #267, W3-R1-S17-1). */
   readonly order: string[] = [];
   /** Issue #185: what each prompt's expiry would do, in the order asked. */
   /** Issue #49: the live output events, in the order emitted. */
@@ -193,7 +193,10 @@ export class ScriptedUi implements UiShape {
      * W1-R1-1: an answer onTaken refuses is not delivered, and the question stays unanswered until interrupted.
      */
     const taking = (prompt: string, kind: AskKind, onTaken: (text: string) => Effect.Effect<Taken>, text: string): Effect.Effect<string, UserStopped> =>
-      Effect.uninterruptible(Effect.tap(onTaken(text), (taken) => Effect.sync(() => this.takes.push({ prompt, text, taken })))).pipe(
+      Effect.uninterruptible(Effect.tap(onTaken(text), (taken) => Effect.sync(() => {
+        this.takes.push({ prompt, text, taken });
+        this.order.push(`taken ${prompt}`);
+      }))).pipe(
         Effect.flatMap((taken) => {
           if (taken === "refused") return Effect.never;
           const parsed = kind === "line" ? parseAskLine(text) : parseMessage(text);
@@ -201,7 +204,8 @@ export class ScriptedUi implements UiShape {
         }),
       );
     const givenAt = (text: string, when: (() => Promise<void>) | undefined): Effect.Effect<string> =>
-      when === undefined ? Effect.succeed(text) : Effect.callback<string>((resume) => void when().then(() => resume(Effect.succeed(text))));
+      // A gate that rejects ends the program with that defect, never an unhandled rejection and a callback never resumed.
+      when === undefined ? Effect.succeed(text) : Effect.callback<string>((resume) => void when().then(() => resume(Effect.succeed(text)), (error: unknown) => resume(Effect.die(error))));
     const askDuring = <A, E, R>(prompt: string, kind: AskKind, work: Effect.Effect<A, E, R>, onTaken: (text: string) => Effect.Effect<Taken> = () => Effect.succeed("kept")): Effect.Effect<DuringAnswer<A>, E | UserStopped, R> =>
       Effect.suspend(() => {
         const next = this.answers[0];
@@ -280,7 +284,7 @@ export class ScriptedUi implements UiShape {
       if ("noAnswer" in answer) return Effect.fail(new NoAnswer({ where: prompt, seconds: 120, question: this.lastPresented }));
       if ("when" in answer) {
         const when = answer.when;
-        return Effect.callback<string>((resume) => void when().then(() => resume(Effect.succeed(answer.text))));
+        return Effect.callback<string>((resume) => void when().then(() => resume(Effect.succeed(answer.text)), (error: unknown) => resume(Effect.die(error))));
       }
       answer.before();
       return Effect.succeed(answer.text);
