@@ -873,6 +873,15 @@ export const unmarked = (dispositions: readonly S.Disposition[]): readonly S.Dis
     const base = { id, action, rationale, duplicate_of, reverses, concern, remedy, resolution };
     return S.WORK_EFFECT_FIELD in d ? { ...base, [S.WORK_EFFECT_FIELD]: d[S.WORK_EFFECT_FIELD] } : base;
   });
+/** Issue #267: unmarked's result with each disposition's correction scope kept, as a work response's record decodes it
+ * (`S.WorkResponse` keeps the field, `S.PlanResponse` drops it). */
+export const unmarkedWork = (
+  dispositions: readonly (S.Disposition & Partial<Pick<S.WorkDisposition, typeof S.CORRECTION_SCOPE_FIELD>>)[],
+): readonly (S.Disposition & Partial<Pick<S.WorkDisposition, typeof S.CORRECTION_SCOPE_FIELD>>)[] =>
+  unmarked(dispositions).map((d, i) => {
+    const scope = dispositions[i][S.CORRECTION_SCOPE_FIELD];
+    return scope === undefined ? d : { ...d, [S.CORRECTION_SCOPE_FIELD]: scope };
+  });
 /** A response whose dispositions carry the mark, which every subject's response accepts. */
 export type MarkedResponse = Omit<PlannerResponse, "dispositions"> & Readonly<{ dispositions: readonly (MarkedDisposition & Partial<Pick<S.WorkDisposition, typeof S.WORK_EFFECT_FIELD | typeof S.CORRECTION_SCOPE_FIELD>>)[] }>;
 

@@ -10,8 +10,9 @@ import { Result } from "effect";
 import { reviewRepairPrompt, roundRepairPrompt } from "../src/prompts.ts";
 import { serializeReply } from "../src/records.ts";
 import { correctiveValidation, validateReview, validateRound } from "../src/round.ts";
+import * as S from "../src/schema.ts";
 import type { LogEntry, PlannerResponse, Review } from "../src/schema.ts";
-import { finished, issue, respond, runFails, runTask, tempRepo, testLayer, unmarked, type ScriptedPlanner } from "./helpers.ts";
+import { finished, issue, respond, runFails, runTask, tempRepo, testLayer, unmarked, unmarkedWork, type ScriptedPlanner } from "./helpers.ts";
 
 const noQuestions = { questions_for_user: [] };
 const json = (dir: string, name: string) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
@@ -169,6 +170,14 @@ for (const [what, extra] of [["a BigInt", 1n], ["a cycle", (() => { const c: Rec
 }
 
 /** Each review defect of RoundInvalid. */
+/** A scripted issue as the plan review's record holds it: `S.EffectReview` drops the correction scope `issue` states
+ * (issue #267). */
+const planIssue = (id: string): Review["issues"][number] => {
+  const full: Review["issues"][number] & Partial<Pick<S.WorkIssue, typeof S.CORRECTION_SCOPE_FIELD>> = issue(id);
+  const { [S.CORRECTION_SCOPE_FIELD]: _scope, ...rest } = full;
+  return rest;
+};
+
 const REVIEW_CASES: readonly Readonly<{ name: string; refused: Review }>[] = [
   { name: "duplicateIssues", refused: { issues: [issue("P1-R1-1", "first"), issue("P1-R1-1", "second")] } },
   { name: "emptyIds", refused: { issues: [issue("P1-R1-1"), issue("")] } },
@@ -195,7 +204,7 @@ for (const c of REVIEW_CASES) {
     const seen = atRepair as { review: unknown; kept: unknown };
     assert.deepEqual(seen.review, c.refused, "review-1.json held the refused review before the repair turn");
     assert.deepEqual(seen.kept, c.refused, "the refused review was kept in invalid-replies/");
-    assert.deepEqual(json(probe.dir, "planning-1/review-1.json"), { issues: [issue("P1-R1-1")] });
+    assert.deepEqual(json(probe.dir, "planning-1/review-1.json"), { issues: [planIssue("P1-R1-1")] });
   });
 
   test(`a second review with ${c.name} halts with RoundInvalid before any response`, async () => {
@@ -275,5 +284,5 @@ test("a work response with a missing disposition gets its read-only repair turn 
   assert.equal(probe.planner.prompts[2], roundRepairPrompt(roundFailure([issue("W1-R1-1")], respond([])), ["W1-R1-1"]));
   assert.deepEqual(probe.planner.capabilities.slice(1), ["readOnly", "readOnly"]);
   assert.ok(exists(probe.dir, "invalid-replies/claude-1.json"));
-  assert.deepEqual(json(probe.dir, "work-review-1/cc-1.json").dispositions, unmarked(respond([["W1-R1-1", "rejected"]]).dispositions));
+  assert.deepEqual(json(probe.dir, "work-review-1/cc-1.json").dispositions, unmarkedWork(respond([["W1-R1-1", "rejected"]]).dispositions));
 });

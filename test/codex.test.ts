@@ -248,7 +248,8 @@ test("a rejection with { code: ENOENT } is CodexCallFailed", async () => {
 });
 
 // Issue #183: Codex's output schema is the subject's, chosen per turn: the plan's and the work's reviews state each issue's
-// effect on the work, every other review does not.
+// effect on the work, every other review does not. Since issue #267 the work's review also states each issue's correction
+// scope.
 test("review passes the given schema as the turn's outputSchema", async () => {
   const fake = await reviewer([turn(JSON.stringify({ issues: [] })), turn(JSON.stringify({ issues: [] }))]);
   const session = await run(fake.reviewer.startPhase);
@@ -257,11 +258,11 @@ test("review passes the given schema as the turn's outputSchema", async () => {
   assert.deepEqual(fake.sdk.threads[0].calls.map((c) => c.turnOptions?.outputSchema), [agentJsonSchema(S.EffectReview), agentJsonSchema(S.Review)]);
 });
 
-test("seam: the plan's and the work's subjects review with the effect review, every other subject with the plain one", async () => {
+test("seam: the plan's subject reviews with the effect review, the work's with the work review, every other subject with the plain one", async () => {
   const { planSubject, workSubject, questionSubject, termsSubject, requirementsSubject, decisionSubject } = await import("../src/subjects.ts");
   const execution = { outcome: { status: "finished" as const, summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] }, plan: "p" };
   assert.equal(planSubject(TEST_ROOT, 1, false, null, S.NO_STEP_CHECKS).reviewSchema, S.EffectReview);
-  assert.equal(workSubject("t", 1, false, execution, S.NO_STEP_CHECKS, null).reviewSchema, S.EffectReview);
+  assert.equal(workSubject("t", 1, false, execution, S.NO_STEP_CHECKS, null).reviewSchema, S.WorkReview);
   assert.equal(workSubject("t", 1, false, execution, S.NO_STEP_CHECKS, null).respond.schema, S.WorkResponse);
   for (const subject of [questionSubject("t"), termsSubject([]), requirementsSubject(), decisionSubject(1, 1, "f", (a) => Effect.succeed({ value: a, notes: [] }) as never)]) assert.equal(subject.reviewSchema, S.Review, subject.heading);
 });
