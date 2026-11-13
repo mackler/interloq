@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { resumesReview, type ReviewCommand } from "../src/reviewState.ts";
-import type { IssueId } from "../src/round.ts";
+import { Brand, Schema } from "effect";
+import { RoundLimitStop } from "../src/errors.ts";
+import { type BesideKey, resumesReview, type ReviewCommand } from "../src/reviewState.ts";
+import * as S from "../src/schema.ts";
 
 type Kind = ReviewCommand["kind"];
 type Payload = Readonly<{ round: number; attempt: number; text: string; ids: readonly string[] }>;
@@ -38,24 +40,31 @@ const RESUMES = {
   Finish: false,
 } as const satisfies Record<Kind, boolean>;
 
-/** A command of each kind with the generated payload in the fields the kind carries; the opaque ones are placeholders. */
+const issueIdOf = Schema.decodeUnknownSync(S.IssueId);
+const besideKeyOf = Brand.nominal<BesideKey>();
+const pieces = (text: string) => [{ text, ref: "", code: false }];
+const question = (text: string): S.UserQuestion => ({ context: [], history: [], question: pieces(text), explanations: [], options: [] });
+const response = (text: string): S.PlannerResponse => ({ dispositions: [], self_corrections: [], reviewer_feedback: text, questions_for_user: [] });
+
+/** A command of each kind, its payload complete as the state machine's types admit, the generated values in the fields that vary. */
 const build = (kind: Kind, p: Payload): ReviewCommand => {
-  const ids = p.ids as readonly IssueId[];
+  const ids = p.ids.map((id) => issueIdOf(id));
+  const key = besideKeyOf(`work-review-1/1/R${p.round}/${p.text}`);
   switch (kind) {
     case "Say": return { kind, text: p.text };
     case "Notify": return { kind, event: { _tag: "LoopFinished", subject: { work: p.round }, result: "converged" } };
     case "Converse": return { kind, markdown: p.text };
-    case "RecordDecision": return { kind, decision: { text: p.text } as never };
+    case "RecordDecision": return { kind, decision: { subject: "Work review 1", id: ids[0] ?? null, decision: p.text, phase: 1, round: p.round } };
     case "RecordFeedback": return { kind, round: p.round, text: p.text };
     case "SaveReview": return { kind, round: p.round, review: { issues: [] } };
-    case "SaveResponse": return { kind, round: p.round, response: { text: p.text } as never };
+    case "SaveResponse": return { kind, round: p.round, response: response(p.text) };
     case "SaveLog": return { kind, log: [] };
-    case "SaveRound": return { kind, record: { round: p.round } as never };
-    case "Checkpoint": return { kind, point: { round: p.round } as never };
-    case "AskDecision": return { kind, asks: [] as never, id: ids[0] ?? null, options: [] };
-    case "OpenBeside": return { kind, beside: { key: p.text } as never };
-    case "CloseBeside": return { kind, key: p.text as never };
-    case "AcknowledgeDisputes": return { kind, keys: p.ids as never };
+    case "SaveRound": return { kind, record: { kind: "no_response", subject: "work-review-1", phase: 1, round: p.round, reconstructed: false, review: { issues: [] } } };
+    case "Checkpoint": return { kind, point: { subject: "work-review-1", phase: 1, round: p.round, stage: "reviewed" } };
+    case "AskDecision": return { kind, asks: { kind: "planner", question: question(p.text) }, id: ids[0] ?? null, options: [] };
+    case "OpenBeside": return { kind, beside: { key, question: { kind: "limit", limit: p.round } } };
+    case "CloseBeside": return { kind, key };
+    case "AcknowledgeDisputes": return { kind, keys: [key] };
     case "AwaitBoundary": return { kind };
     case "CallReviewer": return { kind, round: p.round, unexplained: null };
     case "CallPlanner": return { kind, round: p.round, investigating: ids };
@@ -64,8 +73,8 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "ApplyDecisions": return { kind };
     case "Amend": return { kind, round: p.round };
     case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records" })) };
-    case "ObserveFile": return { kind, stage: "response" as never };
-    case "Halt": return { kind, error: { _tag: "RoundLimitStop", text: p.text } as never };
+    case "ObserveFile": return { kind, stage: "response" };
+    case "Halt": return { kind, error: new RoundLimitStop({ heading: p.text }) };
     case "Finish": return { kind, result: "revise" };
   }
 };
