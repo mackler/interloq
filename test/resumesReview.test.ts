@@ -7,6 +7,7 @@ import { Brand, Schema } from "effect";
 import { RoundLimitStop } from "../src/errors.ts";
 import { type BesideKey, resumesReview, type ReviewCommand } from "../src/reviewState.ts";
 import * as S from "../src/schema.ts";
+import { questionOf, respond } from "./helpers.ts";
 
 type Kind = ReviewCommand["kind"];
 type Payload = Readonly<{ round: number; attempt: number; text: string; ids: readonly string[] }>;
@@ -42,9 +43,6 @@ const RESUMES = {
 
 const issueIdOf = Schema.decodeUnknownSync(S.IssueId);
 const besideKeyOf = Brand.nominal<BesideKey>();
-const pieces = (text: string) => [{ text, ref: "", code: false }];
-const question = (text: string): S.UserQuestion => ({ context: [], history: [], question: pieces(text), explanations: [], options: [] });
-const response = (text: string): S.PlannerResponse => ({ dispositions: [], self_corrections: [], reviewer_feedback: text, questions_for_user: [] });
 
 /** A command of each kind, its payload complete as the state machine's types admit, the generated values in the fields that vary. */
 const build = (kind: Kind, p: Payload): ReviewCommand => {
@@ -57,11 +55,11 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "RecordDecision": return { kind, decision: { subject: "Work review 1", id: ids[0] ?? null, decision: p.text, phase: 1, round: p.round } };
     case "RecordFeedback": return { kind, round: p.round, text: p.text };
     case "SaveReview": return { kind, round: p.round, review: { issues: [] } };
-    case "SaveResponse": return { kind, round: p.round, response: response(p.text) };
+    case "SaveResponse": return { kind, round: p.round, response: respond([], { reviewer_feedback: p.text }) };
     case "SaveLog": return { kind, log: [] };
     case "SaveRound": return { kind, record: { kind: "no_response", subject: "work-review-1", phase: 1, round: p.round, reconstructed: false, review: { issues: [] } } };
     case "Checkpoint": return { kind, point: { subject: "work-review-1", phase: 1, round: p.round, stage: "reviewed" } };
-    case "AskDecision": return { kind, asks: { kind: "planner", question: question(p.text) }, id: ids[0] ?? null, options: [] };
+    case "AskDecision": return { kind, asks: { kind: "planner", question: questionOf({ context: "", question: p.text, options: [] }) }, id: ids[0] ?? null, options: [] };
     case "OpenBeside": return { kind, beside: { key, question: { kind: "limit", limit: p.round } } };
     case "CloseBeside": return { kind, key };
     case "AcknowledgeDisputes": return { kind, keys: [key] };
