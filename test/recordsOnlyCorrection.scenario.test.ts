@@ -139,27 +139,29 @@ const withdrawalScript = (answers: TestOptions["answers"], after: readonly never
 });
 /**
  * Settles with the first defined value `check` gives, checked every 20 ms; rejects naming `what` when `ms` has passed or
- * `stop` aborts. It clears its timer and its listener on every exit, so it schedules nothing after it settles (W2-R1-S9-3).
+ * `stop` aborts. Its deadline is a timer of its own, independent of `check`: a check still pending at the deadline does
+ * not hold the poll, and a result that arrives after the poll settled is ignored. It clears its timers and its listener
+ * on every exit, so it schedules nothing after it settles (W2-R1-S9-3, W4-R1-S24-2).
  */
 const pollUntil = <A>(check: () => A | undefined | Promise<A | undefined>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
   new Promise<A>((resolve, reject) => {
-    const deadline = Date.now() + ms;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const end = (settle: () => void): void => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       clearTimeout(timer);
       stop.removeEventListener("abort", onAbort);
       settle();
     };
     const onAbort = (): void => end(() => reject(new Error(`stopped before ${what}`)));
+    const deadline = setTimeout(() => end(() => reject(new Error(`timed out after ${ms} ms: ${what}`))), ms);
     const tick = async (): Promise<void> => {
       let value: A | undefined;
       try { value = await check(); } catch (e) { end(() => reject(e)); return; }
       if (settled) return;
       if (value !== undefined) end(() => resolve(value));
-      else if (Date.now() >= deadline) end(() => reject(new Error(`timed out after ${ms} ms: ${what}`)));
       else timer = setTimeout(() => void tick(), 20);
     };
     if (stop.aborted) { onAbort(); return; }
@@ -405,5 +407,27 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
   } finally {
     stop.abort();
     answered();
+  }
+});
+
+// Issue #267, S30 (W4-R1-S24-2): pollUntil's deadline holds whatever its check does.
+test("pollUntil rejects at its deadline while an asynchronous check is pending, and ignores a late result", async () => {
+  const a = new AbortController();
+  try {
+    const never = pollUntil(() => new Promise<true | undefined>(() => {}), 20, "a check that never settles", a.signal);
+    await assert.rejects(bounded(never, 1_000, "pollUntil's deadline", a.signal), /timed out after 20 ms: a check that never settles/);
+  } finally {
+    a.abort();
+  }
+  const b = new AbortController();
+  try {
+    let calls = 0;
+    const late = pollUntil(() => { calls += 1; return new Promise<true | undefined>((r) => setTimeout(() => r(true), 70)); }, 20, "a late check", b.signal);
+    await assert.rejects(bounded(late, 1_000, "pollUntil's deadline", b.signal), /timed out after 20 ms: a late check/);
+    const after = calls;
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(calls, after, "no further call of the check after the poll settled");
+  } finally {
+    b.abort();
   }
 });
