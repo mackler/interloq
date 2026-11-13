@@ -340,7 +340,12 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     ref.dir = () => probe.dir;
     ref0.probe = probe;
     const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    // Whether the gate failed first: its failAndStop recorded the failure and aborted the run before the outer wait settled.
+    const causedBy = failures.slice();
+    // Stop the program, and a gate still polling, before awaiting the gate (W6-R1-S24-1).
+    stop.abort();
     await gated.wait?.catch(() => {});
+    if (causedBy.length === 0 && typeof ended !== "number") throw ended;
     assert.deepEqual(failures.map(String), []);
     assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
     const number = withdrawalPresented();
