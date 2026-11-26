@@ -799,3 +799,21 @@ test("an items frame with its listing decodes in both modes, and one without it 
     assert.ok(Result.isFailure(decodeServer(JSON.stringify(without))));
   }
 });
+
+// Issue #261 (S3): a SuiteParts event crosses the protocol in each of its five states, and an unknown state or a negative
+// count in an ended part's report does not decode.
+test("a SuiteParts event crosses the protocol, and an unknown state or a negative count does not decode", () => {
+  const at = "2026-11-26T10:00:00.000Z";
+  const report = { _tag: "Counted", name: "b", outcome: "passed", scope: "whole", counts: { passed: 1, failed: 0, skipped: 0 } };
+  const parts = [
+    { name: "a", state: { _tag: "NotStarted" } },
+    { name: "b", state: { _tag: "Ended", startedAt: at, endedAt: at, report } },
+    { name: "c", state: { _tag: "Running", startedAt: at } },
+    { name: "d", state: { _tag: "Unfinished", startedAt: at, endedAt: at } },
+    { name: "e", state: { _tag: "NotRun" } },
+  ];
+  const frame = (ps: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: at, event: { _tag: "Notified", event: { _tag: "SuiteParts", phase: { kind: "suite", n: 1 }, forecast: false, parts: ps } } });
+  assert.deepEqual(Result.getOrThrow(decodeServer(frame(parts))), JSON.parse(frame(parts)));
+  assert.ok(Result.isFailure(decodeServer(frame([{ name: "a", state: { _tag: "Expected" } }]))));
+  assert.ok(Result.isFailure(decodeServer(frame([{ name: "b", state: { ...parts[1]!.state, report: { ...report, counts: { passed: -1, failed: 0, skipped: 0 } } } }]))));
+});

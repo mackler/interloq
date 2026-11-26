@@ -19,6 +19,7 @@ const headed = (rest: string) => new RegExp(escapeRegExp(heading) + rest);
 const examples: { [K in UiEvent["_tag"]]: [Extract<UiEvent, { _tag: K }>, RegExp] } = {
   PhaseBegan: [{ _tag: "PhaseBegan", phase: { kind: "planning", n: 2 } }, /Planning 2 began/],
   PhaseEnded: [{ _tag: "PhaseEnded", phase: { kind: "questions" }, result: "done" }, /Gather Requirements ended: done/],
+  SuiteParts: [{ _tag: "SuiteParts", phase: { kind: "suite", n: 1 }, forecast: false, parts: [{ name: "npm run build", state: { _tag: "NotStarted" } }] }, /^npm run build not started\.$/],
   SuiteCounted: [{ _tag: "SuiteCounted", phase: { kind: "suite", n: 1 }, commands: [{ _tag: "Uncounted", name: "npm run build", outcome: "passed" }] }, /^npm run build succeeded\.$/],
   RoundBegan: [{ _tag: "RoundBegan", subject: { plan: 1 }, round: 3, limit: 10 }, /planning-1, cycle 3$/],
   ReviewReceived: [{ _tag: "ReviewReceived", subject: "questions", round: 1, review, counted: 0 }, /review of question-review, round 1: 0 issues, 0 counted/],
@@ -148,4 +149,13 @@ test("a ClaudeSaid with running processes is described with its note; one withou
   assert.equal(describeEvent({ _tag: "ClaudeSaid", text: "done", running: [] }), "Claude Code said: done");
   const note = prompts.runningNote(["npm test"]) ?? "";
   assert.ok(describeEvent({ _tag: "ClaudeSaid", text: "tests passed", running: ["npm test"] }).includes(note));
+});
+
+// Issue #261 (S3): a SuiteParts event is described by the parts' text.
+test("describeEvent of SuiteParts is suitePartsText of its parts", () => {
+  const parts = [
+    { name: "npm run check", state: { _tag: "Ended" as const, startedAt: null, endedAt: "2026-11-26T10:00:00.000Z", report: { _tag: "Uncounted" as const, name: "npm run check", outcome: "passed" as const } } },
+    { name: "npm run build", state: { _tag: "Running" as const, startedAt: "2026-11-26T10:00:00.000Z" } },
+  ];
+  for (const forecast of [true, false]) assert.equal(describeEvent({ _tag: "SuiteParts", phase: { kind: "suite", n: 2 }, forecast, parts }), prompts.suitePartsText(parts, forecast));
 });

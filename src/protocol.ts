@@ -3,7 +3,7 @@
 
 import { AGENTS } from "./agents.ts";
 import { FigureSchema } from "./figure.ts";
-import { CommandReportSchema } from "./testCounts.ts";
+import { CommandReportSchema, SuitePartSchema } from "./testCounts.ts";
 import { type Ending, EndingSchema, UNESTABLISHED } from "./ending.ts";
 import { Effect, Option, Result, Schema, SchemaTransformation } from "effect";
 import { type PreparationMark, PreparationMarkSchema, type PreparationView, PreparationViewSchema } from "./preparationSwitch.ts";
@@ -300,6 +300,7 @@ export const UiEventSchema = Schema.Union([
   tagged("PhaseEnded", { phase: PhaseSchema, result: Str }),
   // Issue #39: a frame whose count is negative, or whose uncounted command carries counts, does not decode.
   tagged("SuiteCounted", { phase: PhaseSchema, commands: Schema.Array(CommandReportSchema) }),
+  tagged("SuiteParts", { phase: PhaseSchema, forecast: Schema.Boolean, parts: Schema.Array(SuitePartSchema) }),
   tagged("RoundBegan", { ...round, limit: Int }),
   tagged("ReviewReceived", { ...round, review: Schema.Union([S.EffectReview, S.Review]), counted: Int }),
   // The question subject's response is the planner's plus `questions` (defect A of docs/page-question-phase-defects.md).

@@ -902,6 +902,8 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
     }
     case "PhaseEnded":
       return reshow({ ...withoutHelp(withActivity(run, "")), expired: run.expired, busy: false, calls: [], retry: null, timeline: run.timeline.map((e) => (e.state === "active" && samePhase(e.phase, event.phase) ? recorded(endSteps({ ...e, state: "done", ended: time, currentStep: null, result: suiteResultOf(event.phase, event.result) }, "done"), run.plan) : e)) });
+    case "SuiteParts":
+      return run;
     case "SuiteCounted":
       return event.phase.kind === "suite" ? { ...run, timeline: run.timeline.map((e) => (samePhase(e.phase, event.phase) ? { ...e, counts: event.commands } : e)) } : run;
     case "RoundBegan":

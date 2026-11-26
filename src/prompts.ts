@@ -21,7 +21,7 @@ import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { ManifestProblem } from "./manifestCheck.ts";
-import type { CommandReport, Fall } from "./testCounts.ts";
+import type { CommandReport, Fall, SuitePart } from "./testCounts.ts";
 import { checksByStep } from "./stepChecks.ts";
 import { FIGURE_SVG_LIMIT_BYTES } from "./figure.ts";
 import { programWordsText } from "./vocabulary.ts";
@@ -2518,6 +2518,25 @@ export function commandReportText(report: CommandReport): string {
 /** Issue #39: the reports joined in the order given, as one sentence. */
 export function commandReportsText(reports: readonly CommandReport[]): string {
   return `${reports.map(commandReportText).join("; ")}.`;
+}
+/** Issue #261: a suite part's state in words. */
+export function suitePartStateText(part: SuitePart): string {
+  switch (part.state._tag) {
+    case "NotStarted":
+      return "not started";
+    case "Running":
+      return "running";
+    case "Ended":
+      return part.state.report.outcome === "passed" ? "passed" : "failed";
+    case "Unfinished":
+      return "unfinished";
+    case "NotRun":
+      return "not run";
+  }
+}
+/** Issue #261: a Full test suite's parts as one sentence, each "expected" in a forecast; "no parts" for none. */
+export function suitePartsText(parts: readonly SuitePart[], forecast: boolean): string {
+  return parts.length === 0 ? "no parts." : `${parts.map((p) => `${p.name} ${forecast ? "expected" : suitePartStateText(p)}`).join("; ")}.`;
 }
 /** Issue #39: each passed count that fell since an earlier suite run, stated as a change and judged no further. */
 export function fallenCountsText(falls: readonly Fall[], earlierLabel: string): string {
