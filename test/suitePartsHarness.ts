@@ -87,18 +87,25 @@ export const within = <A>(what: string, p: Promise<A>, ms = 2000): Promise<A> =>
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 };
 
+/** The clock `until` measures its bound on and sleeps with; `REAL_CLOCK` by default, a test's own clock in (0c) and (0d). */
+export type UntilClock = Readonly<{ now: () => number; sleep: (ms: number) => Promise<void> }>;
+export const REAL_CLOCK: UntilClock = {
+  now: () => performance.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
 /**
- * Waits until `test` holds, or fails naming what was waited for. The bound is measured on elapsed time
- * (`performance.now()`), so a slow condition or a timer that resumes late never stretches it, and the condition is never
- * called again once the bound has passed.
+ * Waits until `test` holds, or fails naming what was waited for. The bound is measured on `clock` (`performance.now()`
+ * and a 10 ms timer by default), so a slow condition or a timer that resumes late never stretches it, and the condition
+ * is never called again once the bound has passed.
  */
-export const until = async (test: () => boolean, what: string, ms = 2000): Promise<void> => {
-  const deadline = performance.now() + ms;
-  const late = (): boolean => performance.now() >= deadline;
+export const until = async (test: () => boolean, what: string, ms = 2000, clock: UntilClock = REAL_CLOCK): Promise<void> => {
+  const deadline = clock.now() + ms;
+  const late = (): boolean => clock.now() >= deadline;
   if (test()) return;
   for (;;) {
     if (late()) assert.fail(`no ${what} within ${ms} ms`);
-    await new Promise((r) => setTimeout(r, 10));
+    await clock.sleep(10);
     if (late()) assert.fail(`no ${what} within ${ms} ms`);
     if (test()) return;
   }

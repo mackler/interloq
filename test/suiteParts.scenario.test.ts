@@ -24,6 +24,7 @@ import {
   timedOut,
   TWO,
   until,
+  type UntilClock,
   wholeParts,
   within,
   ONE,
@@ -51,42 +52,53 @@ test("(0b) releaseAll: a run whose interruption does not complete is reported by
   }
 });
 
-const busyWait = (ms: number): void => {
-  const end = performance.now() + ms;
-  while (performance.now() < end) {
-    // occupy the event loop
-  }
-};
-
 test("(0c) until fails within its bound when its condition is slow", async () => {
+  let t = 0;
+  const clock: UntilClock = { now: () => t, sleep: async (ms) => { t += ms; } };
+  let calls = 0;
   const slow = (): boolean => {
-    busyWait(40);
+    calls += 1;
+    t += 40;
     return false;
   };
-  const t0 = performance.now();
   await assert.rejects(
-    until(slow, "marker condition", 50),
+    until(slow, "marker condition", 50, clock),
     (e: Error) => e instanceof assert.AssertionError && e.message.includes("no marker condition within 50 ms"),
   );
-  const elapsed = performance.now() - t0;
-  assert.ok(elapsed < 180, `until took ${Math.round(elapsed)} ms against a 50 ms bound`);
+  assert.ok(calls <= 2, `the condition was called ${calls} times against a 50 ms bound`);
 });
 
 test("(0d) until does not call its condition again after a sleep that resumes past its bound", async () => {
+  let t = 0;
+  let sleeps = 0;
+  const clock: UntilClock = {
+    now: () => t,
+    sleep: async (ms) => {
+      sleeps += 1;
+      t += sleeps === 1 ? 60 : ms;
+    },
+  };
   let calls = 0;
   const pred = (): boolean => {
     calls += 1;
-    if (calls === 1) {
-      setTimeout(() => busyWait(60), 0);
-      return false;
-    }
-    return true;
+    return calls > 1;
   };
   await assert.rejects(
-    until(pred, "late condition", 50),
+    until(pred, "late condition", 50, clock),
     (e: Error) => e instanceof assert.AssertionError && e.message.includes("no late condition within 50 ms"),
   );
   assert.equal(calls, 1);
+});
+
+test("(0e) until with the real clock rejects a condition that never holds no earlier than its deadline and resolves one that already holds", async () => {
+  const t0 = performance.now();
+  await assert.rejects(
+    until(() => false, "smoke condition", 50),
+    (e: Error) => e instanceof assert.AssertionError && e.message.includes("no smoke condition within 50 ms"),
+  );
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed >= 50, `until rejected after ${Math.round(elapsed)} ms, before its 50 ms deadline`);
+  await until(() => true, "true condition", 50);
 });
 
 const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
