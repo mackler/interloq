@@ -341,7 +341,7 @@ test("every write of the Store to a guarded record is in its journal, with the e
     ["saveQuestions", store.saveQuestions("task", [])],
     ["writeRequirements", store.writeRequirements("# R\n")],
     ["saveSuiteLog", store.saveSuiteLog(1, "all passed\n")],
-    ["saveSuiteRecord", store.saveSuiteRecord(1, { version: 2, suite: 1, command: "npm test", result: "passed", reported: { _tag: "NotReported" } })],
+    ["saveSuiteRecord", store.saveSuiteRecord(1, { version: 2, suite: 1, command: "npm test", result: "passed", reported: { _tag: "NotReported" }, parts: [] })],
     ["savePlan", store.savePlan(plan)],
     ["saveLog", store.saveLog({ plan: 1 }, [])],
     ["appendDecision", store.appendDecision({ subject: "issue A", id: null, decision: "keep it", phase: 1, round: 1 })],
@@ -774,6 +774,7 @@ test("readSuiteCounts reads the file the command wrote, and none where it wrote 
     command: "npm test",
     result: "passed",
     reported: { _tag: "Reported", commands: [{ _tag: "Counted", name: "npm run test:unit", outcome: "passed", scope: "whole", counts: { passed: 9, failed: 0, skipped: 1 } }] },
+    parts: [],
   };
   await run(store.saveSuiteRecord(2, record));
   assert.equal(pathOf({ kind: "suiteRecord", n: 2 }), "suite-2.json");

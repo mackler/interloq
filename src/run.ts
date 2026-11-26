@@ -571,7 +571,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const log = recordPath(store.root, { kind: "suiteLog", n });
         // Issue #39: the counts the command wrote, recorded in suite-<n>.json and notified to the page where it reported any.
         const reported = suiteReportedOf(yield* store.readSuiteCounts(n));
-        yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported });
+        yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: [] });
         const reports: readonly CommandReport[] = reported._tag === "Reported" ? reported.commands : [];
         if (reported._tag === "Reported") yield* ui.notify({ _tag: "SuiteCounted", phase, commands: reported.commands });
         yield* ui.notify({ _tag: "PhaseEnded", phase, result: suiteOutcomeOf(result) });

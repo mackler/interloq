@@ -47,3 +47,26 @@ test("fallenCounts names the counted commands whose passed count fell, and nothi
   assert.deepEqual(fallenCounts(before, after), [{ name: "npm run test:unit", before: 812, after: 790 }]);
   assert.deepEqual(fallenCounts(before, [{ _tag: "Uncounted", name: "npm run test:unit", outcome: "passed" }]), []);
 });
+
+// Issue #261 (S1): suiteReportedOf over the line format, and the record's parts.
+import { Option, Schema } from "effect";
+import { encodeSuiteLine, SUITE_LINE_VERSION, SuiteRecordSchema, suiteReportedOf } from "../src/testCounts.ts";
+
+const AT = "2026-11-26T10:00:00.000Z";
+
+test("suiteReportedOf: the legacy file, an announced file with ends, one with none, a bad line and a non-counts text", () => {
+  const unit = counted("npm run test:unit", 5);
+  const legacy = encodeCountsFile({ version: 2, commands: [unit, build] });
+  assert.deepEqual(suiteReportedOf(Option.some(legacy)), { _tag: "Reported", commands: [unit, build] });
+  const head = encodeSuiteLine({ kind: "parts", version: SUITE_LINE_VERSION, names: ["npm run build", "npm run test:unit"], at: AT });
+  const ends = encodeSuiteLine({ kind: "ended", report: unit, at: AT }) + encodeSuiteLine({ kind: "ended", report: build, at: AT });
+  assert.deepEqual(suiteReportedOf(Option.some(head + ends)), { _tag: "Reported", commands: [build, unit] });
+  assert.deepEqual(suiteReportedOf(Option.some(head + encodeSuiteLine({ kind: "started", name: "npm run build", at: AT }))), { _tag: "NotReported" });
+  assert.equal(suiteReportedOf(Option.some(`${head}{"kind":"started"}\n`))._tag, "Unreadable");
+  assert.equal(suiteReportedOf(Option.some("hello\n"))._tag, "Unreadable");
+});
+
+test("a suite record written before its parts decodes with none", () => {
+  const record = { version: 2, suite: 1, command: "npm test", result: "passed", reported: { _tag: "NotReported" } };
+  assert.deepEqual(Schema.decodeUnknownSync(SuiteRecordSchema)(record).parts, []);
+});
