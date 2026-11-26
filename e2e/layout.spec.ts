@@ -2423,3 +2423,55 @@ test.describe("the tests of the argumentStructure server, in order", () => {
     });
   }
 });
+
+// Issue #261 (S33): a Full test suite row with parts is open while the suite runs, its parts listed inside its region,
+// each row's mark and name indented under the suite row's mark, inside the rail's column and unclipped, at every width
+// (the rail in the collapsible progress region below 840 px). One run serves the three sizes, since its suite stays
+// running and a second implementation run could not start beside it.
+test.describe("the tests of the suitePartsLayout server, in order", () => {
+  test.describe.configure({ mode: "default" });
+  test("(L50) the suite's parts at 1280 × 800, 640 × 400 and 390 × 844: inside the open row's region, indented, unclipped", async ({ page }) => {
+    test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await startTask(page, layoutUrl("suitePartsLayout"));
+    const nav = page.getByRole("navigation", { name: "Progress of the run" });
+    for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+      const size = `${width} × ${height}`;
+      await page.setViewportSize({ width, height });
+      if (width < 840 && (await page.locator("details.progress").getAttribute("open")) === null) {
+        await page.locator("details.progress > summary, details.progress summary").first().click();
+        await expect(page.locator("details.progress")).toHaveAttribute("open", "");
+      }
+      await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: width === 1280 ? WHOLE_RUN_END_MS : 10_000 });
+      const problems = await nav.evaluate((rail) => {
+        const out: string[] = [];
+        const row = [...rail.querySelectorAll(".entry")].find((e) => e.querySelector("[data-suite-parts]") !== null);
+        if (row === undefined) return ["no row holds the parts"];
+        const toggle = row.querySelector(":scope > .rail-toggle, :scope > button");
+        if (toggle === null || toggle.getAttribute("aria-expanded") !== "true") out.push("the suite row is not an open disclosure");
+        const region = toggle === null ? null : document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+        const rowMark = row.querySelector(":scope > button > .mark, :scope > .mark");
+        const markLeft = rowMark === null ? NaN : rowMark.getBoundingClientRect().left;
+        const style = getComputedStyle(rail);
+        const inner = rail.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+        for (const part of rail.querySelectorAll("[data-suite-part]")) {
+          const name = part.querySelector("[data-part-name]");
+          const mark = part.querySelector("[data-part-mark]");
+          const label = name?.textContent ?? "?";
+          if (region === null || !region.contains(part)) out.push(`${label}: outside the suite row's region`);
+          for (const [what, el] of [["mark", mark], ["name", name]] as const) {
+            if (el === null) { out.push(`${label}: no ${what}`); continue; }
+            const box = el.getBoundingClientRect();
+            if (!(box.left > markLeft)) out.push(`${label}: its ${what} at ${box.left}, not right of the suite row's mark at ${markLeft}`);
+            if (box.right > inner + 1) out.push(`${label}: its ${what} ends at ${box.right}, past the column at ${inner}`);
+          }
+          if (name !== null && name.scrollWidth > name.clientWidth) out.push(`${label}: clipped`);
+        }
+        return out;
+      });
+      expect(problems, `the parts at ${size}`).toEqual([]);
+      expect(await railProblems(nav), `the rail at ${size}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
+    }
+  });
+});

@@ -35,3 +35,11 @@ export const ARGUMENT_TIMING_MARKER = "This is the last sentence of the timing s
 
 /** Issue #243 (suite run 2): Claude Code's own question the "long" scenario ends waiting on, which L4–L6 assert. */
 export const LONG_RUN_QUESTION = "Which database should the service use?";
+
+/** Issue #261: the parts the suiteParts server's suite announces, and the layout server's, long enough to wrap in a 14rem rail. */
+export const SUITE_PART_NAMES = ["npm run test:unit", "npm run test:web", "npm run test:cli"] as const;
+export const SUITE_PART_LONG_NAMES = [
+  "npm run test:unit -- the scenarios of every review loop of the program",
+  "npm run test:web -- the components of the page mounted in jsdom",
+  "npm run test:cli -- the developer's command over temporary repositories",
+] as const;

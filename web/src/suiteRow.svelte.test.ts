@@ -52,3 +52,35 @@ describe("the Full test suite row (issue #39)", () => {
     expect(lines).toEqual([commandReportText(unit), commandReportText(web)]);
   });
 });
+
+// Issue #261 (S33): with parts the row is an open disclosure whose region lists each part by name, and no count lines.
+describe("the Full test suite row with parts (issue #261)", () => {
+  const partsEntry: TimelineEntry = {
+    ...entry,
+    state: "active",
+    ended: null,
+    result: null,
+    parts: { forecast: false, parts: [{ name: "npm run a", state: { _tag: "NotStarted" } }, { name: "npm run b", state: { _tag: "NotStarted" } }, { name: "npm run c", state: { _tag: "NotStarted" } }] },
+  };
+  const showParts = (ui = emptyUiState): HTMLElement => {
+    const run = { ...emptyRun(1), timeline: [partsEntry], ui };
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    mounted.push(mount(TimelineRail, { target: root, props: { timeline: [partsEntry], busy: false, rail: railView(run, false, false), onToggle: () => {} } }));
+    flushSync();
+    return root;
+  };
+  test("open while untouched, each part with its name inside the region its button controls, and no count lines", () => {
+    const root = showParts();
+    expect(root.querySelectorAll("[data-suite-part]").length).toBe(3);
+    const toggle = root.querySelector<HTMLButtonElement>(".rail-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const region = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect([...region.querySelectorAll("[data-suite-part] [data-part-name]")].map((n) => n.textContent)).toEqual(["npm run a", "npm run b", "npm run c"]);
+    expect(root.querySelector("[data-suite-counts]")).toBeNull();
+  });
+  test("closed by the developer's choice, the parts are not shown", () => {
+    const root = showParts(withFlag(emptyUiState, { scope, open: false }));
+    expect(root.querySelector("[data-suite-part]")).toBeNull();
+  });
+});

@@ -21,7 +21,7 @@
   import { bandKey, currentPlanStep, planStepState, type RoundGroup, type TimelineEntry } from "../state.ts";
   import CircularIndeterminate from "./CircularIndeterminate.svelte";
   import StepTooltip from "./StepTooltip.svelte";
-  import { disclosureStateOf, MARK, phaseTiming, PLAIN, soFarText, STEP_MARK, stageCondition, stageGlyph, tookText, type Collapsed, type Disclosure, type NodeView, type RailView } from "../rail.ts";
+  import { disclosureStateOf, MARK, partStateOf, phaseTiming, PLAIN, soFarText, STEP_MARK, stageCondition, stageGlyph, tookText, type Collapsed, type Disclosure, type NodeView, type RailView } from "../rail.ts";
   import type { UiScope } from "../../../src/uiState.ts";
 
   /**
@@ -150,8 +150,15 @@
           {@render collapsedRow(node.collapsed)}
         {:else}
         {@render loops(entry.groups)}
+        <!-- Issue #261: the suite's parts, indented as a stage's steps are; the count lines of issue #39 give way to them. -->
+        {#if entry.parts !== null}
+          <ol class="suite-parts" data-suite-parts>
+            {#each entry.parts.parts as part (part.name)}
+              <li class="suite-part" data-suite-part={partStateOf(part, entry.parts.forecast)}><span class="mark" data-part-mark></span><span class="m3-font-body-small" data-part-name>{part.name}</span></li>
+            {/each}
+          </ol>
         <!-- Issue #39 (decision Q2): one line per command whose runner counted its tests. -->
-        {#if entry.counts.some((c) => c._tag === "Counted")}
+        {:else if entry.counts.some((c) => c._tag === "Counted")}
           <ul class="suite-counts" data-suite-counts>
             {#each entry.counts as report, r (r)}{#if report._tag === "Counted"}<li class="m3-font-body-small">{commandReportText(report)}</li>{/if}{/each}
           </ul>
@@ -244,6 +251,10 @@
   .count { display: block; }
   .group { margin: 0.25rem 0 0 0.25rem; }
   .group.done { color: var(--m3c-on-surface-variant); }
+  /* Issue #261: a suite's parts, each with its mark in a column of its own, as a stage's plan steps. */
+  .suite-parts { margin: 0.25rem 0 0; padding-left: 1.5rem; }
+  .suite-part { position: relative; padding: 0.125rem 0 0.125rem 1.5rem; overflow-wrap: anywhere; }
+  .suite-part .mark { left: 0.25rem; }
   .suite-counts { margin: 0.25rem 0 0 0.25rem; color: var(--m3c-on-surface-variant); overflow-wrap: anywhere; }
   .muted { color: var(--m3c-on-surface-variant); }
   .entry > .elapsed { display: block; }

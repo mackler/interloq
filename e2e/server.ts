@@ -23,13 +23,14 @@ import { fileURLToPath } from "node:url";
 import { platformLayer } from "../src/platform.ts";
 import { makeRunManager } from "../src/runManager.ts";
 import { makeWebServer } from "../src/webServer.ts";
-import { ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LIVE_TICK_MS, LONG_ANSWERS, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
+import { SUITE_PART_LONG_NAMES, SUITE_PART_NAMES, ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LIVE_TICK_MS, LONG_ANSWERS, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
 import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import { E2E_ITEMS, PREPARED_ITEM } from "./ports.ts";
 import { NoTracker } from "../src/errors.ts";
 import type { RunMode } from "../src/runMode.ts";
 import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOptions, tempRepo, testWiring, trackerAccessOf, questionOf, entryOf, para, ack, summaryReply } from "../test/helpers.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
+import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
 
 const noQuestions = { questions_for_user: [] };
@@ -552,6 +553,39 @@ const PREPARE_LIST: TestOptions = { steps: SCENARIOS.clarification!.steps, revie
 const PREPARED_RUN: TestOptions = { closings: [{ output: summaryReply("# Requirements\n\nThe service uses PostgreSQL.", "That is all I need.") }], reviews: [{ issues: [] }] };
 let prepareWirings = 0;
 const prepareScript = (): TestOptions => (++prepareWirings === 1 ? PREPARE_LIST : PREPARED_RUN);
+// Issue #261: a Full test suite that announces three parts and runs them one at a time, each line written with the
+// server's time; the layout's server has three names long enough to wrap in a 14rem rail and stops while part 2 runs.
+const SUITE_PART_COUNTS: CommandReport = { _tag: "Counted", name: "npm run test:unit", outcome: "passed", scope: "whole", counts: { passed: 12, failed: 0, skipped: 3 } };
+const partReport = (name: string): CommandReport => ({ ...SUITE_PART_COUNTS, name });
+const suiteLine = (line: (at: string) => SuiteLine) => (at: string) => encodeSuiteLine(line(at));
+const announce = (names: readonly [string, ...string[]]) => suiteLine((at) => ({ kind: "parts", version: SUITE_LINE_VERSION, names, at }));
+const partStarted = (name: string) => suiteLine((at) => ({ kind: "started", name, at }));
+const partEnded = (name: string) => suiteLine((at) => ({ kind: "ended", report: partReport(name), at }));
+const [U, W, C] = SUITE_PART_NAMES;
+SCENARIOS.suiteParts = {
+  ...SCENARIOS.converge,
+  config: { suiteCommand: "./suite.sh" },
+  suite: [
+    {
+      stages: [
+        { append: announce(SUITE_PART_NAMES) },
+        { append: partStarted(U), afterMs: 6000 },
+        { append: partEnded(U), afterMs: 3000 },
+        { append: partStarted(W), afterMs: 3000 },
+        { append: partEnded(W), afterMs: 3000 },
+        { append: partStarted(C), afterMs: 3000 },
+        { append: partEnded(C), afterMs: 3000 },
+      ],
+      result: { _tag: "Passed", output: "all passed\n", ms: 21_000 },
+    },
+  ],
+};
+const [LU, LW] = SUITE_PART_LONG_NAMES;
+SCENARIOS.suitePartsLayout = {
+  ...SCENARIOS.converge,
+  config: { suiteCommand: "./suite.sh" },
+  suite: [{ stages: [{ append: announce(SUITE_PART_LONG_NAMES) }, { append: partStarted(LU), afterMs: 1000 }, { append: partEnded(LU), afterMs: 1000 }, { append: partStarted(LW), afterMs: 1000 }], result: "hang" }],
+};
 // Issue #120: the server of a project whose tracker cannot be reached: no tracker is configured, so each tab shows a notice.
 SCENARIOS.noTracker = SCENARIOS.converge;
 const name = process.env.SCENARIO ?? "converge";

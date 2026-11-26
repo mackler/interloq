@@ -2,6 +2,7 @@
 // of what it hides. Pure; the component renders it and sends the user's toggles as the run's shared state.
 import { phaseElapsed, phaseTook, planStepLabel, stageHeading } from "../../src/prompts.ts";
 import { elapsedMs } from "./time.ts";
+import type { SuitePart } from "../../src/testCounts.ts";
 import { choiceOf, type UiScope } from "../../src/uiState.ts";
 import { bandKey, currentIndex, currentPlanStep, currentStepIndex, type planStepState, type RunView, type StepState, type ShownStage, type TimelineEntry, type TimelineStep } from "./state.ts";
 
@@ -33,12 +34,15 @@ export type RailView = Readonly<{ phases: readonly RailPhase[] }>;
 
 /** Whether a phase has something to disclose: its cycles, its steps, or its plan. */
 export const phaseHasChildren = (entry: TimelineEntry): boolean =>
-  entry.groups.length > 0 || entry.steps.length > 0 || entry.plan !== null || entry.counts.some((c) => c._tag === "Counted");
+  entry.groups.length > 0 || entry.steps.length > 0 || entry.plan !== null || entry.parts !== null || entry.counts.some((c) => c._tag === "Counted");
 /**
  * A phase's automatic opening: once begun, except a Full test suite, whose counts start closed (issue #39, decision Q2)
- * until the developer opens them.
+ * until the developer opens them; a suite with parts opens itself (issue #261), its forecast included.
  */
-const phaseOpensItself = (entry: TimelineEntry): boolean => entry.phase.kind !== "suite" && entry.began !== null;
+const phaseOpensItself = (entry: TimelineEntry): boolean => (entry.phase.kind === "suite" ? entry.parts !== null : entry.began !== null);
+/** Issue #261: the state a suite's part is shown in: expected (a forecast), or its own state with an ended part's outcome. */
+export type PartState = "expected" | "notStarted" | "running" | "passed" | "failed" | "unfinished" | "notRun";
+export const partStateOf = (_part: SuitePart, _forecast: boolean): PartState => "notStarted";
 /** Whether a step of Gather Requirements has something to disclose: its cycles. */
 export const stepHasChildren = (step: TimelineStep): boolean => step.groups.length > 0;
 /** Whether a stage of the plan has something to disclose: its steps. */

@@ -99,3 +99,35 @@ describe("the Full test suite row with counts (issue #39)", () => {
     expect(railView({ ...emptyRun(1), timeline: [suiteEntry([build])] }, false, false).phases[0].node).toBe(PLAIN);
   });
 });
+
+// Issue #261 (S33): a Full test suite row with parts is a disclosure, open while untouched (open while the suite runs),
+// the developer's choice winning; one with neither parts nor counts stays plain.
+describe("the Full test suite row with parts (issue #261)", () => {
+  const scope: UiScope = { _tag: "RailPhase", phase: "suite-1" };
+  const withParts = (forecast: boolean): TimelineEntry => ({
+    ...entryOf("active", "2026-11-03T00:00:00.000Z", null),
+    phase: { kind: "suite", n: 1 },
+    label: "Full test suite",
+    parts: { forecast, parts: [{ name: "npm run a", state: { _tag: "Running", startedAt: "2026-11-03T00:00:01.000Z" } }, { name: "npm run b", state: { _tag: "NotStarted" } }] },
+  });
+  test("with parts it is a disclosure, open while untouched, a forecast included; the developer's closing wins", () => {
+    for (const forecast of [false, true]) {
+      const run = { ...emptyRun(1), timeline: [withParts(forecast)] };
+      expect(railView(run, false, false).phases[0].node).toMatchObject({ _tag: "Disclosure", scope, open: true });
+      expect(railView({ ...run, ui: withFlag(emptyUiState, { scope, open: false }) }, false, false).phases[0].node).toMatchObject({ _tag: "Disclosure", open: false });
+    }
+  });
+  test("with neither parts nor counts it is plain", () => {
+    expect(railView({ ...emptyRun(1), timeline: [{ ...withParts(false), parts: null }] }, false, false).phases[0].node).toBe(PLAIN);
+  });
+  test("property: for any parts and any explicit choice of the scope, the row's open state is that choice", () => {
+    fc.assert(
+      fc.property(fc.boolean(), fc.boolean(), fc.array(fc.boolean(), { minLength: 1, maxLength: 4 }), (forecast, open, extra) => {
+        const ui = [...extra, open].reduce((u, o) => withFlag(u, { scope, open: o }), emptyUiState);
+        const node = railView({ ...emptyRun(1), timeline: [withParts(forecast)], ui }, false, false).phases[0].node;
+        expect(node).toMatchObject({ _tag: "Disclosure", open });
+      }),
+      { numRuns: 100 },
+    );
+  });
+});
