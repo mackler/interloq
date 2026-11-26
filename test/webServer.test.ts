@@ -758,6 +758,7 @@ test("tabs of one run agree that the Full test suite row is open, then closed", 
       began: null, ended: null, currentStep: null, lastStarted: null, acted: [], record: null,
       result: "passed",
       counts: [{ _tag: "Counted", name: "npm run test:unit", outcome: "passed", scope: "whole", counts: { passed: 10, failed: 0, skipped: 1 } }],
+      parts: null,
     };
     const rowOpen = (c: Client): boolean => {
       const node = railView({ ...view(c)!, timeline: [suite] }, false, false).phases[0].node;

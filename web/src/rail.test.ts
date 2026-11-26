@@ -28,6 +28,7 @@ const entryOf = (state: TimelineEntry["state"], began: string | null, ended: str
   record: null,
   result: null,
   counts: [],
+  parts: null,
 });
 
 const MIN = Date.parse("2026-01-01T00:00:00.000Z");

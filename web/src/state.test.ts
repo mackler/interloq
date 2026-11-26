@@ -1,5 +1,5 @@
 import { ABANDONED, COMPLETED, HALTED, INTERRUPTED, SENT_BACK_PARKED, UNESTABLISHED_ENDING, endedEvent } from "../../test/endingFixtures.ts";
-import type { CommandReport } from "../../src/testCounts.ts";
+import type { CommandReport, SuitePart } from "../../src/testCounts.ts";
 import { PREPARATION_VIEW_OFF, type PreparationStatus, type PreparationView } from "../../src/preparationSwitch.ts";
 import type { ListedItem } from "../../src/protocol.ts";
 import fc from "fast-check";
@@ -2231,7 +2231,7 @@ describe("the rail as a tree that collapses", () => {
         const base = emptyRun(1);
         const kinds = ["formulate", "terms", "clarification"] as const;
         const entry: TimelineEntry = {
-          phase: { kind: "execution", n: 1 }, label: "Implementation", state: "active" as const, began: null, ended: null, currentStep: null, lastStarted: null, acted: [], record: null, result: null, counts: [],
+          phase: { kind: "execution", n: 1 }, label: "Implementation", state: "active" as const, began: null, ended: null, currentStep: null, lastStarted: null, acted: [], record: null, result: null, counts: [], parts: null,
           groups: Array.from({ length: groups }, () => group),
           steps: steps.map((g, i) => ({ kind: kinds[i], label: kinds[i], state: "done" as const, count: null, base: { answered: 0, total: 0 }, groups: Array.from({ length: g }, () => group) })),
           plan: plan === null ? null : { stages: plan.map((n, k) => ({ key: `current-${k + 1}`, number: k + 1, title: `t${k}`, steps: Array.from({ length: n }, (_, j) => recorded(`S${k}-${j}`)) })) },
@@ -3963,5 +3963,56 @@ describe("run time (issue #18)", () => {
   test("an Ended stamped before its Started gives a run time of 0, never a negative one", () => {
     const run = foldEvent(foldEvent(emptyRun(1), { time: at(10), event: started }), { time: at(5), event: endedEvent(COMPLETED) });
     expect(run.ended).toEqual({ ending: COMPLETED, runTimeMs: 0 });
+  });
+});
+
+// Issue #261 (S5): each Full test suite's parts are kept on its entry, live and in a replay alike; a run that ends before
+// the server's close leaves no part running, and a forecast is dropped.
+describe("the parts of a Full test suite (issue #261)", () => {
+  const suite: Phase = { kind: "suite", n: 1 };
+  const pass: CommandReport = { _tag: "Counted", name: "npm run a", outcome: "passed", scope: "whole", counts: { passed: 12, failed: 0, skipped: 3 } };
+  const fail: CommandReport = { _tag: "Counted", name: "npm run b", outcome: "failed", scope: "whole", counts: { passed: 4, failed: 2, skipped: 1 } };
+  const ns = { _tag: "NotStarted" } as const;
+  const parts = (...ps: SuitePart[]) => notified({ _tag: "SuiteParts", phase: suite, forecast: false, parts: ps });
+  const entryAfter = (events: readonly RunEvent[], times?: readonly number[]) =>
+    [fold(live([started, ...events], 1, times)), replayed([started, ...events], 1, 1, times)].map((s) => runOf(s, "implementation")!.timeline.find((e) => e.phase.kind === "suite")!);
+  const began = notified({ _tag: "PhaseBegan", phase: suite });
+  test("three parts not started, then running, then one passed and one failed, each step's parts kept whole", () => {
+    const steps: SuitePart[][] = [
+      [{ name: "npm run a", state: ns }, { name: "npm run b", state: ns }, { name: "npm run c", state: ns }],
+      [{ name: "npm run a", state: { _tag: "Running", startedAt: at(2) } }, { name: "npm run b", state: ns }, { name: "npm run c", state: ns }],
+      [
+        { name: "npm run a", state: { _tag: "Ended", startedAt: at(2), endedAt: at(3), report: pass } },
+        { name: "npm run b", state: { _tag: "Ended", startedAt: null, endedAt: at(4), report: fail } },
+        { name: "npm run c", state: ns },
+      ],
+    ];
+    for (const [i] of steps.entries()) {
+      for (const entry of entryAfter([began, ...steps.slice(0, i + 1).map((p) => parts(...p))])) expect(entry.parts).toEqual({ forecast: false, parts: steps[i] });
+    }
+  });
+  test("two parts running at once", () => {
+    const both: SuitePart[] = [{ name: "npm run a", state: { _tag: "Running", startedAt: at(1) } }, { name: "npm run b", state: { _tag: "Running", startedAt: at(1) } }];
+    for (const entry of entryAfter([began, parts(...both)])) expect(entry.parts?.parts.map((p) => p.state._tag)).toEqual(["Running", "Running"]);
+  });
+  test("a run that ends with one part running and one not started: unfinished at the end's time, and not run", () => {
+    const events = [began, parts({ name: "npm run a", state: { _tag: "Running", startedAt: at(1) } }, { name: "npm run b", state: ns }), endedEvent(HALTED)];
+    for (const entry of entryAfter(events, [0, 1, 2, 7])) {
+      expect(entry.parts?.parts).toEqual([
+        { name: "npm run a", state: { _tag: "Unfinished", startedAt: at(1), endedAt: at(7) } },
+        { name: "npm run b", state: { _tag: "NotRun" } },
+      ]);
+    }
+  });
+  test("a forecast is kept as a forecast, and dropped by parts withdrawn or by the phase's end", () => {
+    const forecast = notified({ _tag: "SuiteParts", phase: suite, forecast: true, parts: [{ name: "npm run a", state: ns }] });
+    for (const entry of entryAfter([began, forecast])) expect(entry.parts).toEqual({ forecast: true, parts: [{ name: "npm run a", state: ns }] });
+    for (const entry of entryAfter([began, forecast, parts()])) expect(entry.parts).toBe(null);
+    for (const entry of entryAfter([began, forecast, notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) expect(entry.parts).toBe(null);
+  });
+  test("a suite with no parts keeps none, and its counts as before", () => {
+    for (const entry of entryAfter([began, notified({ _tag: "SuiteCounted", phase: suite, commands: [pass] }), notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) {
+      expect([entry.parts, entry.counts]).toEqual([null, [pass]]);
+    }
   });
 });

@@ -23,7 +23,7 @@ const build: CommandReport = { _tag: "Uncounted", name: "npm run build", outcome
 const entry: TimelineEntry = {
   phase: { kind: "suite", n: 1 }, label: "Full test suite", groups: [], steps: [], state: "done", plan: null,
   began: "2026-11-03T00:00:00.000Z", ended: "2026-11-03T00:10:00.000Z", currentStep: null, lastStarted: null, acted: [], record: null,
-  result: "passed", counts: [build, unit, web],
+  result: "passed", counts: [build, unit, web], parts: null,
 };
 const scope: UiScope = { _tag: "RailPhase", phase: "suite-1" };
 

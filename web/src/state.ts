@@ -19,7 +19,7 @@ import { piecesText } from "../../src/pieces.ts";
 import { isDecide, isTermsRequest } from "../../src/input.ts";
 import { correctionCount } from "../../src/issueLog.ts";
 import { SUITE_OUTCOMES, type SuiteOutcome } from "../../src/suite.ts";
-import type { CommandReport } from "../../src/testCounts.ts";
+import { closedParts, type CommandReport, type SuitePart } from "../../src/testCounts.ts";
 import { countOfKind, type LoopResult, type Phase, phaseName, type StepReport, type UiEvent } from "../../src/uiEvents.ts";
 import type { LimitWaitBasis } from "../../src/limitReset.ts";
 import type { LimitPause } from "./notify.ts";
@@ -115,7 +115,11 @@ export type TimelineEntry = Readonly<{
   result: SuiteOutcome | null;
   /** Issue #39: a Full test suite's commands with their counts, as its SuiteCounted gives them; empty for every other phase and where none were reported. */
   counts: readonly CommandReport[];
+  /** Issue #261: a Full test suite's parts as its latest SuiteParts gives them, or its forecast; null for every other phase and where it has none. */
+  parts: SuitePartsShown | null;
 }>;
+/** Issue #261: a Full test suite's parts as the rail shows them, and whether they are the forecast of its previous run. */
+export type SuitePartsShown = Readonly<{ forecast: boolean; parts: readonly [SuitePart, ...SuitePart[]] }>;
 /** An agent call that runs; calls nest when a decision is taken inside an execution call (P1-R2-1). */
 export type AgentCall = Readonly<{ agent: Agent; purpose: string; label: string; startedAt: string; callId: string }>;
 /** The prompt the run waits on, with every choice it offers (the catalog's and those of the preceding event). */
@@ -684,6 +688,7 @@ const newEntry = (phase: Phase, state: TimelineState): TimelineEntry => ({
   record: null,
   result: null,
   counts: [],
+  parts: null,
 });
 /** Whether an entry has begun or ended (issue #173): an entry ahead, or not reached at a halt, has not. */
 export const begun = (e: TimelineEntry): boolean => e.state !== "ahead" && e.state !== "notReached";
@@ -865,12 +870,23 @@ const plus = (a: StepCount, b: StepCount): StepCount => ({ answered: a.answered 
  * after success, the active one's steps never begun skipped (`endSteps`).
  */
 /** Issue #44: by the run's ending, so an end not established claims nothing and leaves what it did not begin not reached. */
-const endEntry = (e: TimelineEntry, ending: Ending, time: string): TimelineEntry => {
+const endEntry = (e0: TimelineEntry, ending: Ending, time: string): TimelineEntry => {
+  const e = endedParts(e0, time);
   const atItsEnd = endsAtItsEnd(ending);
   const end = atItsEnd ? "done" : "stopped";
   const unreached = (st: TimelineStep): TimelineStep => (!atItsEnd && st.state === "ahead" ? { ...st, state: "notReached" } : st);
   if (e.state === "active") return endSteps({ ...e, state: end, steps: e.steps.map(unreached), ended: time, currentStep: null }, end);
   return !atItsEnd && e.state === "ahead" ? { ...e, state: "notReached", steps: e.steps.map(unreached) } : e;
+};
+/**
+ * Issue #261: a suite's parts once its phase or its run ended, where the server's close did not arrive: a forecast
+ * dropped, every part left running or not started closed, so no running indicator or advancing time remains.
+ */
+const endedParts = (e: TimelineEntry, time: string): TimelineEntry => {
+  if (e.parts === null) return e;
+  if (e.parts.forecast) return { ...e, parts: null };
+  const [first, ...rest] = closedParts(e.parts.parts, time).parts;
+  return first === undefined ? { ...e, parts: null } : { ...e, parts: { forecast: false, parts: [first, ...rest] } };
 };
 /** The entry with its active steps ended in `state`, and the steps it never began skipped: its phase is over. */
 const endSteps = (e: TimelineEntry, state: "done" | "stopped"): TimelineEntry => ({ ...e, steps: e.steps.map((st) => (st.state === "active" ? { ...st, state } : st.state === "ahead" ? { ...st, state: "skipped" } : st)) });
@@ -901,9 +917,13 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       return reshow(relabel({ ...next, phase: bandOf(event.phase, time, countIn(next, event.phase)) }));
     }
     case "PhaseEnded":
-      return reshow({ ...withoutHelp(withActivity(run, "")), expired: run.expired, busy: false, calls: [], retry: null, timeline: run.timeline.map((e) => (e.state === "active" && samePhase(e.phase, event.phase) ? recorded(endSteps({ ...e, state: "done", ended: time, currentStep: null, result: suiteResultOf(event.phase, event.result) }, "done"), run.plan) : e)) });
-    case "SuiteParts":
-      return run;
+      return reshow({ ...withoutHelp(withActivity(run, "")), expired: run.expired, busy: false, calls: [], retry: null, timeline: run.timeline.map((e) => (e.state === "active" && samePhase(e.phase, event.phase) ? recorded(endSteps({ ...endedParts(e, time), state: "done", ended: time, currentStep: null, result: suiteResultOf(event.phase, event.result) }, "done"), run.plan) : e)) });
+    case "SuiteParts": {
+      if (event.phase.kind !== "suite") return run;
+      const [first, ...rest] = event.parts;
+      const parts: SuitePartsShown | null = first === undefined ? null : { forecast: event.forecast, parts: [first, ...rest] };
+      return { ...run, timeline: run.timeline.map((e) => (samePhase(e.phase, event.phase) ? { ...e, parts } : e)) };
+    }
     case "SuiteCounted":
       return event.phase.kind === "suite" ? { ...run, timeline: run.timeline.map((e) => (samePhase(e.phase, event.phase) ? { ...e, counts: event.commands } : e)) } : run;
     case "RoundBegan":
