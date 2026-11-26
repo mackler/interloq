@@ -588,18 +588,21 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const watch = yield* Ref.make<Watch>({ applied: 0, parts: [], announced: false, whileRunning: false, failed: false });
         const tell = (parts: readonly SuitePart[]) => ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts });
         const readText = store.readSuiteCounts(n).pipe(Effect.orElseSucceed(() => Option.none<string>()));
-        /** Applies each line not yet applied, in file order, telling the page after each. */
+        /** S32: the Clock's time when the command returned or was interrupted, recorded once. */
+        const returnedAt = yield* Ref.make(Option.none<number>());
+        const markReturned = Effect.flatMap(Clock.currentTimeMillis, (ms) => Ref.update(returnedAt, (at) => (Option.isNone(at) ? Option.some(ms) : at)));
+        /** Applies each line not yet applied, in file order, telling the page after each; a line's update and its notification are one step. */
         const apply = (lines: readonly SuiteLine[]) =>
           Effect.forEach(
             lines,
             (line, i) =>
-              Effect.gen(function* () {
+              Effect.uninterruptible(Effect.gen(function* () {
                 const w = yield* Ref.get(watch);
                 if (i < w.applied) return;
                 const parts = appliedLine(w.parts, line);
                 yield* Ref.set(watch, { ...w, applied: i + 1, parts, announced: true });
                 yield* tell(parts);
-              }),
+              })),
             { discard: true },
           );
         const poll = Effect.gen(function* () {
@@ -608,7 +611,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
           const read = readSuiteLines(text.value, false);
           if (Result.isFailure(read)) return yield* Ref.update(watch, (w) => ({ ...w, failed: true }));
           if (Option.isNone(read.success) || (yield* Ref.get(watch)).failed) return;
-          yield* Ref.update(watch, (w) => ({ ...w, whileRunning: true }));
+          // Read after the file was read: a read spanning the return counts as after it, erring toward a forecast.
+          if (Option.isNone(yield* Ref.get(returnedAt))) yield* Ref.update(watch, (w) => ({ ...w, whileRunning: true }));
           yield* apply(read.success.value);
         });
         const poller = yield* Effect.forkChild(Effect.forever(Effect.sleep(SUITE_PARTS_POLL_MS).pipe(Effect.andThen(poll))));
@@ -624,7 +628,9 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             const lines = Result.isSuccess(whole) ? whole.success : Result.getOrElse(readSuiteLines(text, false), () => Option.none());
             if (!(yield* Ref.get(watch)).failed && Option.isSome(lines)) yield* apply(lines.value);
             const w = yield* Ref.get(watch);
-            const ending = w.announced ? closedParts(w.parts, new Date(yield* Clock.currentTimeMillis).toISOString()) : { parts: w.parts, lines: [] };
+            const returned = yield* Ref.get(returnedAt);
+            const closedAt = Option.isSome(returned) ? returned.value : yield* Clock.currentTimeMillis;
+            const ending = w.announced ? closedParts(w.parts, new Date(closedAt).toISOString()) : { parts: w.parts, lines: [] };
             const write = closingWrite(text, ending.lines);
             const wrote = yield* (write._tag === "Append" ? store.appendSuiteCounts(n, write.text) : write._tag === "Rewrite" ? store.writeSuiteCounts(n, write.text) : Effect.void).pipe(
               Effect.as(true),
@@ -636,7 +642,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             return result;
           }),
         );
-        return { close };
+        return { close, markReturned };
       });
 
     const suitePhase = (command: S.CommandLine, n: number, key: S.FinalCommand["key"]) =>
@@ -670,7 +676,9 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         );
         // Issue #261 (S31): every exit after the watcher exists, a success, a failure or an interruption, runs `finish`.
         return yield* Effect.gen(function* () {
-          const runSuite = (onOutput: (text: string) => void) => runner.run(command, store.project, config.suiteTimeoutMinutes * 60_000, onOutput, countsFile);
+          // S32: the instant the command returns or is interrupted, before its output is drained.
+          const runSuite = (onOutput: (text: string) => void) =>
+            runner.run(command, store.project, config.suiteTimeoutMinutes * 60_000, onOutput, countsFile).pipe(Effect.ensuring(watcher.markReturned));
           const result = yield* Result.match(processKeyOf({ kind: "suite", run: n }), { onFailure: () => runSuite(() => undefined), onSuccess: (key) => liveSuite(key, runSuite) });
           const closed = yield* watcher.close;
           yield* store.saveSuiteLog(n, result.output);
