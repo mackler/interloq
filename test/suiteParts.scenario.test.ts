@@ -51,6 +51,44 @@ test("(0b) releaseAll: a run whose interruption does not complete is reported by
   }
 });
 
+const busyWait = (ms: number): void => {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    // occupy the event loop
+  }
+};
+
+test("(0c) until fails within its bound when its condition is slow", async () => {
+  const slow = (): boolean => {
+    busyWait(40);
+    return false;
+  };
+  const t0 = performance.now();
+  await assert.rejects(
+    until(slow, "marker condition", 50),
+    (e: Error) => e instanceof assert.AssertionError && e.message.includes("no marker condition within 50 ms"),
+  );
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 180, `until took ${Math.round(elapsed)} ms against a 50 ms bound`);
+});
+
+test("(0d) until does not call its condition again after a sleep that resumes past its bound", async () => {
+  let calls = 0;
+  const pred = (): boolean => {
+    calls += 1;
+    if (calls === 1) {
+      setTimeout(() => busyWait(60), 0);
+      return false;
+    }
+    return true;
+  };
+  await assert.rejects(
+    until(pred, "late condition", 50),
+    (e: Error) => e instanceof assert.AssertionError && e.message.includes("no late condition within 50 ms"),
+  );
+  assert.equal(calls, 1);
+});
+
 const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
 const states = (parts: readonly SuitePart[]): string[] => parts.map((p) => `${p.name}:${p.state._tag}`);
 /** Whether conversation.md holds the parts line, under any label the run gave its suite, as a paragraph of its own. */

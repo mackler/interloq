@@ -87,11 +87,20 @@ export const within = <A>(what: string, p: Promise<A>, ms = 2000): Promise<A> =>
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 };
 
-/** Waits until `test` holds, or fails naming what was waited for. */
+/**
+ * Waits until `test` holds, or fails naming what was waited for. The bound is measured on elapsed time
+ * (`performance.now()`), so a slow condition or a timer that resumes late never stretches it, and the condition is never
+ * called again once the bound has passed.
+ */
 export const until = async (test: () => boolean, what: string, ms = 2000): Promise<void> => {
-  for (let waited = 0; !test(); waited += 10) {
-    if (waited >= ms) assert.fail(`no ${what} within ${ms} ms`);
+  const deadline = performance.now() + ms;
+  const late = (): boolean => performance.now() >= deadline;
+  if (test()) return;
+  for (;;) {
+    if (late()) assert.fail(`no ${what} within ${ms} ms`);
     await new Promise((r) => setTimeout(r, 10));
+    if (late()) assert.fail(`no ${what} within ${ms} ms`);
+    if (test()) return;
   }
 };
 
