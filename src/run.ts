@@ -622,13 +622,14 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const closingRead: Effect.Effect<ClosingRead> = Effect.map(Effect.result(store.readSuiteCounts(n)), (r): ClosingRead =>
           Result.isFailure(r) ? { _tag: "Failed" } : Option.isSome(r.success) ? { _tag: "Read", text: r.success.value } : { _tag: "Absent" },
         );
-        const closingText = (read: ClosingRead): string => {
+        /** S65: only a read establishes what the counts file holds; an absent or unreadable file is written nothing. */
+        const closingWriteOf = (read: ClosingRead, lines: readonly SuiteLine[]): ClosingWrite => {
           switch (read._tag) {
             case "Read":
-              return read.text;
+              return closingWrite(read.text, lines);
             case "Absent":
             case "Failed":
-              return "";
+              return { _tag: "Nothing" };
           }
         };
         type Closed = Readonly<{ parts: readonly SuitePart[]; announced: boolean; whileRunning: boolean; dropped: boolean }>;
@@ -639,16 +640,16 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             if (Option.isSome(done)) return done.value;
             yield* Fiber.interrupt(poller);
             const read = yield* closingRead;
-            const text = closingText(read);
-            const whole = readSuiteLines(text, true);
-            const lines = Result.isSuccess(whole) ? whole.success : Result.getOrElse(readSuiteLines(text, false), () => Option.none());
-            if (read._tag !== "Failed" && !(yield* Ref.get(watch)).failed && Option.isSome(lines)) yield* apply(lines.value);
+            if (read._tag === "Read" && !(yield* Ref.get(watch)).failed) {
+              const whole = readSuiteLines(read.text, true);
+              const lines = Result.isSuccess(whole) ? whole.success : Result.getOrElse(readSuiteLines(read.text, false), () => Option.none());
+              if (Option.isSome(lines)) yield* apply(lines.value);
+            }
             const w = yield* Ref.get(watch);
             const returned = yield* Ref.get(returnedAt);
             const closedAt = Option.isSome(returned) ? returned.value : yield* Clock.currentTimeMillis;
             const ending = w.announced ? closedParts(w.parts, new Date(closedAt).toISOString()) : { parts: w.parts, lines: [] };
-            // A failed read establishes nothing of what the file holds, so nothing is written to it.
-            const write: ClosingWrite = read._tag === "Failed" ? { _tag: "Nothing" } : closingWrite(text, ending.lines);
+            const write = closingWriteOf(read, ending.lines);
             const wrote = yield* (write._tag === "Append" ? store.appendSuiteCounts(n, write.text) : write._tag === "Rewrite" ? store.writeSuiteCounts(n, write.text) : Effect.void).pipe(
               Effect.as(true),
               Effect.orElseSucceed(() => false),

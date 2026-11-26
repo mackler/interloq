@@ -1,6 +1,8 @@
 // Issue #261 (S31): the parts line, and the line of a dropped cut-off line, are written once on every exit of the suite
 // phase: Stop task or the Stop answer of the suite question at any point after the close, and a store error there.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, test } from "node:test";
 import { Effect } from "effect";
 import { exitCodeOf } from "../src/program.ts";
@@ -8,7 +10,7 @@ import { describe, FileSystemError } from "../src/errors.ts";
 import { haltRecord, suiteStoppedText, TRANSPORT_ANSWERS } from "../src/prompts.ts";
 import type { StoreShape } from "../src/services.ts";
 import { partsOf, SUITE_PARTS_POLL_MS } from "../src/testCounts.ts";
-import { announceLine, endedLine, failingReads, gate, iso, ONE, partsEvents, passed, releaseAll, START, startedLine, startRun, SUITE, timedOut, until, wholeParts, within } from "./suitePartsHarness.ts";
+import { announceLine, endedLine, failingReads, gate, iso, ONE, partsEvents, passed, passedResult, releaseAll, START, startedLine, startRun, SUITE, timedOut, until, wholeParts, within } from "./suitePartsHarness.ts";
 
 afterEach(() => releaseAll());
 
@@ -185,3 +187,65 @@ for (const [label, ending, unterminated] of [
     assert.ok(!conversation.includes(DROPPED), conversation);
   });
 }
+
+// Issue #261 (S65): the harness's removing stage really deletes the counts file, so scenarios 19 and 19b test an absent file.
+test("(19-fixture) the staged suite's removing stage deletes the counts file", async () => {
+  const removeGate = gate();
+  const hold = gate();
+  const r = startRun([{ stages: [{ append: announceLine(NAMES) }, { append: "", remove: true, gate: removeGate.wait }, { append: () => "", gate: hold.wait }], result: "hang" }]);
+  await r.suiteStarted();
+  await r.linesWritten(1);
+  removeGate.open();
+  await until(() => !fs.existsSync(path.join(r.probe.dir, "suite-1-counts.json")), "the counts file removed");
+  await r.stop();
+});
+
+for (const [label, ending] of [
+  ["19", "normal"],
+  ["19b", "stop"],
+] as const) {
+  test(`(${label}) the counts file removed after its announcement was read${ending === "stop" ? ", by Stop task" : ""}: it stays absent, the parts closed from what was polled`, async () => {
+    const removeGate = gate();
+    const hold = gate();
+    const first = (at: string) => announceLine(NAMES)(at) + startedLine("npm run a")(at);
+    const file = (): string => path.join(r.probe.dir, "suite-1-counts.json");
+    const r = startRun([
+      ending === "normal"
+        ? { stages: [{ append: first }, { append: "", remove: true, gate: removeGate.wait }], result: timedOut }
+        : { stages: [{ append: first }, { append: "", remove: true, gate: removeGate.wait }, { append: () => "", gate: hold.wait }], result: "hang" },
+    ]);
+    await r.suiteStarted();
+    await r.linesWritten(2);
+    await r.poll();
+    await r.partsSeen(1);
+    assert.equal(partsEvents(r.probe.ui.notified, 1).at(-1)!.parts[0]!.state._tag, "Running");
+    const T = iso(START + SUITE_PARTS_POLL_MS);
+    removeGate.open();
+    if (ending === "normal") {
+      assert.equal(exitCodeOf(await r.exit()), 0);
+    } else {
+      await until(() => !fs.existsSync(file()), "the counts file removed");
+      const { requested, done } = r.requestStop();
+      await within("the stop request", requested);
+      await within("the run's end after Stop task", done);
+      assert.equal(exitCodeOf(await r.exit()), 130);
+    }
+    assert.equal(fs.existsSync(file()), false, "the close recreated the counts file");
+    const parts = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts;
+    assert.deepEqual(parts.map((p) => `${p.name}:${p.state._tag}`), ["npm run a:Unfinished", "npm run b:NotRun", "npm run c:NotRun"]);
+    const a = parts[0]!.state;
+    assert.ok(a._tag === "Unfinished" && a.endedAt === T, JSON.stringify(a));
+    if (ending === "normal") assert.deepEqual(r.record(1).parts, parts);
+    const conversation = r.conversation();
+    assert.equal(countOf(conversation, PARTS_LINE), 1, conversation);
+    assert.match(conversation, /its parts: [^\n]*\.\n\n/u);
+    assert.ok(!conversation.includes(DROPPED), conversation);
+  });
+}
+
+test("(19c) a suite that never writes its counts file leaves none and tells the page no parts", async () => {
+  const r = startRun([{ stages: [], result: passedResult }]);
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.equal(fs.existsSync(path.join(r.probe.dir, "suite-1-counts.json")), false);
+  assert.equal(partsEvents(r.probe.ui.notified).length, 0);
+});

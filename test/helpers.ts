@@ -898,9 +898,10 @@ export type GatedSuiteResult = Readonly<{ gate: () => Promise<void>; result: Sui
 /**
  * Issue #261: a suite run that writes its counts file in stages: each stage awaits its gate (interruptibly) or a real-time
  * delay, then appends its text, or the text its function returns for the Clock's time as an ISO string; then the run
- * completes with its result ("hang" never completes).
+ * completes with its result ("hang" never completes). A stage with `remove` deletes the counts file instead of appending
+ * (S65), so the file is really absent; its `append` is not written.
  */
-export type SuiteStage = Readonly<{ append: string | ((at: string) => string); gate?: () => Promise<void>; afterMs?: number }>;
+export type SuiteStage = Readonly<{ append: string | ((at: string) => string); gate?: () => Promise<void>; afterMs?: number; remove?: true }>;
 export type StagedSuiteResult = Readonly<{ stages: readonly SuiteStage[]; result: SuiteResult | "hang" }>;
 export type ScriptedSuiteResult = SuiteResult | "hang" | GatedSuiteResult | StagedSuiteResult;
 export class ScriptedSuite implements SuiteRunnerShape {
@@ -930,6 +931,7 @@ export class ScriptedSuite implements SuiteRunnerShape {
             if (stage.gate !== undefined) yield* awaited(stage.gate);
             if (stage.afterMs !== undefined) yield* awaited(() => new Promise((r) => setTimeout(r, stage.afterMs)));
             const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+            if (stage.remove === true) return fs.rmSync(countsFile, { force: true });
             fs.appendFileSync(countsFile, typeof stage.append === "string" ? stage.append : stage.append(at));
           }),
         ).pipe(Effect.andThen(result === "hang" ? Effect.never : Effect.succeed(result)));
