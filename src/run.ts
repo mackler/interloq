@@ -653,35 +653,44 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         // Issue #39: the command may write its counts to this file, which Interloq names in INTERLOQ_TEST_COUNTS_FILE.
         const countsFile = `${store.dir}/${pathOf({ kind: "suiteCountsFile", n })}`;
         const watcher = yield* watchParts(n, phase);
+        // Each of the two lines is written at most once, whichever exit runs `finish` first; a failed write is ignored.
+        const recorded = yield* Ref.make({ parts: false, dropped: false });
+        const once = (which: "parts" | "dropped", line: string) =>
+          Effect.gen(function* () {
+            if ((yield* Ref.get(recorded))[which]) return;
+            yield* Ref.update(recorded, (r) => ({ ...r, [which]: true }));
+            yield* writeLine(line).pipe(Effect.ignore);
+          });
         const finish = Effect.uninterruptible(
           Effect.gen(function* () {
             const closed = yield* watcher.close;
-            if (closed.dropped) yield* writeLine(suiteCountsLineDroppedLine(name));
-            if (closed.parts.length > 0) yield* writeLine(suitePartsLine(name, closed.parts));
+            if (closed.dropped) yield* once("dropped", suiteCountsLineDroppedLine(name));
+            if (closed.parts.length > 0) yield* once("parts", suitePartsLine(name, closed.parts));
           }),
-        ).pipe(Effect.ignore);
-        const runSuite = (onOutput: (text: string) => void) => runner.run(command, store.project, config.suiteTimeoutMinutes * 60_000, onOutput, countsFile);
-        const result = yield* Result.match(processKeyOf({ kind: "suite", run: n }), { onFailure: () => runSuite(() => undefined), onSuccess: (key) => liveSuite(key, runSuite) }).pipe(
-          Effect.onInterrupt(() => finish),
         );
-        const closed = yield* watcher.close;
-        yield* store.saveSuiteLog(n, result.output);
-        const log = recordPath(store.root, { kind: "suiteLog", n });
-        // Issue #39: the counts the command wrote, recorded in suite-<n>.json and notified to the page where it reported any.
-        const reported = suiteReportedOf(yield* store.readSuiteCounts(n));
-        if (forecast && !closed.announced) yield* ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts: [] });
-        yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: closed.parts });
-        yield* finish;
-        const partNames = closed.announced ? closed.parts.map((p) => p.name) : reported._tag === "Reported" ? reported.commands.map((c) => c.name) : [];
-        const reports: readonly CommandReport[] = reported._tag === "Reported" ? reported.commands : [];
-        if (reported._tag === "Reported") yield* ui.notify({ _tag: "SuiteCounted", phase, commands: reported.commands });
-        yield* ui.notify({ _tag: "PhaseEnded", phase, result: suiteOutcomeOf(result) });
-        const verdict = suiteVerdictOf(result);
-        const fall = fallSince(key, reports);
-        const withFall = (line: string): string => (fall === "" ? line : `${line} ${fall}`);
-        if (verdict._tag === "Passed") yield* sayAndWrite(withFall(suitePassedLine(name, command, reports)));
-        if (verdict._tag === "WorkFailed") yield* sayAndWrite(withFall(suiteFailedLine(name, command, verdict.reason, log, reports)));
-        return { verdict, log, tail: tailLines(result.output, SUITE_TAIL_LINES), reports, partNames, announcedWhileRunning: closed.whileRunning };
+        // Issue #261 (S31): every exit after the watcher exists, a success, a failure or an interruption, runs `finish`.
+        return yield* Effect.gen(function* () {
+          const runSuite = (onOutput: (text: string) => void) => runner.run(command, store.project, config.suiteTimeoutMinutes * 60_000, onOutput, countsFile);
+          const result = yield* Result.match(processKeyOf({ kind: "suite", run: n }), { onFailure: () => runSuite(() => undefined), onSuccess: (key) => liveSuite(key, runSuite) });
+          const closed = yield* watcher.close;
+          yield* store.saveSuiteLog(n, result.output);
+          const log = recordPath(store.root, { kind: "suiteLog", n });
+          // Issue #39: the counts the command wrote, recorded in suite-<n>.json and notified to the page where it reported any.
+          const reported = suiteReportedOf(yield* store.readSuiteCounts(n));
+          if (forecast && !closed.announced) yield* ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts: [] });
+          yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: closed.parts });
+          yield* finish;
+          const partNames = closed.announced ? closed.parts.map((p) => p.name) : reported._tag === "Reported" ? reported.commands.map((c) => c.name) : [];
+          const reports: readonly CommandReport[] = reported._tag === "Reported" ? reported.commands : [];
+          if (reported._tag === "Reported") yield* ui.notify({ _tag: "SuiteCounted", phase, commands: reported.commands });
+          yield* ui.notify({ _tag: "PhaseEnded", phase, result: suiteOutcomeOf(result) });
+          const verdict = suiteVerdictOf(result);
+          const fall = fallSince(key, reports);
+          const withFall = (line: string): string => (fall === "" ? line : `${line} ${fall}`);
+          if (verdict._tag === "Passed") yield* sayAndWrite(withFall(suitePassedLine(name, command, reports)));
+          if (verdict._tag === "WorkFailed") yield* sayAndWrite(withFall(suiteFailedLine(name, command, verdict.reason, log, reports)));
+          return { verdict, log, tail: tailLines(result.output, SUITE_TAIL_LINES), reports, partNames, announcedWhileRunning: closed.whileRunning };
+        }).pipe(Effect.onExit(() => finish));
       });
 
     /**
