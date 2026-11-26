@@ -347,6 +347,10 @@ export interface StoreShape {
   saveSuiteLog(n: number, text: string): Effect.Effect<void, StoreError>;
   /** Issue #39: the counts file suite run n's command wrote (suite-<n>-counts.json), none where it wrote none. */
   readSuiteCounts(n: number): Effect.Effect<Option.Option<string>, StoreError>;
+  /** Issue #261: Interloq's closing lines appended to suite run n's counts file, once its command has ended. */
+  appendSuiteCounts(n: number, text: string): Effect.Effect<void, StoreError>;
+  /** Issue #261: suite run n's counts file rewritten whole, through a temporary name, once its command has ended. */
+  writeSuiteCounts(n: number, text: string): Effect.Effect<void, StoreError>;
   /** Issue #39: Interloq's record of suite run n's counts (suite-<n>.json), and that record read back, none where absent. */
   saveSuiteRecord(n: number, record: SuiteRecord): Effect.Effect<void, StoreError>;
   loadSuiteRecord(n: number): Effect.Effect<Option.Option<SuiteRecord>, StoreError>;

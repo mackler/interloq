@@ -513,6 +513,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const file = at({ kind: "suiteCountsFile", n });
           return (yield* exists(file)) ? Option.some(yield* readText(file)) : Option.none();
         }),
+      appendSuiteCounts: (n, text) => append(at({ kind: "suiteCountsFile", n }), text),
+      writeSuiteCounts: (n, text) =>
+        Effect.gen(function* () {
+          const file = at({ kind: "suiteCountsFile", n });
+          const temporary = yield* temporaryOf(file);
+          yield* writeText(temporary, text);
+          yield* renameInto(temporary, file);
+        }),
       saveSuiteRecord: (n, record) => saveRecord({ kind: "suiteRecord", n }, record),
       loadSuiteRecord: (n) =>
         Effect.gen(function* () {

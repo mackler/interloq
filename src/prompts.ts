@@ -2538,6 +2538,33 @@ export function suitePartStateText(part: SuitePart): string {
 export function suitePartsText(parts: readonly SuitePart[], forecast: boolean): string {
   return parts.length === 0 ? "no parts." : `${parts.map((p) => `${p.name} ${forecast ? "expected" : suitePartStateText(p)}`).join("; ")}.`;
 }
+/**
+ * Issue #261: a suite run's parts as conversation.md records them, each with its start and end in UTC and its result:
+ * passed, failed, unfinished (started, stopped at the suite run's end), not run. Written only, never said.
+ */
+export function suitePartsLine(label: string, parts: readonly SuitePart[]): string {
+  const clock = (at: string): string => `${new Date(at).toISOString().slice(11, 19)} UTC`;
+  const partText = (part: SuitePart): string => {
+    const s = part.state;
+    switch (s._tag) {
+      case "NotStarted":
+        return `${part.name} not started`;
+      case "Running":
+        return `${part.name} running since ${clock(s.startedAt)}`;
+      case "Ended":
+        return `${part.name} ${suitePartStateText(part)}, ${s.startedAt === null ? "" : `started ${clock(s.startedAt)}, `}ended ${clock(s.endedAt)}`;
+      case "Unfinished":
+        return `${part.name} unfinished, started ${clock(s.startedAt)}, stopped at the suite run's end ${clock(s.endedAt)}`;
+      case "NotRun":
+        return `${part.name} not run`;
+    }
+  };
+  return `${label}, its parts: ${parts.map(partText).join("; ")}.`;
+}
+/** Issue #261: a suite run's counts file ended in a cut-off line, which Interloq dropped when it closed the parts. */
+export function suiteCountsLineDroppedLine(label: string): string {
+  return `${label}: the counts file's cut-off last line was dropped.`;
+}
 /** Issue #39: each passed count that fell since an earlier suite run, stated as a change and judged no further. */
 export function fallenCountsText(falls: readonly Fall[], earlierLabel: string): string {
   return falls.map((f) => `The passed count of ${f.name} fell from ${f.before} in ${earlierLabel} to ${f.after}.`).join(" ");

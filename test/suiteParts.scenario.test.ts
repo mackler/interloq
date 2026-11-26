@@ -1,0 +1,309 @@
+// Issue #261 (S4): the suite phase reads the counts file while the suite runs, tells the page each line in order, closes
+// the parts a suite run ended without, records them, and forecasts a suite that named its parts only at its end.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Effect } from "effect";
+import { exitCodeOf } from "../src/program.ts";
+import { FileSystemError } from "../src/errors.ts";
+import { FULL_SUITE_PHASE, suiteCountsLineDroppedLine, suitePartsLine } from "../src/prompts.ts";
+import { encodeCountsFile, partsOf, type SuitePart } from "../src/testCounts.ts";
+import {
+  announceLine,
+  endedLine,
+  exitFailed,
+  gate,
+  iso,
+  partsEvents,
+  passed,
+  passedResult,
+  START,
+  startedLine,
+  startRun,
+  timedOut,
+  TWO,
+  wholeParts,
+  ONE,
+} from "./suitePartsHarness.ts";
+
+const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
+const states = (parts: readonly SuitePart[]): string[] => parts.map((p) => `${p.name}:${p.state._tag}`);
+/** Whether conversation.md holds the parts line, under any label the run gave its suite, as a paragraph of its own. */
+const holdsParagraph = (conversation: string, line: (label: string) => string): boolean =>
+  [FULL_SUITE_PHASE, `${FULL_SUITE_PHASE} 1`].some((label) => conversation.includes(`${line(label).trim()}\n\n`));
+
+test("(1) three parts announced and run one at a time: all three not started first, then each start and end in order", async () => {
+  const gates = [gate(), gate(), gate(), gate(), gate(), gate()];
+  const r = startRun([
+    {
+      stages: [
+        { append: announceLine(NAMES) },
+        { append: startedLine("npm run a"), gate: gates[0]!.wait },
+        { append: endedLine(passed("npm run a")), gate: gates[1]!.wait },
+        { append: startedLine("npm run b"), gate: gates[2]!.wait },
+        { append: endedLine(passed("npm run b")), gate: gates[3]!.wait },
+        { append: startedLine("npm run c"), gate: gates[4]!.wait },
+        { append: endedLine(passed("npm run c")), gate: gates[5]!.wait },
+      ],
+      result: passedResult,
+    },
+  ]);
+  await r.suiteStarted();
+  await r.poll();
+  await r.partsSeen(1);
+  for (const [i, g] of gates.entries()) {
+    g.open();
+    await r.linesWritten(i + 2);
+    await r.poll();
+    await r.partsSeen(i + 2);
+  }
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  const seen = partsEvents(r.probe.ui.notified).map((e) => states(e.parts).join(" "));
+  assert.deepEqual(seen, [
+    "npm run a:NotStarted npm run b:NotStarted npm run c:NotStarted",
+    "npm run a:Running npm run b:NotStarted npm run c:NotStarted",
+    "npm run a:Ended npm run b:NotStarted npm run c:NotStarted",
+    "npm run a:Ended npm run b:Running npm run c:NotStarted",
+    "npm run a:Ended npm run b:Ended npm run c:NotStarted",
+    "npm run a:Ended npm run b:Ended npm run c:Running",
+    "npm run a:Ended npm run b:Ended npm run c:Ended",
+  ]);
+  const last = partsEvents(r.probe.ui.notified).at(-1)!.parts[0]!.state;
+  assert.ok(last._tag === "Ended" && last.startedAt === iso(START + 500) && last.endedAt === iso(START + 1000), JSON.stringify(last));
+  const tail = r.probe.ui.notified.filter((e) => e._tag === "SuiteParts" || e._tag === "SuiteCounted" || (e._tag === "PhaseEnded" && e.phase.kind === "suite")).slice(-3).map((e) => e._tag);
+  assert.deepEqual(tail, ["SuiteParts", "SuiteCounted", "PhaseEnded"]);
+  assert.ok(holdsParagraph(r.conversation(), (label) => suitePartsLine(label, partsEvents(r.probe.ui.notified).at(-1)!.parts)), r.conversation());
+});
+
+test("(2) a burst read at once is told one line at a time: the announcement alone, then each start and end in file order", async () => {
+  const burst = (at: string) =>
+    [announceLine(NAMES), startedLine("npm run a"), startedLine("npm run b"), startedLine("npm run c"), endedLine(passed("npm run a")), endedLine(passed("npm run b"))]
+      .map((f) => f(at))
+      .join("");
+  const g = gate();
+  const r = startRun([{ stages: [{ append: burst }, { append: endedLine(passed("npm run c")), gate: g.wait }], result: passedResult }]);
+  await r.suiteStarted();
+  await r.linesWritten(6);
+  await r.poll();
+  await r.partsSeen(6);
+  g.open();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.deepEqual(
+    partsEvents(r.probe.ui.notified).map((e) => states(e.parts).map((s) => s.split(":")[1]).join(",")),
+    ["NotStarted,NotStarted,NotStarted", "Running,NotStarted,NotStarted", "Running,Running,NotStarted", "Running,Running,Running", "Ended,Running,Running", "Ended,Ended,Running", "Ended,Ended,Ended"],
+  );
+});
+
+const earlyEnd = (result: typeof timedOut | "hang", extra: { append: string | ((at: string) => string) }[] = []) => {
+  const g = gate();
+  return {
+    g,
+    run: startRun([
+      {
+        stages: [
+          { append: (at) => [announceLine(NAMES), startedLine("npm run a"), endedLine(passed("npm run a")), startedLine("npm run b")].map((f) => f(at)).join("") },
+          ...extra.map((s) => ({ ...s, gate: g.wait })),
+          ...(extra.length === 0 ? [{ append: "", gate: g.wait }] : []),
+        ],
+        result,
+      },
+    ]),
+  };
+};
+
+const assertClosed = (r: ReturnType<typeof startRun>, closedAt: string) => {
+  const last = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts;
+  assert.deepEqual(states(last), ["npm run a:Ended", "npm run b:Unfinished", "npm run c:NotRun"]);
+  const b = last[1]!.state;
+  assert.ok(b._tag === "Unfinished" && b.endedAt === closedAt, JSON.stringify(b));
+  const lines = wholeParts(r.counts());
+  assert.deepEqual(lines.slice(-2).map((l) => (l.kind === "closed" ? `${l.name}:${l.state}:${l.at}` : l.kind)), [`npm run b:unfinished:${closedAt}`, `npm run c:notRun:${closedAt}`]);
+  assert.deepEqual(partsOf(lines), last);
+};
+
+test("(3) an early end by the time limit: the ended part kept, the running one unfinished, the unstarted one not run, none failed", async () => {
+  const { g, run: r } = earlyEnd(timedOut);
+  await r.suiteStarted();
+  await r.linesWritten(4);
+  await r.poll();
+  await r.partsSeen(4);
+  g.open();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assertClosed(r, iso(START + 500));
+  assert.deepEqual(r.record(1).parts, partsEvents(r.probe.ui.notified, 1).at(-1)!.parts);
+  const ended = r.probe.ui.notified.find((e) => e._tag === "PhaseEnded" && e.phase.kind === "suite");
+  assert.ok(ended !== undefined && ended._tag === "PhaseEnded" && ended.result === "failed");
+  assert.ok(holdsParagraph(r.conversation(), (label) => suitePartsLine(label, r.record(1).parts)), r.conversation());
+});
+
+test("(4) the same ended by Stop task: closed the same way, its closing lines written and the parts line recorded", async () => {
+  const { run: r } = earlyEnd("hang");
+  await r.suiteStarted();
+  await r.linesWritten(4);
+  await r.poll();
+  await r.partsSeen(4);
+  await r.stop();
+  assert.equal(exitCodeOf(await r.exit()), 130);
+  assertClosed(r, iso(START + 500));
+  assert.ok(holdsParagraph(r.conversation(), (label) => suitePartsLine(label, partsEvents(r.probe.ui.notified, 1).at(-1)!.parts)), r.conversation());
+});
+
+test("(5) Stop task right after a write no poll saw: that end is shown with its report and no closing line names it", async () => {
+  const g = gate();
+  const r = startRun([{ stages: [{ append: (at) => announceLine(NAMES)(at) + startedLine("npm run a")(at) }, { append: endedLine(passed("npm run a")), gate: g.wait }], result: "hang" }]);
+  await r.suiteStarted();
+  await r.linesWritten(2);
+  await r.poll();
+  await r.partsSeen(2);
+  g.open();
+  await r.linesWritten(3);
+  await r.stop();
+  assert.equal(exitCodeOf(await r.exit()), 130);
+  const last = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts;
+  assert.deepEqual(states(last), ["npm run a:Ended", "npm run b:NotRun", "npm run c:NotRun"]);
+  assert.ok(wholeParts(r.counts()).every((l) => !(l.kind === "closed" && l.name === "npm run a")));
+});
+
+test("(6) a valid final end without its newline: read, and the file read whole afterwards", async () => {
+  const { g, run: r } = earlyEnd(timedOut, [{ append: (at) => endedLine(passed("npm run b"))(at).trimEnd() }]);
+  await r.suiteStarted();
+  await r.linesWritten(4);
+  await r.poll();
+  await r.partsSeen(4);
+  g.open();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  const parts = partsOf(wholeParts(r.counts()));
+  assert.deepEqual(states(parts), ["npm run a:Ended", "npm run b:Ended", "npm run c:NotRun"]);
+});
+
+test("(6a) a valid start without its newline, then the time limit: that part unfinished, the next not run, the first's outcome kept", async () => {
+  const g = gate();
+  const r = startRun([{ stages: [{ append: (at) => announceLine(NAMES)(at) + endedLine(passed("npm run a"))(at) }, { append: (at) => startedLine("npm run b")(at).trimEnd(), gate: g.wait }], result: timedOut }]);
+  await r.suiteStarted();
+  await r.linesWritten(2);
+  await r.poll();
+  await r.partsSeen(2);
+  g.open();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.deepEqual(states(partsOf(wholeParts(r.counts()))), ["npm run a:Ended", "npm run b:Unfinished", "npm run c:NotRun"]);
+});
+
+const cutOff = (at: string) => endedLine(passed("npm run a"))(at).slice(0, 20);
+
+test("(6b) a cut-off final line after the rest was polled: dropped, the parts closed, the file rewritten, the drop recorded", async () => {
+  const g = gate();
+  const r = startRun([{ stages: [{ append: (at) => announceLine(NAMES)(at) + startedLine("npm run a")(at) + startedLine("npm run b")(at) }, { append: cutOff, gate: g.wait }], result: timedOut }]);
+  await r.suiteStarted();
+  await r.linesWritten(3);
+  await r.poll();
+  await r.partsSeen(3);
+  g.open();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.deepEqual(states(partsEvents(r.probe.ui.notified, 1).at(-1)!.parts), ["npm run a:Unfinished", "npm run b:Unfinished", "npm run c:NotRun"]);
+  const text = r.counts();
+  assert.ok(text.endsWith("\n"));
+  assert.deepEqual(states(partsOf(wholeParts(text))), ["npm run a:Unfinished", "npm run b:Unfinished", "npm run c:NotRun"]);
+  assert.ok(holdsParagraph(r.conversation(), suiteCountsLineDroppedLine), r.conversation());
+  assert.ok(holdsParagraph(r.conversation(), (label) => suitePartsLine(label, r.record(1).parts)), r.conversation());
+});
+
+test("(6c) a cut-off final line before any poll, then Stop task: the ended part kept, the rest not run, the file rewritten", async () => {
+  const r = startRun([{ stages: [{ append: (at) => announceLine(NAMES)(at) + endedLine(passed("npm run a"))(at) + startedLine("npm run b")(at).slice(0, 15) }], result: "hang" }]);
+  await r.suiteStarted();
+  await r.linesWritten(2);
+  await r.stop();
+  assert.equal(exitCodeOf(await r.exit()), 130);
+  assert.deepEqual(states(partsEvents(r.probe.ui.notified, 1).at(-1)!.parts), ["npm run a:Ended", "npm run b:NotRun", "npm run c:NotRun"]);
+  assert.deepEqual(states(partsOf(wholeParts(r.counts()))), ["npm run a:Ended", "npm run b:NotRun", "npm run c:NotRun"]);
+});
+
+test("(7) a suite that reports only at its end is forecast in its second run, and the forecast is withdrawn before its counts", async () => {
+  const legacy = encodeCountsFile({ version: 2, commands: [passed("npm run x"), passed("npm run y")] });
+  const r = startRun([{ stages: [{ append: legacy }], result: exitFailed }, { stages: [{ append: legacy }], result: passedResult }], TWO);
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.deepEqual(partsEvents(r.probe.ui.notified, 1), []);
+  const second = r.probe.ui.notified.slice(r.probe.ui.notified.findIndex((e) => e._tag === "PhaseBegan" && e.phase.kind === "suite" && e.phase.n === 2));
+  const first = second.find((e) => e._tag === "SuiteParts");
+  assert.ok(first !== undefined && first._tag === "SuiteParts" && first.forecast, JSON.stringify(first));
+  assert.deepEqual(first.parts, [{ name: "npm run x", state: { _tag: "NotStarted" } }, { name: "npm run y", state: { _tag: "NotStarted" } }]);
+  const counted = second.findIndex((e) => e._tag === "SuiteCounted");
+  const withdrawn = second.findIndex((e) => e._tag === "SuiteParts" && e.parts.length === 0);
+  assert.ok(withdrawn >= 0 && withdrawn < counted, "no withdrawal before the counts");
+});
+
+test("(7b) a line-format file written at the end: forecast in the second run, whose last parts are its own", async () => {
+  const whole = (at: string) => announceLine(["npm run x", "npm run y"])(at) + endedLine(passed("npm run x"))(at) + endedLine(passed("npm run y"))(at);
+  const r = startRun([{ stages: [{ append: whole }], result: exitFailed }, { stages: [{ append: whole }], result: passedResult }], TWO);
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  const second = partsEvents(r.probe.ui.notified, 2);
+  assert.ok(second[0]?.forecast === true, JSON.stringify(second[0]));
+  assert.deepEqual(second[0]!.parts.map((p) => p.name), ["npm run x", "npm run y"]);
+  assert.deepEqual(states(second.at(-1)!.parts), ["npm run x:Ended", "npm run y:Ended"]);
+  assert.equal(second.at(-1)!.forecast, false);
+});
+
+test("(8) a suite that announces nothing and has no earlier run tells no parts and appends nothing", async () => {
+  const r = startRun([passedResult], ONE);
+  assert.equal(exitCodeOf(await r.exit()), 0);
+  assert.deepEqual(partsEvents(r.probe.ui.notified), []);
+  assert.equal(r.counts(), "");
+});
+
+test("(9) a stage's function receives the Clock's time", async () => {
+  const g = gate();
+  const r = startRun([{ stages: [{ append: announceLine(["npm run a"]) }, { append: startedLine("npm run a"), gate: g.wait }], result: passedResult }]);
+  await r.suiteStarted();
+  await r.linesWritten(1);
+  r.held.advance(1234);
+  g.open();
+  await r.linesWritten(2);
+  const lines = wholeParts(r.counts());
+  assert.deepEqual(lines.slice(0, 2).map((l) => l.at), [iso(START), iso(START + 1234)]);
+  await r.poll();
+  assert.equal(exitCodeOf(await r.exit()), 0);
+});
+
+for (const ending of ["normal", "stop"] as const) {
+  test(`(11) the cut-off line with the rewrite failing, ${ending === "normal" ? "on a normal end" : "by Stop task"}: no drop recorded, the file as it was, the ending unchanged`, async () => {
+    const g = gate();
+    const failing = (store: import("../src/services.ts").StoreShape) => ({ ...store, writeSuiteCounts: () => Effect.fail(new FileSystemError({ operation: "rename", path: "suite-1-counts.json", message: "refused" })) });
+    const r = startRun(
+      [{ stages: [{ append: (at) => announceLine(NAMES)(at) + startedLine("npm run a")(at) + startedLine("npm run b")(at) }, { append: cutOff, gate: g.wait }], result: ending === "normal" ? timedOut : "hang" }],
+      { ...ONE, store: failing },
+    );
+    await r.suiteStarted();
+    await r.linesWritten(3);
+    await r.poll();
+    await r.partsSeen(3);
+    g.open();
+    await new Promise((res) => setTimeout(res, 50));
+    const before = r.counts();
+    if (ending === "stop") await r.stop();
+    assert.equal(exitCodeOf(await r.exit()), ending === "normal" ? 0 : 130);
+    assert.equal(r.counts(), before);
+    assert.ok(!r.conversation().includes("cut-off last line was dropped"));
+  });
+}
+
+for (const ending of ["normal", "stop"] as const) {
+  test(`(16${ending === "stop" ? "b" : ""}) a whitespace tail of spaces, a tab and a carriage return, ${ending === "normal" ? "then the time limit" : "then Stop task"}: the file read whole afterwards, nothing dropped`, async () => {
+    const g = gate();
+    const r = startRun([{ stages: [{ append: (at) => announceLine(NAMES)(at) + endedLine(passed("npm run a"))(at) + startedLine("npm run b")(at) }, { append: "  \t\r", gate: g.wait }], result: ending === "normal" ? timedOut : "hang" }]);
+    await r.suiteStarted();
+    await r.linesWritten(3);
+    await r.poll();
+    await r.partsSeen(3);
+    g.open();
+    await new Promise((res) => setTimeout(res, 50));
+    if (ending === "stop") await r.stop();
+    assert.equal(exitCodeOf(await r.exit()), ending === "normal" ? 0 : 130);
+    const parts = partsOf(wholeParts(r.counts()));
+    assert.deepEqual(states(parts), ["npm run a:Ended", "npm run b:Unfinished", "npm run c:NotRun"]);
+    assert.deepEqual(partsEvents(r.probe.ui.notified, 1).at(-1)!.parts, parts);
+    assert.ok(!r.conversation().includes("cut-off last line was dropped"));
+    if (ending === "normal") {
+      assert.deepEqual(r.record(1).reported, { _tag: "Reported", commands: [passed("npm run a")] });
+      assert.deepEqual(r.record(1).parts, parts);
+      assert.ok(r.probe.ui.notified.some((e) => e._tag === "SuiteCounted"));
+    }
+  });
+}

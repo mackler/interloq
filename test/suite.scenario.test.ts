@@ -313,7 +313,7 @@ test("(p) a suite whose command wrote its counts: the line names each command wi
   assert.ok(line.includes(commandReportsText(reports)), line);
   assert.ok(probe.ui.said.some((l) => l.includes(line)), probe.ui.said.join("\n"));
   assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(line));
-  assert.deepEqual(suiteRecord(probe.dir, 1), { version: 2, suite: 1, command: SUITE, result: "passed", reported: { _tag: "Reported", commands: reports } });
+  assert.deepEqual(suiteRecord(probe.dir, 1), { version: 2, suite: 1, command: SUITE, result: "passed", reported: { _tag: "Reported", commands: reports }, parts: [] });
   assert.deepEqual(counted(probe.ui.notified), [{ _tag: "SuiteCounted", phase: { kind: "suite", n: 1 }, commands: reports }]);
 });
 

@@ -17,11 +17,22 @@ import { askAgreed, questionPhase } from "./gatherRequirements.ts";
 import { type PreparationFound, preparationOf } from "./preparedComments.ts";
 import { renderQuestions } from "./render.ts";
 import { type EarlierPlan, undonePlan } from "./earlierPlan.ts";
-import { issueObsoleteLine, issueUpdatedLine, PREPARED_TERMS_CHOICE_LINE, preparationCleanupFailedLine, preparationUsedLine, continuingLine, earlierPlanPrompt, type FirstPlanCause, parkedBranchFirstStepRule, planAfterVerdictPrompt, verdictGivenLine, verdictStandsLine, verdictWithdrawnLine, earlierParkingIncompleteLine, earlierPlanSetAsideLine, earlierPlanTakenLine, earlierRunParkedLine, parkedMergedLine, parkedMergeConflictLine, executionContinuingPrompt, itemStartedLine, NOTHING_TO_SETTLE, refinementInvalidText, refinementWrittenLine, requirementsKeptText, type TrackerStep, processEndedQuestion, processEndedRemaining, processEndedSummary, executePrompt, implementationBeganLine, implementationEndedLine, initialPlanPrompt, planningBeganLine, planNotEndedLine, workReviewBeganLine, revisePlanAfterExecutionPrompt, type ExecStop, execStopRevisionLine, type RevisionCause, suiteBeganLine, fallenCountsText, suiteFailedLine, suiteFailureText, suitePassedLine, suiteRepeatLine, suiteStoppedDetails, suiteStoppedFacts, SUITE_OUTPUT_NAME,
+import { issueObsoleteLine, issueUpdatedLine, PREPARED_TERMS_CHOICE_LINE, preparationCleanupFailedLine, preparationUsedLine, continuingLine, earlierPlanPrompt, type FirstPlanCause, parkedBranchFirstStepRule, planAfterVerdictPrompt, verdictGivenLine, verdictStandsLine, verdictWithdrawnLine, earlierParkingIncompleteLine, earlierPlanSetAsideLine, earlierPlanTakenLine, earlierRunParkedLine, parkedMergedLine, parkedMergeConflictLine, executionContinuingPrompt, itemStartedLine, NOTHING_TO_SETTLE, refinementInvalidText, refinementWrittenLine, requirementsKeptText, type TrackerStep, processEndedQuestion, processEndedRemaining, processEndedSummary, executePrompt, implementationBeganLine, implementationEndedLine, initialPlanPrompt, planningBeganLine, planNotEndedLine, workReviewBeganLine, revisePlanAfterExecutionPrompt, type ExecStop, execStopRevisionLine, type RevisionCause, suiteBeganLine, suiteCountsLineDroppedLine, suitePartsLine, fallenCountsText, suiteFailedLine, suiteFailureText, suitePassedLine, suiteRepeatLine, suiteStoppedDetails, suiteStoppedFacts, SUITE_OUTPUT_NAME,
   suiteStoppedHistory, suiteStoppedLine, suiteStoppedQuestion, transportPrompt, uncommittedLine, type WorkExecution, suiteAnswerLine, suiteRunningAgainLine, disputeAnsweredLine, disputesRevisionLine, disputeSettledWithoutYouLine, DISPUTE_SENT_BACK_NOTE } from "./prompts.ts";
 import { appendUserDecision } from "./issueLog.ts";
 import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
-import { type CommandReport, fallenCounts, suiteReportedOf } from "./testCounts.ts";
+import {
+  appliedLine,
+  closedParts,
+  closingWrite,
+  type CommandReport,
+  fallenCounts,
+  readSuiteLines,
+  SUITE_PARTS_POLL_MS,
+  type SuiteLine,
+  type SuitePart,
+  suiteReportedOf,
+} from "./testCounts.ts";
 import type { Baseline } from "./records.ts";
 import { plainPieces } from "./pieces.ts";
 import { applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
@@ -321,10 +332,15 @@ const withdrawnAtEnd = <R extends S.PlannerResponse, D>(subject: Subject<R, D>, 
  */
 export const suiteAnswerOf = (answer: Option.Option<string>): "stop" | "retry" | "none" =>
   Option.isNone(answer) ? "none" : (parseTransportAnswer(answer.value) ?? "stop");
+/** Issue #261: a line written to conversation.md as a paragraph of its own. */
+const writeLine = (line: string): Effect.Effect<void, StoreError, Store> =>
+  Effect.gen(function* () {
+    yield* (yield* Store).converse(`${line.trim()}\n\n`);
+  });
 const sayAndWrite = (line: string): Effect.Effect<void, StoreError, Ui | Store> =>
   Effect.gen(function* () {
     yield* (yield* Ui).say(line);
-    yield* (yield* Store).converse(`${line.trim()}\n\n`);
+    yield* writeLine(line);
   });
 
 /**
@@ -502,7 +518,11 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
     // each final command it has not yet passed, in order.
     const finals = S.finalCommandsOf(checks);
     // Issue #39: and the commands it reported with their counts, empty where it reported none.
-    let suiteRuns: ReadonlyArray<Readonly<{ iteration: number; passed: boolean; key: S.FinalCommand["key"]; reports: readonly CommandReport[] }>> = [];
+    // Issue #261: and the names of its parts (announced, or else the commands it reported at its end), and whether a poll
+    // read its announcement while it ran: a run that named its parts only once it ended is forecast in its next run (Q1).
+    let suiteRuns: ReadonlyArray<
+      Readonly<{ iteration: number; passed: boolean; key: S.FinalCommand["key"]; reports: readonly CommandReport[]; parts: readonly string[]; announcedWhileRunning: boolean }>
+    > = [];
     const shape = (): readonly Iteration[] =>
       iterationsOf(known).map((_, i) => {
         const ran = suiteRuns.flatMap((r, j) => (r.iteration === i + 1 ? [j + 1] : []));
@@ -556,22 +576,103 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
       const earlier = suiteRuns.flatMap((r, i) => (r.key === key && r.reports.length > 0 ? [{ reports: r.reports, n: i + 1 }] : [])).at(-1);
       return reports.length === 0 || earlier === undefined ? "" : fallenCountsText(fallenCounts(earlier.reports, reports), label("suite", earlier.n));
     };
+    /**
+     * Issue #261: suite run n's parts, read from its counts file while it runs. A child fiber reads the file every
+     * SUITE_PARTS_POLL_MS on the Clock and tells the page the parts after each new complete line, one line at a time.
+     * `close`, once, stops it, applies every line the file then holds, closes the parts left without an end (never as
+     * failed), writes the closing lines to the file and tells the page.
+     */
+    const watchParts = (n: number, phase: Phase) =>
+      Effect.gen(function* () {
+        type Watch = Readonly<{ applied: number; parts: readonly SuitePart[]; announced: boolean; whileRunning: boolean; failed: boolean }>;
+        const watch = yield* Ref.make<Watch>({ applied: 0, parts: [], announced: false, whileRunning: false, failed: false });
+        const tell = (parts: readonly SuitePart[]) => ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts });
+        const readText = store.readSuiteCounts(n).pipe(Effect.orElseSucceed(() => Option.none<string>()));
+        /** Applies each line not yet applied, in file order, telling the page after each. */
+        const apply = (lines: readonly SuiteLine[]) =>
+          Effect.forEach(
+            lines,
+            (line, i) =>
+              Effect.gen(function* () {
+                const w = yield* Ref.get(watch);
+                if (i < w.applied) return;
+                const parts = appliedLine(w.parts, line);
+                yield* Ref.set(watch, { ...w, applied: i + 1, parts, announced: true });
+                yield* tell(parts);
+              }),
+            { discard: true },
+          );
+        const poll = Effect.gen(function* () {
+          const text = yield* readText;
+          if (Option.isNone(text)) return;
+          const read = readSuiteLines(text.value, false);
+          if (Result.isFailure(read)) return yield* Ref.update(watch, (w) => ({ ...w, failed: true }));
+          if (Option.isNone(read.success) || (yield* Ref.get(watch)).failed) return;
+          yield* Ref.update(watch, (w) => ({ ...w, whileRunning: true }));
+          yield* apply(read.success.value);
+        });
+        const poller = yield* Effect.forkChild(Effect.forever(Effect.sleep(SUITE_PARTS_POLL_MS).pipe(Effect.andThen(poll))));
+        type Closed = Readonly<{ parts: readonly SuitePart[]; announced: boolean; whileRunning: boolean; dropped: boolean }>;
+        const closed = yield* Ref.make(Option.none<Closed>());
+        const close: Effect.Effect<Closed> = Effect.uninterruptible(
+          Effect.gen(function* () {
+            const done = yield* Ref.get(closed);
+            if (Option.isSome(done)) return done.value;
+            yield* Fiber.interrupt(poller);
+            const text = Option.getOrElse(yield* readText, () => "");
+            const whole = readSuiteLines(text, true);
+            const lines = Result.isSuccess(whole) ? whole.success : Result.getOrElse(readSuiteLines(text, false), () => Option.none());
+            if (!(yield* Ref.get(watch)).failed && Option.isSome(lines)) yield* apply(lines.value);
+            const w = yield* Ref.get(watch);
+            const ending = w.announced ? closedParts(w.parts, new Date(yield* Clock.currentTimeMillis).toISOString()) : { parts: w.parts, lines: [] };
+            const write = closingWrite(text, ending.lines);
+            const wrote = yield* (write._tag === "Append" ? store.appendSuiteCounts(n, write.text) : write._tag === "Rewrite" ? store.writeSuiteCounts(n, write.text) : Effect.void).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+            if (ending.lines.length > 0) yield* tell(ending.parts);
+            const result: Closed = { parts: ending.parts, announced: w.announced, whileRunning: w.whileRunning, dropped: write._tag === "Rewrite" && write.droppedFragment && wrote };
+            yield* Ref.set(closed, Option.some(result));
+            return result;
+          }),
+        );
+        return { close };
+      });
+
     const suitePhase = (command: S.CommandLine, n: number, key: S.FinalCommand["key"]) =>
       Effect.gen(function* () {
         const runner = yield* SuiteRunner;
         const phase: Phase = { kind: "suite", n };
         const name = label("suite", n);
         yield* ui.notify({ _tag: "PhaseBegan", phase });
+        // Issue #261 (Q1): the parts the previous run of this final command named only once it ended, as expected.
+        const previous = suiteRuns.filter((r) => r.key === key).at(-1);
+        const forecast = previous !== undefined && !previous.announcedWhileRunning && previous.parts.length > 0;
+        if (forecast) yield* ui.notify({ _tag: "SuiteParts", phase, forecast: true, parts: previous.parts.map((p) => ({ name: p, state: { _tag: "NotStarted" } })) });
         yield* sayAndWrite(suiteBeganLine(name, command));
         // Issue #39: the command may write its counts to this file, which Interloq names in INTERLOQ_TEST_COUNTS_FILE.
         const countsFile = `${store.dir}/${pathOf({ kind: "suiteCountsFile", n })}`;
+        const watcher = yield* watchParts(n, phase);
+        const finish = Effect.uninterruptible(
+          Effect.gen(function* () {
+            const closed = yield* watcher.close;
+            if (closed.dropped) yield* writeLine(suiteCountsLineDroppedLine(name));
+            if (closed.parts.length > 0) yield* writeLine(suitePartsLine(name, closed.parts));
+          }),
+        ).pipe(Effect.ignore);
         const runSuite = (onOutput: (text: string) => void) => runner.run(command, store.project, config.suiteTimeoutMinutes * 60_000, onOutput, countsFile);
-        const result = yield* Result.match(processKeyOf({ kind: "suite", run: n }), { onFailure: () => runSuite(() => undefined), onSuccess: (key) => liveSuite(key, runSuite) });
+        const result = yield* Result.match(processKeyOf({ kind: "suite", run: n }), { onFailure: () => runSuite(() => undefined), onSuccess: (key) => liveSuite(key, runSuite) }).pipe(
+          Effect.onInterrupt(() => finish),
+        );
+        const closed = yield* watcher.close;
         yield* store.saveSuiteLog(n, result.output);
         const log = recordPath(store.root, { kind: "suiteLog", n });
         // Issue #39: the counts the command wrote, recorded in suite-<n>.json and notified to the page where it reported any.
         const reported = suiteReportedOf(yield* store.readSuiteCounts(n));
-        yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: [] });
+        if (forecast && !closed.announced) yield* ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts: [] });
+        yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: closed.parts });
+        yield* finish;
+        const partNames = closed.announced ? closed.parts.map((p) => p.name) : reported._tag === "Reported" ? reported.commands.map((c) => c.name) : [];
         const reports: readonly CommandReport[] = reported._tag === "Reported" ? reported.commands : [];
         if (reported._tag === "Reported") yield* ui.notify({ _tag: "SuiteCounted", phase, commands: reported.commands });
         yield* ui.notify({ _tag: "PhaseEnded", phase, result: suiteOutcomeOf(result) });
@@ -580,7 +681,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const withFall = (line: string): string => (fall === "" ? line : `${line} ${fall}`);
         if (verdict._tag === "Passed") yield* sayAndWrite(withFall(suitePassedLine(name, command, reports)));
         if (verdict._tag === "WorkFailed") yield* sayAndWrite(withFall(suiteFailedLine(name, command, verdict.reason, log, reports)));
-        return { verdict, log, tail: tailLines(result.output, SUITE_TAIL_LINES), reports };
+        return { verdict, log, tail: tailLines(result.output, SUITE_TAIL_LINES), reports, partNames, announcedWhileRunning: closed.whileRunning };
       });
 
     /**
@@ -641,8 +742,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             // was interrupted, its process group killed). The answer is read once, here, whichever side won.
             if (open !== null && (yield* decided(open)) === "stop") return yield* stoppedBy(here);
             if (ran._tag === "Stopped") return yield* stoppedBy(here);
-            const { verdict, log, tail, reports } = ran.r;
-            suiteRuns = [...suiteRuns, { iteration: k, passed: verdict._tag === "Passed", key, reports }];
+            const { verdict, log, tail, reports, partNames, announcedWhileRunning } = ran.r;
+            suiteRuns = [...suiteRuns, { iteration: k, passed: verdict._tag === "Passed", key, reports, parts: partNames, announcedWhileRunning }];
             if (verdict._tag === "Passed") return null;
             if (verdict._tag === "WorkFailed") return { _tag: "SuiteFailed", suite: n, command, reason: verdict.reason, tail, log } satisfies RevisionCause;
             // The next suite run of this iteration is foreseen first, so that the lines name this one as the run now numbers it.

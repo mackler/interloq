@@ -895,7 +895,14 @@ export const workExecution: WorkExecution = { outcome: finished, plan: "# Plan\n
  */
 /** Issue #40: a suite run held until its gate resolves (interruptibly), then completing with its result. */
 export type GatedSuiteResult = Readonly<{ gate: () => Promise<void>; result: SuiteResult }>;
-export type ScriptedSuiteResult = SuiteResult | "hang" | GatedSuiteResult;
+/**
+ * Issue #261: a suite run that writes its counts file in stages: each stage awaits its gate (interruptibly) or a real-time
+ * delay, then appends its text, or the text its function returns for the Clock's time as an ISO string; then the run
+ * completes with its result ("hang" never completes).
+ */
+export type SuiteStage = Readonly<{ append: string | ((at: string) => string); gate?: () => Promise<void>; afterMs?: number }>;
+export type StagedSuiteResult = Readonly<{ stages: readonly SuiteStage[]; result: SuiteResult | "hang" }>;
+export type ScriptedSuiteResult = SuiteResult | "hang" | GatedSuiteResult | StagedSuiteResult;
 export class ScriptedSuite implements SuiteRunnerShape {
   readonly runs: Array<Readonly<{ command: string; cwd: string; ceilingMs: number; countsFile: string }>> = [];
   readonly results: Array<ScriptedSuiteResult>;
@@ -915,6 +922,18 @@ export class ScriptedSuite implements SuiteRunnerShape {
       for (const chunk of this.printed.shift() ?? []) onOutput(chunk);
       const next = this.results.shift() ?? { _tag: "Passed", output: "all passed\n", ms: 1 };
       if (next === "hang") return Effect.never;
+      if ("stages" in next) {
+        const { stages, result } = next;
+        const awaited = (p: () => Promise<void>) => Effect.callback<void>((resume) => void p().then(() => resume(Effect.void)));
+        return Effect.forEach(stages, (stage) =>
+          Effect.gen(function* () {
+            if (stage.gate !== undefined) yield* awaited(stage.gate);
+            if (stage.afterMs !== undefined) yield* awaited(() => new Promise((r) => setTimeout(r, stage.afterMs)));
+            const at = new Date(yield* Clock.currentTimeMillis).toISOString();
+            fs.appendFileSync(countsFile, typeof stage.append === "string" ? stage.append : stage.append(at));
+          }),
+        ).pipe(Effect.andThen(result === "hang" ? Effect.never : Effect.succeed(result)));
+      }
       if ("gate" in next) {
         const { gate, result } = next;
         return Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void))).pipe(Effect.as(result));

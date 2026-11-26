@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { test } from "node:test";
-import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, PlatformError, Result, Schema } from "effect";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -941,3 +941,32 @@ test("loadExecution fails with a StoreError on a missing file and an undecodable
 function isStoreError(e: unknown): boolean {
   return typeof e === "object" && e !== null && "_tag" in e && ["FileSystemError", "StateFileInvalid", "GitError"].includes(String((e as { _tag: unknown })._tag));
 }
+
+// Issue #261 (S4): the counts file's closing lines appended, and its rewrite, which leaves the file as it was where the
+// rename fails, so a scenario's failing wrapper stands for a real failure.
+const failingRename: Layer.Layer<Platform> = Layer.provideMerge(
+  NodeChildProcessSpawner.layer,
+  Layer.mergeAll(
+    Layer.effect(
+      FileSystem.FileSystem,
+      Effect.gen(function* () {
+        const live = yield* FileSystem.FileSystem;
+        return FileSystem.make({ ...live, rename: (from, to) => (to.endsWith("-counts.json") ? Effect.fail(new PlatformError.PlatformError(new PlatformError.SystemError({ _tag: "PermissionDenied", module: "FileSystem", method: "rename", pathOrDescriptor: to }))) : live.rename(from, to)) });
+      }),
+    ).pipe(Layer.provide(NodeFileSystem.layer)),
+    NodePath.layer,
+  ),
+);
+
+test("appendSuiteCounts appends exactly its text, and writeSuiteCounts whose rename fails leaves the file's bytes unchanged", async () => {
+  const repo = tempRepo();
+  const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(failingRename)));
+  await run(store.init("task"));
+  const file = path.join(store.dir, pathOf({ kind: "suiteCountsFile", n: 1 }));
+  fs.writeFileSync(file, "first\n");
+  await run(store.appendSuiteCounts(1, "second\n"));
+  assert.equal(fs.readFileSync(file, "utf8"), "first\nsecond\n");
+  const exit = await Effect.runPromiseExit(store.writeSuiteCounts(1, "replaced\n"));
+  assert.ok(exit._tag === "Failure");
+  assert.equal(fs.readFileSync(file, "utf8"), "first\nsecond\n");
+});
