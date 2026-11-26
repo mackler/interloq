@@ -1234,27 +1234,32 @@ test.describe("the tests of the suiteParts server, in order", () => {
   test("(42) the Full test suite's three parts listed not started before the first runs, then each running before passed", async ({ page }) => {
     test.setTimeout(WHOLE_RUN_END_MS + 180_000);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.addInitScript(() => {
+    // W2-R1-S49-1: one statement of the Full test suite row's toggle, which the page's record and the test body both use.
+    const suiteToggle = { toggles: 'nav[aria-label="Progress of the run"] li.entry > button.rail-toggle', label: FULL_SUITE_PHASE };
+    await page.addInitScript((sel: { toggles: string; label: string }) => {
       const w = window as unknown as { partStates: string[][] };
       w.partStates = [];
       const record = () => {
-        if (document.querySelector("[data-suite-parts]") === null) return;
-        const states = [...document.querySelectorAll("[data-suite-part]")].map((el) => el.getAttribute("data-suite-part") ?? "");
+        const toggle = [...document.querySelectorAll(sel.toggles)].find((b) => b.querySelector("[data-label]")?.textContent?.trim() === sel.label);
+        const id = toggle?.getAttribute("aria-controls");
+        const region = id === null || id === undefined ? null : document.getElementById(id);
+        if (region === null || region.querySelector("[data-suite-parts]") === null) return;
+        const states = [...region.querySelectorAll("[data-suite-part]")].map((el) => el.getAttribute("data-suite-part") ?? "");
         const last = w.partStates.at(-1);
         if (last === undefined || last.join(",") !== states.join(",")) w.partStates.push(states);
       };
-      const start = () => new MutationObserver(record).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-suite-part"] });
+      const start = () => new MutationObserver(record).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-suite-part", "aria-controls"] });
       if (document.body !== null) start();
       else document.addEventListener("DOMContentLoaded", start);
-    });
+    }, suiteToggle);
     await startFromTab(page, url("suiteParts"), "implementation");
-    const nav = page.getByRole("navigation", { name: "Progress of the run" });
+    // P3-R1-3: the run reaching its suite phase renders the rows; only then are they required inside the region.
+    await expect(page.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
     // S49: the parts are found inside the region the open Full test suite disclosure controls.
-    const suiteRow = nav.locator("li.entry", { has: page.locator("[data-label]", { hasText: FULL_SUITE_PHASE }) });
-    const toggle = suiteRow.locator(":scope > button.rail-toggle");
-    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: WHOLE_RUN_END_MS });
+    const toggle = page.locator(suiteToggle.toggles).filter({ has: page.locator("[data-label]", { hasText: new RegExp(`^${suiteToggle.label}$`) }) });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
     const region = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
-    await expect(region.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
+    await expect(region.locator("[data-suite-part]")).toHaveCount(3, { timeout: 5_000 });
     const seen = () => page.evaluate(() => (window as unknown as { partStates: string[][] }).partStates);
     expect((await seen())[0]).toEqual(["notStarted", "notStarted", "notStarted"]);
     for (const i of [0, 1, 2]) {

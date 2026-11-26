@@ -9,9 +9,9 @@ import type { StoreShape, UiShape } from "../src/services.ts";
 import { partsOf, SUITE_PARTS_POLL_MS } from "../src/testCounts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import type { OutputEvent } from "../src/liveOutput.ts";
-import { announceLine, endedLine, exitFailed, gate, iso, ONE, partsEvents, passed, passedResult, releaseAll, RUN_MS, START, startedLine, startRun, timedOut, TWO, wholeParts, within } from "./suitePartsHarness.ts";
+import { announceLine, endedLine, exitFailed, gate, iso, ONE, partsEvents, passed, passedResult, releaseAll, START, startedLine, startRun, timedOut, TWO, wholeParts, within } from "./suitePartsHarness.ts";
 
-afterEach(releaseAll);
+afterEach(() => releaseAll());
 
 const NAMES = ["npm run a", "npm run b"] as const;
 const states = (e: { parts: readonly { name: string; state: { _tag: string } }[] }) => e.parts.map((p) => p.state._tag).join(",");
@@ -89,7 +89,8 @@ test("(14) a poll after the command returned reads the announcement: the next ru
   const finished = gate();
   const finishedReached = reached();
   const r = startRun([{ stages: [{ append: whole }], result: exitFailed }, { stages: [{ append: whole }], result: passedResult }], { ...TWO, wrapUi: holdingUi(null, gate(), reached(), finished, finishedReached) });
-  await within("the suite's Finished output", finishedReached.promise, RUN_MS);
+  await r.suiteStarted();
+  await within("the suite's Finished output", finishedReached.promise);
   await r.advancePoll();
   await r.partsSeen(1, 1);
   finished.open();

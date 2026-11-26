@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { exitCodeOf } from "../src/program.ts";
 import { FileSystemError } from "../src/errors.ts";
 import { FULL_SUITE_PHASE, suiteCountsLineDroppedLine, suitePartsLine } from "../src/prompts.ts";
-import { encodeCountsFile, partsOf, type SuitePart } from "../src/testCounts.ts";
+import { encodeCountsFile, partsOf, SUITE_PARTS_POLL_MS, type SuitePart } from "../src/testCounts.ts";
 import {
   announceLine,
   endedLine,
@@ -17,6 +17,7 @@ import {
   passed,
   passedResult,
   releaseAll,
+  track,
   START,
   startedLine,
   startRun,
@@ -28,12 +29,23 @@ import {
   ONE,
 } from "./suitePartsHarness.ts";
 
-afterEach(releaseAll);
+afterEach(() => releaseAll());
 
 test("(0) within: a promise that never settles is reported by what was expected, within its deadline", async () => {
   const started = Date.now();
   await assert.rejects(within("marker", new Promise<never>(() => {}), 50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker"));
   assert.ok(Date.now() - started < 1000);
+});
+
+test("(0b) releaseAll: a run whose interruption does not complete is reported by its label and stays tracked until it ends", async () => {
+  let unblock = (): void => {};
+  const blocker = new Promise<void>((r) => (unblock = r));
+  track(Effect.runFork(Effect.uninterruptible(Effect.promise(() => blocker))), "marker run");
+  const started = Date.now();
+  await assert.rejects(releaseAll(50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker run"));
+  assert.ok(Date.now() - started < 1000);
+  unblock();
+  await releaseAll();
 });
 
 const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
@@ -86,23 +98,34 @@ test("(1) three parts announced and run one at a time: all three not started fir
   assert.ok(holdsParagraph(r.conversation(), (label) => suitePartsLine(label, partsEvents(r.probe.ui.notified).at(-1)!.parts)), r.conversation());
 });
 
-test("(2) a burst read at once is told one line at a time: the announcement alone, then each start and end in file order", async () => {
+test("(2) a burst read at once is told one line at a time, and the close leaves the third part unfinished at the command's return", async () => {
   const burst = (at: string) =>
     [announceLine(NAMES), startedLine("npm run a"), startedLine("npm run b"), startedLine("npm run c"), endedLine(passed("npm run a")), endedLine(passed("npm run b"))]
       .map((f) => f(at))
       .join("");
   const g = gate();
-  const r = startRun([{ stages: [{ append: burst }, { append: endedLine(passed("npm run c")), gate: g.wait }], result: passedResult }]);
+  const r = startRun([{ stages: [{ append: burst }, { append: "", gate: g.wait }], result: passedResult }]);
   await r.suiteStarted();
   await r.linesWritten(6);
   await r.poll();
+  // The held Clock moved only by the one poll, so the command returns at T.
+  const T = START + SUITE_PARTS_POLL_MS;
   await r.partsSeen(6);
   g.open();
+  await until(() => partsEvents(r.probe.ui.notified, 1).length >= 7, "the close's SuiteParts, the seventh of suite run 1");
   assert.equal(exitCodeOf(await r.exit()), 0);
+  const events = partsEvents(r.probe.ui.notified, 1);
+  assert.equal(events.length, 7);
   assert.deepEqual(
-    partsEvents(r.probe.ui.notified).map((e) => states(e.parts).map((s) => s.split(":")[1]).join(",")),
-    ["NotStarted,NotStarted,NotStarted", "Running,NotStarted,NotStarted", "Running,Running,NotStarted", "Running,Running,Running", "Ended,Running,Running", "Ended,Ended,Running", "Ended,Ended,Ended"],
+    events.map((e) => states(e.parts).map((s) => s.split(":")[1]).join(",")),
+    ["NotStarted,NotStarted,NotStarted", "Running,NotStarted,NotStarted", "Running,Running,NotStarted", "Running,Running,Running", "Ended,Running,Running", "Ended,Ended,Running", "Ended,Ended,Unfinished"],
   );
+  const third = events[6]!.parts[2]!.state;
+  assert.ok(third._tag === "Unfinished" && third.endedAt === iso(T), JSON.stringify(third));
+  const lines = wholeParts(r.counts());
+  assert.deepEqual(lines.at(-1), { kind: "closed", name: "npm run c", state: "unfinished", at: iso(T) });
+  assert.ok(lines.every((l) => !(l.kind === "closed" && l.state === "notRun")));
+  assert.deepEqual(partsOf(lines), events[6]!.parts);
 });
 
 const earlyEnd = (result: typeof timedOut | "hang", extra: { append: string | ((at: string) => string) }[] = []) => {

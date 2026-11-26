@@ -36,7 +36,13 @@ export const endedLine = (report: CommandReport) => (at: string) => encodeSuiteL
 
 /** The gates and the runs of the current test, released and interrupted by `releaseAll` whatever its outcome. */
 let openGates: (() => void)[] = [];
-let runFibers: Fiber.Fiber<unknown, unknown>[] = [];
+let tracked: { fiber: Fiber.Fiber<unknown, unknown>; label: string }[] = [];
+let runsStarted = 0;
+
+/** Tracks a fiber under a label until `releaseAll` has interrupted it. */
+export const track = (fiber: Fiber.Fiber<unknown, unknown>, label: string): void => {
+  tracked = [...tracked, { fiber, label }];
+};
 
 /** A gate a stage awaits until the test opens it. */
 export const gate = () => {
@@ -48,13 +54,28 @@ export const gate = () => {
   return { wait: () => promise, open: () => open() };
 };
 
-/** Opens every gate and interrupts every run the test made, waiting at most 2 s; each test file calls it after each test. */
-export const releaseAll = async (): Promise<void> => {
-  const [gates, fibers] = [openGates, runFibers];
+/**
+ * Opens every gate and interrupts every tracked run, each test file calling it after each test. A run leaves the tracked
+ * list only when its own interruption completes; where some are still alive after `ms`, it rejects naming their labels,
+ * and they stay tracked, so the next call tries them again and a stuck run is never forgotten.
+ */
+export const releaseAll = async (ms = 2000): Promise<void> => {
+  const gates = openGates;
   openGates = [];
-  runFibers = [];
   gates.forEach((open) => open());
-  await Promise.race([Promise.all(fibers.map((f) => Effect.runPromise(Fiber.interrupt(f)))), new Promise((r) => setTimeout(r, 2000).unref())]);
+  const all = Promise.all(
+    tracked.map((t) =>
+      Effect.runPromise(Fiber.interrupt(t.fiber)).then(() => {
+        tracked = tracked.filter((u) => u !== t);
+      }),
+    ),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => {
+    timer = setTimeout(() => r("late"), ms);
+  });
+  const outcome = await Promise.race([all.then(() => "done" as const), late]).finally(() => clearTimeout(timer));
+  if (outcome === "late") throw new assert.AssertionError({ message: `runs still alive after ${ms} ms: ${tracked.map((t) => t.label).join(", ")}` });
 };
 
 /** `p`, or a failure naming what was expected when it has not settled within `ms`. */
@@ -74,8 +95,13 @@ export const until = async (test: () => boolean, what: string, ms = 2000): Promi
   }
 };
 
-/** The wait for what the whole scripted run does before or after its suite (its plan, reviews, execution and git writes). */
-export const RUN_MS = 10_000;
+/**
+ * The run-level bound: it bounds only the wait for suite run n's start (`suiteStarted`) and for the run's end (`exit`),
+ * which cover the scripted run's planning, reviews, execution and git and tracker work, never a suite event; a 2 s bound
+ * there would fail under `npm test`'s parallel load when nothing is wrong. Every suite event is waited for 2 s after the
+ * suite run it concerns started.
+ */
+export const RUN_LEVEL_MS = 10_000;
 
 export type SuiteParts = Extract<UiEvent, { _tag: "SuiteParts" }>;
 export const partsEvents = (notified: readonly UiEvent[], n?: number): readonly SuiteParts[] =>
@@ -86,7 +112,8 @@ export const startRun = (suite: readonly ScriptedSuiteResult[], options: TestOpt
   const held = heldClock(START);
   const { wiring, probe } = testWiring(tempRepo(), { ...options, suite, config: { suiteCommand: SUITE, ...options.config } });
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));
-  runFibers = [...runFibers, fiber];
+  runsStarted += 1;
+  track(fiber, `suite-parts run ${runsStarted}`);
   const advancePoll = async (): Promise<void> => {
     await within("poller's sleep", held.sleepRegistered(SUITE_PARTS_POLL_MS));
     held.advance(SUITE_PARTS_POLL_MS);
@@ -114,7 +141,7 @@ export const startRun = (suite: readonly ScriptedSuiteResult[], options: TestOpt
     partsSeen: (count: number, n?: number) => until(() => partsEvents(probe.ui.notified, n).length >= count, `${count} SuiteParts events`),
     /** Waits until suite run n's counts file holds at least `lines` newlines. */
     linesWritten: (lines: number, n = 1) => until(() => counts(n).split("\n").length - 1 >= lines, `${lines} lines in the counts file`),
-    suiteStarted: (n = 1) => until(() => probe.suite.runs.length >= n, `suite run ${n}`, RUN_MS),
+    suiteStarted: (n = 1) => until(() => probe.suite.runs.length >= n, `suite run ${n}`, RUN_LEVEL_MS),
     /** Stop task, awaited to its end: never while the test holds a gate the interrupted run must pass. */
     stop: () => within("the run's end after Stop task", Effect.runPromise(Fiber.interrupt(fiber))),
     /** Stop task whose request (`requested`) is acknowledged apart from its completion (`done`). */
@@ -124,7 +151,7 @@ export const startRun = (suite: readonly ScriptedSuiteResult[], options: TestOpt
       const done = Effect.runPromise(Effect.sync(acknowledge).pipe(Effect.andThen(Fiber.interrupt(fiber))));
       return { requested, done };
     },
-    exit: (ms = RUN_MS) => within("the run's end", Effect.runPromise(Fiber.await(fiber)), ms),
+    exit: (ms = RUN_LEVEL_MS) => within("the run's end", Effect.runPromise(Fiber.await(fiber)), ms),
   };
 };
 

@@ -7,10 +7,10 @@ import { exitCodeOf } from "../src/program.ts";
 import { describe, FileSystemError } from "../src/errors.ts";
 import { haltRecord, suiteStoppedText, TRANSPORT_ANSWERS } from "../src/prompts.ts";
 import type { StoreShape } from "../src/services.ts";
-import { partsOf } from "../src/testCounts.ts";
-import { announceLine, endedLine, failingReads, gate, iso, ONE, partsEvents, passed, releaseAll, RUN_MS, START, startedLine, startRun, SUITE, timedOut, until, wholeParts, within } from "./suitePartsHarness.ts";
+import { partsOf, SUITE_PARTS_POLL_MS } from "../src/testCounts.ts";
+import { announceLine, endedLine, failingReads, gate, iso, ONE, partsEvents, passed, releaseAll, START, startedLine, startRun, SUITE, timedOut, until, wholeParts, within } from "./suitePartsHarness.ts";
 
-afterEach(releaseAll);
+afterEach(() => releaseAll());
 
 const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
 const countOf = (text: string, part: string): number => text.split(part).length - 1;
@@ -55,7 +55,8 @@ for (const method of ["appendSuiteCounts", "saveSuiteLog", "readSuiteCounts", "s
     const g = gate();
     const reached = reachedPromise();
     const r = startRun(firstRun((at) => announceLine(NAMES)(at) + startedLine("npm run a")(at)), { ...ONE, store: wrapped(method, "hold", g, reached.resolve) });
-    await within(`the held ${method}`, reached.promise, RUN_MS);
+    await r.suiteStarted();
+    await within(`the held ${method}`, reached.promise);
     const { requested, done } = r.requestStop();
     await within("the stop request", requested);
     g.open();
@@ -127,28 +128,34 @@ for (const [label, ending, unterminated] of [
     const g = gate();
     const hold = gate();
     let armedInStage: boolean | null = null;
-    let written = "";
+    const lastWritten = reachedPromise();
     const first = (at: string) => announceLine(NAMES)(at) + startedLine("npm run a")(at);
+    const lastText = (at: string) => endedLine(passed("npm run a"))(at) + (unterminated ? startedLine("npm run b")(at).trimEnd() : "");
     const last = (at: string) => {
-      const text = endedLine(passed("npm run a"))(at) + (unterminated ? startedLine("npm run b")(at).trimEnd() : "");
-      written = text;
       reads.failNextReadSuiteCounts();
-      return text;
+      return lastText(at);
     };
-    const held = () => {
+    // Ungated, so it runs right after the last writing stage, while the command is still held by `hold`.
+    const acknowledge = () => {
       armedInStage = reads.armed();
+      lastWritten.resolve();
       return "";
     };
-    const r = startRun([{ stages: [{ append: first }, { append: last, gate: g.wait }, { append: held, gate: hold.wait }], result: ending === "normal" ? timedOut : "hang" }], {
-      ...ONE,
-      store: reads.store,
-    });
+    const r = startRun(
+      [{ stages: [{ append: first }, { append: last, gate: g.wait }, { append: acknowledge }, { append: () => "", gate: hold.wait }], result: ending === "normal" ? timedOut : "hang" }],
+      {
+        ...ONE,
+        store: reads.store,
+      },
+    );
     await r.suiteStarted();
     await r.linesWritten(2);
     await r.poll();
     await r.partsSeen(2);
-    const polled = r.counts();
-    const t = iso(START + 500);
+    // The held Clock moved only by the one poll.
+    const T = START + SUITE_PARTS_POLL_MS;
+    const expected = first(iso(START)) + lastText(iso(T));
+    const t = iso(T);
     if (ending === "normal") {
       g.open();
       hold.open();
@@ -157,7 +164,8 @@ for (const [label, ending, unterminated] of [
     } else {
       // The command is held after its last bytes by the following stage's gate; Stop task lands once they are written.
       g.open();
-      await until(() => r.counts() === polled + written, "the last stage's bytes in the counts file");
+      await within("the last writing stage's bytes", lastWritten.promise);
+      assert.equal(r.counts(), expected);
       assert.equal(reads.armed(), true);
       const { requested, done } = r.requestStop();
       await within("the stop request", requested);
@@ -165,7 +173,7 @@ for (const [label, ending, unterminated] of [
       await within("the run's end after Stop task", done);
       assert.equal(exitCodeOf(await r.exit()), 130);
     }
-    assert.equal(r.counts(), polled + written);
+    assert.equal(r.counts(), expected);
     const parts = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts;
     assert.deepEqual(parts.map((p) => `${p.name}:${p.state._tag}`), ["npm run a:Unfinished", "npm run b:NotRun", "npm run c:NotRun"]);
     const a = parts[0]!.state;
