@@ -2474,4 +2474,49 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
     }
   });
+  // Issue #261 (S6): the running part's indicator and time, and an ended part's mark and counts, inside their rows and
+  // the rail's column at every width.
+  test("(L50a) the parts' marks, time and counts at 1280 × 800, 640 × 400 and 390 × 844: inside their rows and the column", async ({ page }) => {
+    test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // The run L50 started is shown where it still runs; started here where this test runs alone.
+    await page.goto(layoutUrl("suitePartsLayout"));
+    const nav = page.getByRole("navigation", { name: "Progress of the run" });
+    if (!(await nav.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsLayout"));
+    await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
+    await expect(nav.locator("[data-suite-part]").nth(1)).toHaveAttribute("data-suite-part", "running", { timeout: 30_000 });
+    for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+      const size = `${width} × ${height}`;
+      await page.setViewportSize({ width, height });
+      if (width < 840 && (await page.locator("details.progress").getAttribute("open")) === null) {
+        await page.locator("details.progress > summary, details.progress summary").first().click();
+        await expect(page.locator("details.progress")).toHaveAttribute("open", "");
+      }
+      await expect(nav.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText("12 passed, 0 failed, 3 skipped");
+      const problems = await nav.evaluate((rail) => {
+        const out: string[] = [];
+        const style = getComputedStyle(rail);
+        const inner = rail.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+        const [first, second] = [...rail.querySelectorAll("[data-suite-part]")];
+        const within = (what: string, el: Element | null | undefined, row: Element | undefined, block = false) => {
+          if (el === null || el === undefined || row === undefined) return void out.push(`no ${what}`);
+          const b = el.getBoundingClientRect();
+          const r = row.getBoundingClientRect();
+          if (b.width === 0 && b.height === 0) out.push(`${what} not shown`);
+          if (b.left < r.left - 1 || b.right > r.right + 1 || b.top < r.top - 1 || b.bottom > r.bottom + 1) out.push(`${what} outside its row`);
+          if (b.right > inner + 1) out.push(`${what} past the rail's column`);
+          // clientWidth is 0 for an inline element, so only a block's clipping is measured.
+          if (block && el.scrollWidth > el.clientWidth + 1) out.push(`${what} clipped`);
+        };
+        within("the running part's indicator", second?.querySelector("[data-part-mark] [role=progressbar]"), second);
+        within("the running part's time", second?.querySelector("[data-part-time]"), second, true);
+        within("the first part's mark", first?.querySelector("[data-part-mark]"), first);
+        within("the first part's counts", first?.querySelector("[data-part-counts]"), first, true);
+        if (first?.querySelector("[data-part-mark]")?.textContent?.trim() !== "✓") out.push("the first part's mark is not ✓");
+        return out;
+      });
+      expect(problems, `the parts at ${size}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
+    }
+  });
 });

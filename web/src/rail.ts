@@ -40,9 +40,6 @@ export const phaseHasChildren = (entry: TimelineEntry): boolean =>
  * until the developer opens them; a suite with parts opens itself (issue #261), its forecast included.
  */
 const phaseOpensItself = (entry: TimelineEntry): boolean => (entry.phase.kind === "suite" ? entry.parts !== null : entry.began !== null);
-/** Issue #261: the state a suite's part is shown in: expected (a forecast), or its own state with an ended part's outcome. */
-export type PartState = "expected" | "notStarted" | "running" | "passed" | "failed" | "unfinished" | "notRun";
-export const partStateOf = (_part: SuitePart, _forecast: boolean): PartState => "notStarted";
 /** Whether a step of Gather Requirements has something to disclose: its cycles. */
 export const stepHasChildren = (step: TimelineStep): boolean => step.groups.length > 0;
 /** Whether a stage of the plan has something to disclose: its steps. */
@@ -85,6 +82,48 @@ const collapsedOf = (count: Count, running: string | null): Collapsed => ({
   condition: conditionOf(count.started, count.finished, count.total),
   tally: count.total === 0 ? null : { done: count.finished, total: count.total },
 });
+/** Issue #261: the state a suite's part is shown in: expected (a forecast), or its own state with an ended part's outcome. */
+export type PartState = "expected" | "notStarted" | "running" | "passed" | "failed" | "unfinished" | "notRun";
+export const partStateOf = (part: SuitePart, forecast: boolean): PartState => {
+  if (forecast) return "expected";
+  switch (part.state._tag) {
+    case "NotStarted":
+      return "notStarted";
+    case "Running":
+      return "running";
+    case "Ended":
+      return part.state.report.outcome === "passed" ? "passed" : "failed";
+    case "Unfinished":
+      return "unfinished";
+    case "NotRun":
+      return "notRun";
+  }
+};
+/** Issue #261: a part's mark by its state, in the glyphs of the phases and the plan's steps; ✕ a failure, as the live panel's. */
+export const PART_MARK = {
+  expected: STEP_MARK.pending,
+  notStarted: STEP_MARK.pending,
+  running: STEP_MARK.current,
+  passed: STEP_MARK.done,
+  failed: "✕",
+  unfinished: STEP_MARK.unfinished,
+  notRun: MARK.notReached,
+} as const satisfies Record<PartState, string>;
+/** Issue #261: a part's time: running from its start, or the time between its start and its end; none where its start is unknown. */
+export const partTiming = (part: SuitePart): PhaseTiming => {
+  const s = part.state;
+  if (s._tag === "Running") return { _tag: "Running", phase: { began: s.startedAt } };
+  if ((s._tag === "Ended" || s._tag === "Unfinished") && s.startedAt !== null) return { _tag: "Ended", phase: { began: s.startedAt, ended: s.endedAt } };
+  return { _tag: "Untimed" };
+};
+/** Issue #261: a suite's parts counted for its closed row: a part begun once started, finished once ended. */
+const partsCount = (parts: readonly SuitePart[]): Count =>
+  parts.reduce((c, p) => add(c, { started: p.state._tag === "NotStarted" || p.state._tag === "NotRun" ? 0 : 1, finished: p.state._tag === "Ended" ? 1 : 0, total: 1 }), NONE);
+/** Issue #261: the names of a suite's running parts, as its closed row carries them; null where none runs. */
+const runningParts = (parts: readonly SuitePart[]): string | null => {
+  const names = parts.filter((p) => p.state._tag === "Running").map((p) => p.name);
+  return names.length === 0 ? null : names.join("; ");
+};
 /** A stage's plan steps: a step started, done or left unfinished has begun; a done one has finished. */
 const stageCount = (stage: ShownStage): Count =>
   stage.steps.reduce((c, x) => add(c, { started: x.status === "pending" ? 0 : 1, finished: x.status === "done" ? 1 : 0, total: 1 }), NONE);
@@ -155,8 +194,11 @@ export const railView = (run: RunView, executing: boolean, busy: boolean): RailV
           ? `${stageHeading(runningStage.number, runningStage.title)} — ${planStepLabel(runningStep.number, runningStep.label)}`
           : activeStep !== undefined
             ? activeStep.label
-            : null;
-      const count = stages.length > 0 ? stages.map(stageCount).reduce(add, NONE) : gatherCount(entry.steps);
+            : entry.parts !== null && !entry.parts.forecast
+              ? runningParts(entry.parts.parts)
+              : null;
+      const count =
+        stages.length > 0 ? stages.map(stageCount).reduce(add, NONE) : entry.parts !== null ? partsCount(entry.parts.parts) : gatherCount(entry.steps);
       return {
         entry,
         node: phaseHasChildren(entry) ? nodeOf(run, { _tag: "RailPhase", phase }, phaseOpensItself(entry), needs, collapsedOf(count, running)) : PLAIN,

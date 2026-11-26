@@ -16,12 +16,13 @@
   // ring while closed, filled while open, flat while held open, so the row shows it opens before it is touched; the row
   // keeps one glyph.
   import { LinearProgress } from "m3-svelte";
-  import { AGENT_WORKING_LABEL, clarificationProgress, commandReportText, RAIL_CONDITION_LABEL, RAIL_HELD_OPEN_LABEL, railToggleName, stepsCompleteLabel, cycleLine, loopSummary, NO_PHASE_YET, PLAN_LIST_LABEL, PLAN_STEP_STATE_LABEL, planStepLabel, PROGRESS_HEADING, runningFor, stageHeading, stepWorkingLabel, suiteResultText, TIMELINE_STATE_LABEL } from "../../../src/prompts.ts";
+  import { AGENT_WORKING_LABEL, partCountsText, SUITE_PART_NOTE, SUITE_PART_STATE_LABEL, clarificationProgress, commandReportText, RAIL_CONDITION_LABEL, RAIL_HELD_OPEN_LABEL, railToggleName, stepsCompleteLabel, cycleLine, loopSummary, NO_PHASE_YET, PLAN_LIST_LABEL, PLAN_STEP_STATE_LABEL, planStepLabel, PROGRESS_HEADING, runningFor, stageHeading, stepWorkingLabel, suiteResultText, TIMELINE_STATE_LABEL } from "../../../src/prompts.ts";
   import { elapsedMs } from "../time.ts";
   import { bandKey, currentPlanStep, planStepState, type RoundGroup, type TimelineEntry } from "../state.ts";
   import CircularIndeterminate from "./CircularIndeterminate.svelte";
   import StepTooltip from "./StepTooltip.svelte";
-  import { disclosureStateOf, MARK, partStateOf, phaseTiming, PLAIN, soFarText, STEP_MARK, stageCondition, stageGlyph, tookText, type Collapsed, type Disclosure, type NodeView, type RailView } from "../rail.ts";
+  import { disclosureStateOf, MARK, PART_MARK, partStateOf, partTiming, phaseTiming, PLAIN, soFarText, STEP_MARK, stageCondition, stageGlyph, tookText, type Collapsed, type Disclosure, type NodeView, type RailView } from "../rail.ts";
+  import type { SuitePart } from "../../../src/testCounts.ts";
   import type { UiScope } from "../../../src/uiState.ts";
 
   /**
@@ -107,6 +108,25 @@
   {/if}
 {/snippet}
 
+<!-- Issue #261: one part of a Full test suite: its mark, its name, its time, its note and, once ended, its counts. -->
+{#snippet partRow(part: SuitePart, forecast: boolean)}
+  {@const state = partStateOf(part, forecast)}
+  {@const timing = partTiming(part)}
+  <li class="suite-part {state}" data-suite-part={state} aria-current={state === "running" ? "step" : undefined}>
+    <!-- No agent call runs during the suite, so a running part carries the indicator whatever `busy` is. -->
+    {#if state === "running"}
+      <span class="mark" data-part-mark data-mark={state}><CircularIndeterminate label={SUITE_PART_STATE_LABEL.running} glyph={PART_MARK.running} /></span>
+    {:else}
+      <span class="mark" class:failed={state === "failed"} data-part-mark data-mark={state} role="img" aria-label={SUITE_PART_STATE_LABEL[state]}>{PART_MARK[state]}</span>
+    {/if}
+    <span class="m3-font-body-small" data-part-name>{part.name}</span>
+    {#if state === "expected" || state === "notRun"}<span class="m3-font-body-small part-note" data-part-note>{SUITE_PART_NOTE[state]}</span>{/if}
+    {#if timing._tag === "Ended"}<span class="m3-font-body-small part-time" data-part-time>{tookText(timing.phase)}</span>
+    {:else if timing._tag === "Running"}<span class="m3-font-body-small part-time" data-part-time>{soFarText(timing.phase, now)}</span>{/if}
+    {#if part.state._tag === "Ended" && part.state.report._tag === "Counted"}<span class="m3-font-body-small part-counts" data-part-counts>{partCountsText(part.state.report.counts, part.state.report.scope)}</span>{/if}
+  </li>
+{/snippet}
+
 {#snippet elapsed()}
   {#if callStartedAt !== null}<span class="m3-font-body-small elapsed" data-elapsed>{runningFor(elapsedMs(callStartedAt, now))}</span>{/if}
 {/snippet}
@@ -154,7 +174,7 @@
         {#if entry.parts !== null}
           <ol class="suite-parts" data-suite-parts>
             {#each entry.parts.parts as part (part.name)}
-              <li class="suite-part" data-suite-part={partStateOf(part, entry.parts.forecast)}><span class="mark" data-part-mark></span><span class="m3-font-body-small" data-part-name>{part.name}</span></li>
+              {@render partRow(part, entry.parts.forecast)}
             {/each}
           </ol>
         <!-- Issue #39 (decision Q2): one line per command whose runner counted its tests. -->
@@ -255,6 +275,11 @@
   .suite-parts { margin: 0.25rem 0 0; padding-left: 1.5rem; }
   .suite-part { position: relative; padding: 0.125rem 0 0.125rem 1.5rem; overflow-wrap: anywhere; }
   .suite-part .mark { left: 0.25rem; }
+  .suite-part .mark.failed { color: var(--m3c-error); }
+  .suite-part.running { font-weight: 600; }
+  .suite-part.notRun, .suite-part.expected { color: var(--m3c-on-surface-variant); }
+  .part-note { margin-left: 0.375rem; font-style: italic; }
+  .part-time, .part-counts { display: block; color: var(--m3c-on-surface-variant); }
   .suite-counts { margin: 0.25rem 0 0 0.25rem; color: var(--m3c-on-surface-variant); overflow-wrap: anywhere; }
   .muted { color: var(--m3c-on-surface-variant); }
   .entry > .elapsed { display: block; }

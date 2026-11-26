@@ -50,3 +50,12 @@ test("for any counted report the three counts appear in the text in order", () =
     { numRuns: 100, seed: 20261103 },
   );
 });
+
+// Issue #261 (S6): a counted part's counts in words, the one source of a counted command's text.
+import { partCountsText } from "../src/prompts.ts";
+test("partCountsText gives the counts and a selection, and commandReportText of a counted report is its name and them", () => {
+  assert.equal(partCountsText({ passed: 12, failed: 0, skipped: 3 }, "whole"), "12 passed, 0 failed, 3 skipped");
+  assert.equal(partCountsText({ passed: 12, failed: 0, skipped: 3 }, "selection"), "12 passed, 0 failed, 3 skipped (a selection)");
+  const counts = { passed: 4, failed: 1, skipped: 0 };
+  assert.equal(commandReportText({ _tag: "Counted", name: "npm run x", outcome: "failed", scope: "selection", counts }), `npm run x: ${partCountsText(counts, "selection")}`);
+});

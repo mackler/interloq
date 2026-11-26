@@ -21,7 +21,7 @@ import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { ManifestProblem } from "./manifestCheck.ts";
-import type { CommandReport, Fall, SuitePart } from "./testCounts.ts";
+import type { CommandReport, CommandScope, Fall, SuitePart, TestCounts } from "./testCounts.ts";
 import { checksByStep } from "./stepChecks.ts";
 import { FIGURE_SVG_LIMIT_BYTES } from "./figure.ts";
 import { programWordsText } from "./vocabulary.ts";
@@ -2507,10 +2507,8 @@ export function phaseLabel(kind: "update" | "questions" | "planning" | "executio
  */
 export function commandReportText(report: CommandReport): string {
   switch (report._tag) {
-    case "Counted": {
-      const { passed, failed, skipped } = report.counts;
-      return `${report.name}: ${passed} passed, ${failed} failed, ${skipped} skipped${report.scope === "selection" ? " (a selection)" : ""}`;
-    }
+    case "Counted":
+      return `${report.name}: ${partCountsText(report.counts, report.scope)}`;
     case "Uncounted":
       return `${report.name} ${report.outcome === "passed" ? "succeeded" : "failed"}`;
   }
@@ -2518,6 +2516,22 @@ export function commandReportText(report: CommandReport): string {
 /** Issue #39: the reports joined in the order given, as one sentence. */
 export function commandReportsText(reports: readonly CommandReport[]): string {
   return `${reports.map(commandReportText).join("; ")}.`;
+}
+/** Issue #261: the accessible name of a suite part's mark, by the state it is shown in. */
+export const SUITE_PART_STATE_LABEL = {
+  expected: "Expected",
+  notStarted: "Not started",
+  running: "Running",
+  passed: "Passed",
+  failed: "Failed",
+  unfinished: "Unfinished",
+  notRun: "Not run",
+} as const;
+/** Issue #261: the visible note of a part expected from the previous run, or never run. */
+export const SUITE_PART_NOTE = { expected: "expected", notRun: "not run" } as const;
+/** Issue #261: a counted command's passed, failed and skipped tests, and whether it ran a selection. */
+export function partCountsText(counts: TestCounts, scope: CommandScope): string {
+  return `${counts.passed} passed, ${counts.failed} failed, ${counts.skipped} skipped${scope === "selection" ? " (a selection)" : ""}`;
 }
 /** Issue #261: a suite part's state in words. */
 export function suitePartStateText(part: SuitePart): string {

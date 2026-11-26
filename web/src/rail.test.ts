@@ -131,3 +131,58 @@ describe("the Full test suite row with parts (issue #261)", () => {
     );
   });
 });
+
+// Issue #261 (S6): each part's state, its time, and the closed row's summary of the parts.
+import { partStateOf, partTiming } from "./rail.ts";
+import type { SuitePart, SuitePartState } from "../../src/testCounts.ts";
+describe("the parts' states, times and summary (issue #261)", () => {
+  const T0 = "2026-11-03T00:00:00.000Z";
+  const T1 = "2026-11-03T00:01:05.000Z";
+  const report = (outcome: "passed" | "failed"): CommandReport => ({ _tag: "Uncounted", name: "p", outcome });
+  const part = (state: SuitePartState): SuitePart => ({ name: "p", state });
+  test("partStateOf gives every state, a failed outcome failed, and a forecast expected", () => {
+    const cases: [SuitePartState, string][] = [
+      [{ _tag: "NotStarted" }, "notStarted"],
+      [{ _tag: "Running", startedAt: T0 }, "running"],
+      [{ _tag: "Ended", startedAt: T0, endedAt: T1, report: report("passed") }, "passed"],
+      [{ _tag: "Ended", startedAt: null, endedAt: T1, report: report("failed") }, "failed"],
+      [{ _tag: "Unfinished", startedAt: T0, endedAt: T1 }, "unfinished"],
+      [{ _tag: "NotRun" }, "notRun"],
+    ];
+    for (const [state, expected] of cases) expect(partStateOf(part(state), false)).toBe(expected);
+    expect(partStateOf(part({ _tag: "NotStarted" }), true)).toBe("expected");
+  });
+  const arbIso = fc.integer({ min: 0, max: 10_000_000 }).map((s) => new Date(Date.parse(T0) + s * 1000).toISOString());
+  test("property: an ended or unfinished part's time is tookText of its two instants, a running one's measured from its start", () => {
+    fc.assert(
+      fc.property(arbIso, arbIso, fc.boolean(), (a, b, ended) => {
+        const [began, end] = a <= b ? [a, b] : [b, a];
+        const state: SuitePartState = ended ? { _tag: "Ended", startedAt: began, endedAt: end, report: report("passed") } : { _tag: "Unfinished", startedAt: began, endedAt: end };
+        expect(partTiming(part(state))).toEqual({ _tag: "Ended", phase: { began, ended: end } });
+        expect(partTiming(part({ _tag: "Running", startedAt: began }))).toEqual({ _tag: "Running", phase: { began } });
+      }),
+      { numRuns: 100 },
+    );
+    expect(partTiming(part({ _tag: "Ended", startedAt: null, endedAt: T1, report: report("passed") }))).toEqual({ _tag: "Untimed" });
+  });
+  const arbState: fc.Arbitrary<SuitePartState> = fc.constantFrom<SuitePartState>(
+    { _tag: "NotStarted" },
+    { _tag: "Running", startedAt: T0 },
+    { _tag: "Ended", startedAt: T0, endedAt: T1, report: report("passed") },
+    { _tag: "Unfinished", startedAt: T0, endedAt: T1 },
+    { _tag: "NotRun" },
+  );
+  test("property: the closed row tallies exactly the ended parts and names exactly the running ones, in order", () => {
+    fc.assert(
+      fc.property(fc.array(arbState, { minLength: 1, maxLength: 6 }), (states) => {
+        const parts = states.map((state, i): SuitePart => ({ name: `npm run p${i}`, state })) as [SuitePart, ...SuitePart[]];
+        const entry: TimelineEntry = { ...entryOf("active", T0, null), phase: { kind: "suite", n: 1 }, label: "Full test suite", parts: { forecast: false, parts } };
+        const scope: UiScope = { _tag: "RailPhase", phase: "suite-1" };
+        const node = railView({ ...emptyRun(1), timeline: [entry], ui: withFlag(emptyUiState, { scope, open: false }) }, false, false).phases[0].node;
+        const running = parts.filter((p) => p.state._tag === "Running").map((p) => p.name);
+        expect(node).toMatchObject({ _tag: "Disclosure", collapsed: { running: running.length === 0 ? null : running.join("; "), tally: { done: parts.filter((p) => p.state._tag === "Ended").length, total: parts.length } } });
+      }),
+      { numRuns: 100 },
+    );
+  });
+});
