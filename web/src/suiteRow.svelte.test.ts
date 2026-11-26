@@ -27,8 +27,9 @@ const entry: TimelineEntry = {
 };
 const scope: UiScope = { _tag: "RailPhase", phase: "suite-1" };
 
-const show = (open: boolean, toggles: Array<[UiScope, boolean]> = []): HTMLElement => {
-  const run = { ...emptyRun(1), timeline: [entry], ui: open ? withFlag(emptyUiState, { scope, open: true }) : emptyUiState };
+const show = (open: boolean, toggles: Array<[UiScope, boolean]> = []): HTMLElement => showWith(open ? withFlag(emptyUiState, { scope, open: true }) : emptyUiState, toggles);
+const showWith = (ui: typeof emptyUiState, toggles: Array<[UiScope, boolean]> = []): HTMLElement => {
+  const run = { ...emptyRun(1), timeline: [entry], ui };
   const root = document.createElement("div");
   document.body.appendChild(root);
   mounted.push(mount(TimelineRail, { target: root, props: { timeline: [entry], busy: false, rail: railView(run, false, false), onToggle: (s: UiScope, o: boolean) => void toggles.push([s, o]) } }));
@@ -37,13 +38,20 @@ const show = (open: boolean, toggles: Array<[UiScope, boolean]> = []): HTMLEleme
 };
 
 describe("the Full test suite row (issue #39)", () => {
-  test("closed: its result and no count line; a click asks to open its scope", () => {
+  test("closed by the developer's choice: its result and no count line; a click asks to open its scope", () => {
     const toggles: Array<[UiScope, boolean]> = [];
-    const root = show(false, toggles);
+    const root = showWith(withFlag(emptyUiState, { scope, open: false }), toggles);
     expect(root.querySelector("[data-phase-result]")?.textContent).toBe(suiteResultText("passed"));
     expect(root.querySelector("[data-suite-counts]")).toBeNull();
     root.querySelector<HTMLButtonElement>(".rail-toggle")!.click();
     expect(toggles).toEqual([[scope, true]]);
+  });
+  test("issue #261 (S14): untouched, a counts-only row is open with its count lines, and a click asks to close it", () => {
+    const toggles: Array<[UiScope, boolean]> = [];
+    const root = showWith(emptyUiState, toggles);
+    expect([...root.querySelectorAll("[data-suite-counts] li")].map((li) => li.textContent)).toEqual([commandReportText(unit), commandReportText(web)]);
+    root.querySelector<HTMLButtonElement>(".rail-toggle")!.click();
+    expect(toggles).toEqual([[scope, false]]);
   });
   test("open: one line per counted command, each its commandReportText, the result still on the row", () => {
     const root = show(true);

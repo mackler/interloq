@@ -75,8 +75,10 @@ describe("the Full test suite row (issue #162)", () => {
   });
 });
 
-// Issue #39 (S10, decision Q2): a Full test suite row that holds counted commands opens and closes like the rail's other
-// rows, closed while untouched, its open state the run's shared state; one with no counted command stays plain.
+// Issue #39 (S10): a Full test suite row that holds counted commands opens and closes like the rail's other rows, its
+// open state the run's shared state; one with no counted command stays plain. Since issue #261 (S14, the developer's
+// decision P1-R2-2 of 9 Nov 2026, superseding issue #39's decision Q2) an untouched row opens itself once the suite
+// ended with a counted command, his explicit choice still winning.
 describe("the Full test suite row with counts (issue #39)", () => {
   const counted: CommandReport = { _tag: "Counted", name: "npm run test:unit", outcome: "passed", scope: "whole", counts: { passed: 10, failed: 0, skipped: 1 } };
   const build: CommandReport = { _tag: "Uncounted", name: "npm run build", outcome: "passed" };
@@ -88,15 +90,25 @@ describe("the Full test suite row with counts (issue #39)", () => {
     counts,
   });
   const scope: UiScope = { _tag: "RailPhase", phase: "suite-1" };
-  test("with a counted command it is a disclosure, closed while untouched and open when the run's state opens it", () => {
+  test("with a counted command it is a disclosure, open while untouched and closed where the run's state closes it", () => {
     const run = { ...emptyRun(1), timeline: [suiteEntry([build, counted])] };
-    const closed = railView(run, false, false).phases[0].node;
-    expect(closed).toMatchObject({ _tag: "Disclosure", scope, open: false });
-    expect(railView({ ...run, ui: withFlag(emptyUiState, { scope, open: true }) }, false, false).phases[0].node).toMatchObject({ _tag: "Disclosure", open: true });
-    expect(railView({ ...run, ui: withFlag(withFlag(emptyUiState, { scope, open: true }), { scope, open: false }) }, false, false).phases[0].node).toMatchObject({ open: false });
+    expect(railView(run, false, false).phases[0].node).toMatchObject({ _tag: "Disclosure", scope, open: true });
+    expect(railView({ ...run, ui: withFlag(emptyUiState, { scope, open: false }) }, false, false).phases[0].node).toMatchObject({ _tag: "Disclosure", open: false });
+    expect(railView({ ...run, ui: withFlag(withFlag(emptyUiState, { scope, open: false }), { scope, open: true }) }, false, false).phases[0].node).toMatchObject({ open: true });
   });
-  test("with only uncounted commands it stays plain", () => {
+  test("with only uncounted commands and no parts it stays plain, and a suite not ended (no counts, no parts) is plain", () => {
     expect(railView({ ...emptyRun(1), timeline: [suiteEntry([build])] }, false, false).phases[0].node).toBe(PLAIN);
+    expect(railView({ ...emptyRun(1), timeline: [{ ...suiteEntry([]), state: "active", ended: null, result: null }] }, false, false).phases[0].node).toBe(PLAIN);
+  });
+  test("property: with a counted command and any explicit choice the open state is that choice, and untouched it is open", () => {
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom(build, counted), { maxLength: 3 }), fc.option(fc.boolean(), { nil: undefined }), (others, choice) => {
+        const ui = choice === undefined ? emptyUiState : withFlag(emptyUiState, { scope, open: choice });
+        const node = railView({ ...emptyRun(1), timeline: [suiteEntry([...others, counted])], ui }, false, false).phases[0].node;
+        expect(node).toMatchObject({ _tag: "Disclosure", open: choice ?? true });
+      }),
+      { numRuns: 100 },
+    );
   });
 });
 

@@ -36,10 +36,12 @@ export type RailView = Readonly<{ phases: readonly RailPhase[] }>;
 export const phaseHasChildren = (entry: TimelineEntry): boolean =>
   entry.groups.length > 0 || entry.steps.length > 0 || entry.plan !== null || entry.parts !== null || entry.counts.some((c) => c._tag === "Counted");
 /**
- * A phase's automatic opening: once begun, except a Full test suite, whose counts start closed (issue #39, decision Q2)
- * until the developer opens them; a suite with parts opens itself (issue #261), its forecast included.
+ * A phase's automatic opening: once begun, except a Full test suite, which opens itself where it has parts (issue #261),
+ * its forecast included, or once it ended with a counted command (the developer's decision P1-R2-2 of 9 Nov 2026,
+ * superseding issue #39's decision Q2): the counts reach the entry only through SuiteCounted, told at the suite's end.
  */
-const phaseOpensItself = (entry: TimelineEntry): boolean => (entry.phase.kind === "suite" ? entry.parts !== null : entry.began !== null);
+const phaseOpensItself = (entry: TimelineEntry): boolean =>
+  entry.phase.kind === "suite" ? entry.parts !== null || entry.counts.some((c) => c._tag === "Counted") : entry.began !== null;
 /** Whether a step of Gather Requirements has something to disclose: its cycles. */
 export const stepHasChildren = (step: TimelineStep): boolean => step.groups.length > 0;
 /** Whether a stage of the plan has something to disclose: its steps. */
