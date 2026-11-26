@@ -4,14 +4,14 @@
 // 19 Oct 2026, in the run of issue #179, after a final suite run stopped at the 20-minute ceiling).
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Option, Result } from "effect";
 import { commandReportsText } from "../src/prompts.ts";
 import { nodeTestCounts, STAGE_REPORT_VARIABLE, tapCounts, vitestCounts } from "../src/runnerCounts.ts";
-import { type CommandReport, COUNTS_FILE_VARIABLE, type CountsFile, encodeCountsFile, type TestCounts } from "../src/testCounts.ts";
+import { type CommandReport, COUNTS_FILE_VARIABLE, type CountsFile, encodeSuiteLine, SUITE_LINE_VERSION, type TestCounts } from "../src/testCounts.ts";
 
 /**
  * Issue #39: which runner's structured report a stage writes into the directory named by INTERLOQ_STAGE_REPORT_DIR, and
@@ -63,7 +63,7 @@ const reportFile = (report: Exclude<StageReport, { kind: "none" }>): Readonly<{ 
  * which no number is shown.
  */
 export const stageReport = (s: Stage, code: number, reportText: string | null): CommandReport => {
-  const name = `npm run ${s.script}`;
+  const name = stageName(s);
   const outcome = code === 0 ? "passed" : "failed";
   const uncounted: CommandReport = { _tag: "Uncounted", name, outcome };
   if (s.report.kind === "none" || reportText === null) return uncounted;
@@ -71,6 +71,42 @@ export const stageReport = (s: Stage, code: number, reportText: string | null): 
     onFailure: () => uncounted,
     onSuccess: (counts): CommandReport => ({ _tag: "Counted", name, outcome, scope: "whole", counts }),
   });
+};
+
+/** The name a stage is reported and announced by: `npm run <script>`. */
+export const stageName = (s: Stage): string => `npm run ${s.script}`;
+
+/** Every stage of a run in the order it is listed: the parallel stages, then the final one. */
+export const allStages = (stages: Stages): NonEmpty<Stage> =>
+  stages.kind === "thenFinal" ? [...stages.parallel, stages.final] : stages.parallel;
+
+/** Issue #261: what writes a counts file's lines, over its clock and two file functions. */
+export type CountsWriter = Readonly<{ announce(stages: Stages): void; started(s: Stage): void; ended(r: StageResult): void }>;
+
+/**
+ * The counts file's writer (issue #261): the announcement of every stage, which creates the file, then a line as each
+ * stage starts and as each ends, each with the clock's time.
+ */
+export const countsWriter = (
+  path: string,
+  now: () => string,
+  append: (path: string, text: string) => void,
+  write: (path: string, text: string) => void,
+): CountsWriter => ({
+  announce: (stages) => {
+    const [first, ...rest] = allStages(stages).map(stageName);
+    write(path, encodeSuiteLine({ kind: "parts", version: SUITE_LINE_VERSION, names: [first, ...rest], at: now() }));
+  },
+  started: (s) => append(path, encodeSuiteLine({ kind: "started", name: stageName(s), at: now() })),
+  ended: (r) => append(path, encodeSuiteLine({ kind: "ended", report: r.report, at: now() })),
+});
+
+/** The writer of the counts file Interloq names, or none where it names none. */
+export const countsWriterOf = (env: NodeJS.ProcessEnv): Option.Option<CountsWriter> => {
+  const path = env[COUNTS_FILE_VARIABLE];
+  return path === undefined || path === ""
+    ? Option.none()
+    : Option.some(countsWriter(path, () => new Date().toISOString(), appendFileSync, writeFileSync));
 };
 
 /** The counts file of a run's stages, in the order they are listed; none for a run of no stage. */
@@ -86,18 +122,27 @@ export const verdict = (results: readonly StageResult[]): Readonly<{ failed: rea
 };
 
 /** Runs the parallel stages at once, then the final stage, where there is one, if all of them passed. */
-export const runStages = async (stages: Stages, start: StartStage, onEnd: (result: StageResult) => void = () => {}): Promise<Outcome> => {
+export const runStages = async (
+  stages: Stages,
+  start: StartStage,
+  onEnd: (result: StageResult) => void = () => {},
+  onStart: (stage: Stage) => void = () => {},
+): Promise<Outcome> => {
   const ended = (result: StageResult): StageResult => {
     onEnd(result);
     return result;
   };
-  const first = await Promise.all(stages.parallel.map((s) => start(s).then(ended)));
+  const begun = (s: Stage): Promise<StageResult> => {
+    onStart(s);
+    return start(s);
+  };
+  const first = await Promise.all(stages.parallel.map((s) => begun(s).then(ended)));
   const results = await (async (): Promise<readonly StageResult[]> => {
     switch (stages.kind) {
       case "parallel":
         return first;
       case "thenFinal":
-        return verdict(first).passed ? [...first, ended(await start(stages.final))] : first;
+        return verdict(first).passed ? [...first, ended(await begun(stages.final))] : first;
     }
   })();
   return { results, code: verdict(results).passed ? 0 : 1 };
@@ -153,19 +198,18 @@ export const summary = (label: string, outcome: Outcome): string => {
   return outcome.results.length === 0 ? first : `${first} ${commandReportsText(outcome.results.map((r) => r.report))}`;
 };
 
-/** Issue #39: the counts file, written where Interloq names one (a final command's run of npm test). */
-export const writeCountsFile = (results: readonly StageResult[], env: NodeJS.ProcessEnv): void => {
-  const path = env[COUNTS_FILE_VARIABLE];
-  if (path === undefined || path === "") return;
-  Option.match(countsFileOf(results), { onNone: () => undefined, onSome: (file) => writeFileSync(path, encodeCountsFile(file)) });
-};
-
 const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  void runStages(testStages, spawnStage(npm, (s) => ["run", "--silent", s.script]), report).then((outcome) => {
+  const writer = countsWriterOf(process.env);
+  Option.map(writer, (w) => w.announce(testStages));
+  const ended = (r: StageResult): void => {
+    report(r);
+    Option.map(writer, (w) => w.ended(r));
+  };
+  const started = (s: Stage): void => void Option.map(writer, (w) => w.started(s));
+  void runStages(testStages, spawnStage(npm, (s) => ["run", "--silent", s.script]), ended, started).then((outcome) => {
     process.stdout.write(`\n${summary("npm test", outcome)}\n`);
-    writeCountsFile(outcome.results, process.env);
     process.exitCode = outcome.code;
   });
 }

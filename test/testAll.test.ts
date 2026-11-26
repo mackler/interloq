@@ -150,3 +150,124 @@ test("the seam: a Vitest report's counts appear unchanged in the summary and in 
   assert.deepEqual(Result.getOrThrow(decodeCountsFile(encodeCountsFile(file))).commands, done.results.map((r) => r.report));
   assert.deepEqual(file.commands.find((r) => r.name === "npm run test:web"), web);
 });
+
+// Issue #261 (S2): npm test announces its stages before it starts any, then writes each start and end as it happens.
+import { allStages, countsWriter, stageName } from "../scripts/test-all.ts";
+import { encodeSuiteLine, partsOf, readSuiteLines, SUITE_LINE_VERSION, type SuiteLine, SuiteLineSchema, type SuitePart, suiteReportedOf } from "../src/testCounts.ts";
+import { Schema } from "effect";
+
+/** An in-memory file and a clock of distinct instants, each instant it gave recorded in call order. */
+const memoryWriter = () => {
+  const file = { text: "" };
+  const instants: string[] = [];
+  const base = Date.UTC(2026, 10, 26, 9, 0, 0);
+  const now = () => {
+    const at = new Date(base + instants.length * 1000).toISOString();
+    instants.push(at);
+    return at;
+  };
+  const writer = countsWriter("counts.json", now, (_p, t) => { file.text += t; }, (_p, t) => { file.text = t; });
+  return { file, instants, writer };
+};
+const wholeLines = (text: string): readonly SuiteLine[] => {
+  const read = readSuiteLines(text, true);
+  assert.ok(Result.isSuccess(read) && Option.isSome(read.success), `expected the lines of ${JSON.stringify(text)}`);
+  return read.success.value;
+};
+
+test("runStages tells each stage's start before its end, and never the start of a final stage that does not run", async () => {
+  const stage = (name: string): Stage => ({ name, script: name, report: NO_REPORT });
+  for (const passes of [true, false]) {
+    const c = controlled();
+    const events: string[] = [];
+    const outcome = runStages({ kind: "thenFinal", parallel: [stage("a"), stage("b")], final: stage("final") }, c.start, (r) => events.push(`end ${r.stage.name}`), (s) => events.push(`start ${s.name}`));
+    await tick();
+    await c.end("a", 0);
+    await c.end("b", passes ? 0 : 1);
+    if (passes) await c.end("final", 0);
+    await outcome;
+    assert.deepEqual(events, passes ? ["start a", "start b", "end a", "end b", "start final", "end final"] : ["start a", "start b", "end a", "end b"]);
+  }
+});
+
+test("the writer's announcement is one compact line before any start, and every line carries the clock's instant for its call", async () => {
+  const { file, instants, writer } = memoryWriter();
+  writer.announce(testStages);
+  const [at] = instants;
+  assert.equal(file.text, encodeSuiteLine({ kind: "parts", version: SUITE_LINE_VERSION, names: allStages(testStages).map(stageName) as [string, ...string[]], at: at ?? "" }));
+  const c = controlled();
+  const outcome = runStages(testStages, c.start, writer.ended, writer.started);
+  await tick();
+  for (const s of testStages.parallel) await c.end(s.name, 0, s.script === "test:web" ? VITEST : null);
+  const done = await outcome;
+  const decoded = file.text.trimEnd().split("\n").map((l) => Schema.decodeUnknownSync(SuiteLineSchema)(JSON.parse(l)));
+  assert.deepEqual(decoded.map((l) => l.at), instants);
+  assert.equal(decoded.length, 1 + 2 * testStages.parallel.length);
+  assert.ok(partsOf(wholeLines(file.text)).every((p) => p.state._tag === "Ended" && p.state.startedAt !== null));
+  // The seam: what the writer wrote reports exactly the commands of the counts file of issue #39.
+  assert.deepEqual(suiteReportedOf(Option.some(file.text)), { _tag: "Reported", commands: Option.getOrThrow(countsFileOf(done.results)).commands });
+});
+
+test("property: a run with a final stage reads back with that stage started if and only if every parallel stage passed", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.array(fc.integer({ min: 0, max: 2 }), { minLength: 1, maxLength: 4 }), async (codes) => {
+      const stage = (script: string): Stage => ({ name: script, script, report: NO_REPORT });
+      const parallel = codes.map((_, i) => stage(`p${i}`));
+      const stages: Stages = { kind: "thenFinal", parallel: [parallel[0] ?? stage("p0"), ...parallel.slice(1)], final: stage("final") };
+      const { file, writer } = memoryWriter();
+      writer.announce(stages);
+      const c = controlled();
+      const outcome = runStages(stages, c.start, writer.ended, writer.started);
+      await tick();
+      for (const [i, code] of codes.entries()) await c.end(`p${i}`, code);
+      if (c.started.includes("final")) await c.end("final", 0);
+      await outcome;
+      const final = partsOf(wholeLines(file.text)).find((p) => p.name === "npm run final");
+      assert.equal(final?.state._tag !== "NotStarted", codes.every((x) => x === 0));
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("property: any interleaving of starts and ends, cut anywhere, reads as the reference model's lines and parts", () => {
+  const arbRun = fc.integer({ min: 1, max: 6 }).chain((n) => {
+    const ops = Array.from({ length: n }, (_, i) => [i, i]).flat();
+    return fc.tuple(
+      fc.constant(n),
+      fc.shuffledSubarray(ops, { minLength: ops.length, maxLength: ops.length }),
+      fc.array(fc.tuple(fc.integer({ min: 0, max: 1 }), fc.option(fc.nat({ max: 50 }), { nil: null })), { minLength: n, maxLength: n }),
+      fc.nat(),
+    );
+  });
+  fc.assert(fc.property(arbRun, ([n, order, outcomes, cut]) => {
+    const stages = Array.from({ length: n }, (_, i): Stage => ({ name: `s${i}`, script: `s${i}`, report: { kind: "nodeTest" } }));
+    const runs: Stages = { kind: "parallel", parallel: [stages[0]!, ...stages.slice(1)] };
+    const seen = new Set<number>();
+    const ops = order.map((i) => {
+      const kind = seen.has(i) ? ("end" as const) : ("start" as const);
+      seen.add(i);
+      return { i, kind };
+    }).slice(0, cut % (order.length + 1));
+    const { file, instants, writer } = memoryWriter();
+    writer.announce(runs);
+    const results = stages.map((s, i): StageResult => {
+      const [code, passed] = outcomes[i]!;
+      const report = stageReport(s, code, passed === null ? null : JSON.stringify({ passed, failed: code, cancelled: 0, skipped: 0, todo: 0 }));
+      return { stage: s, code, output: "", report };
+    });
+    for (const op of ops) (op.kind === "start" ? writer.started(stages[op.i]!) : writer.ended(results[op.i]!));
+    // The reference model, built from the operations alone.
+    const names = stages.map((s) => `npm run ${s.script}`) as [string, ...string[]];
+    const expected: SuiteLine[] = [{ kind: "parts", version: SUITE_LINE_VERSION, names, at: instants[0]! }];
+    ops.forEach((op, k) => expected.push(op.kind === "start" ? { kind: "started", name: names[op.i]!, at: instants[k + 1]! } : { kind: "ended", report: results[op.i]!.report, at: instants[k + 1]! }));
+    assert.deepEqual(wholeLines(file.text), expected);
+    const parts = names.map((name, i): SuitePart => {
+      const k0 = ops.findIndex((o) => o.i === i && o.kind === "start");
+      const k1 = ops.findIndex((o) => o.i === i && o.kind === "end");
+      if (k1 >= 0) return { name, state: { _tag: "Ended", startedAt: instants[k0 + 1]!, endedAt: instants[k1 + 1]!, report: results[i]!.report } };
+      if (k0 >= 0) return { name, state: { _tag: "Running", startedAt: instants[k0 + 1]! } };
+      return { name, state: { _tag: "NotStarted" } };
+    });
+    assert.deepEqual(partsOf(wholeLines(file.text)), parts);
+  }), { numRuns: 200, seed: 20261126 });
+});
