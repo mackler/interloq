@@ -87,6 +87,8 @@ test("(10b) the Stop answer of the suite question while suite run 3's log is hel
     store: thirdLog,
     answers: [{ beside: TRANSPORT_ANSWERS.stop, when: () => reached.promise }],
   });
+  await r.suiteStarted(3);
+  await within("suite run 3's held saveSuiteLog", reached.promise);
   const code = exitCodeOf(await r.exit());
   g.open();
   assert.equal(code, 1);

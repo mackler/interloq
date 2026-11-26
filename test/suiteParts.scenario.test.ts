@@ -41,11 +41,14 @@ test("(0b) releaseAll: a run whose interruption does not complete is reported by
   let unblock = (): void => {};
   const blocker = new Promise<void>((r) => (unblock = r));
   track(Effect.runFork(Effect.uninterruptible(Effect.promise(() => blocker))), "marker run");
-  const started = Date.now();
-  await assert.rejects(releaseAll(50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker run"));
-  assert.ok(Date.now() - started < 1000);
-  unblock();
-  await releaseAll();
+  try {
+    const started = Date.now();
+    await assert.rejects(releaseAll(50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker run"));
+    assert.ok(Date.now() - started < 1000);
+  } finally {
+    unblock();
+    await releaseAll();
+  }
 });
 
 const NAMES = ["npm run a", "npm run b", "npm run c"] as const;
