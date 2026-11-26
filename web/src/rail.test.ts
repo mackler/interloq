@@ -132,11 +132,27 @@ describe("the Full test suite row with parts (issue #261)", () => {
   test("with neither parts nor counts it is plain", () => {
     expect(railView({ ...emptyRun(1), timeline: [{ ...withParts(false), parts: null }] }, false, false).phases[0].node).toBe(PLAIN);
   });
+  const at = fc.integer({ min: 0, max: 1_000_000 }).map((sec) => new Date(Date.parse("2026-11-03T00:00:00.000Z") + sec * 1000).toISOString());
+  const arbState: fc.Arbitrary<import("../../src/testCounts.ts").SuitePartState> = fc.oneof(
+    fc.constant({ _tag: "NotStarted" as const }),
+    at.map((startedAt) => ({ _tag: "Running" as const, startedAt })),
+    fc.tuple(fc.option(at, { nil: null }), at, fc.constantFrom("passed" as const, "failed" as const), fc.option(fc.record({ passed: fc.nat(50), failed: fc.nat(50), skipped: fc.nat(50) }), { nil: null })).map(
+      ([startedAt, endedAt, outcome, counts]) => ({
+        _tag: "Ended" as const,
+        startedAt,
+        endedAt,
+        report: counts === null ? { _tag: "Uncounted" as const, name: "p", outcome } : { _tag: "Counted" as const, name: "p", outcome, scope: "whole" as const, counts },
+      }),
+    ),
+    fc.tuple(at, at).map(([startedAt, endedAt]) => ({ _tag: "Unfinished" as const, startedAt, endedAt })),
+    fc.constant({ _tag: "NotRun" as const }),
+  );
+  const arbParts = fc.uniqueArray(fc.tuple(fc.stringMatching(/^[a-z:]{1,12}$/u), arbState), { minLength: 1, maxLength: 6, selector: ([name]) => name }).map(([first, ...rest]) => [first!, ...rest].map(([name, state]) => ({ name, state })) as [SuitePart, ...SuitePart[]]);
   test("property: for any parts and any explicit choice of the scope, the row's open state is that choice", () => {
     fc.assert(
-      fc.property(fc.boolean(), fc.boolean(), fc.array(fc.boolean(), { minLength: 1, maxLength: 4 }), (forecast, open, extra) => {
+      fc.property(fc.boolean(), arbParts, fc.boolean(), fc.array(fc.boolean(), { minLength: 1, maxLength: 4 }), (forecast, parts, open, extra) => {
         const ui = [...extra, open].reduce((u, o) => withFlag(u, { scope, open: o }), emptyUiState);
-        const node = railView({ ...emptyRun(1), timeline: [withParts(forecast)], ui }, false, false).phases[0].node;
+        const node = railView({ ...emptyRun(1), timeline: [{ ...withParts(forecast), parts: { forecast, parts } }], ui }, false, false).phases[0].node;
         expect(node).toMatchObject({ _tag: "Disclosure", open });
       }),
       { numRuns: 100 },

@@ -2,14 +2,16 @@
 // whether the announcement was read while the suite ran, and the instant the parts are closed at, come from the
 // command's return, not from what follows it.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { Effect } from "effect";
 import { exitCodeOf } from "../src/program.ts";
 import type { StoreShape, UiShape } from "../src/services.ts";
 import { partsOf, SUITE_PARTS_POLL_MS } from "../src/testCounts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import type { OutputEvent } from "../src/liveOutput.ts";
-import { announceLine, endedLine, exitFailed, gate, iso, ONE, partsEvents, passed, passedResult, START, startedLine, startRun, timedOut, TWO, wholeParts } from "./suitePartsHarness.ts";
+import { announceLine, endedLine, exitFailed, gate, iso, ONE, partsEvents, passed, passedResult, releaseAll, RUN_MS, START, startedLine, startRun, timedOut, TWO, wholeParts, within } from "./suitePartsHarness.ts";
+
+afterEach(releaseAll);
 
 const NAMES = ["npm run a", "npm run b"] as const;
 const states = (e: { parts: readonly { name: string; state: { _tag: string } }[] }) => e.parts.map((p) => p.state._tag).join(",");
@@ -45,21 +47,30 @@ for (const ending of ["passed", "stop"] as const) {
   test(`(13${ending === "stop" ? "b" : ""}) a close while a line's notification is held${ending === "stop" ? ", by Stop task" : ""}: every line told in file order, none skipped`, async () => {
     const notifyGate = gate();
     const notifyReached = reached();
+    const finished = gate();
+    const finishedReached = reached();
     const stage = gate();
     const r = startRun(
       [{ stages: [{ append: (at) => announceLine(NAMES)(at) + startedLine("npm run a")(at) }, { append: (at) => endedLine(passed("npm run a"))(at) + startedLine("npm run b")(at) + endedLine(passed("npm run b"))(at), gate: stage.wait }], result: ending === "passed" ? passedResult : "hang" }],
-      { ...ONE, wrapUi: holdingUi((e) => e.parts[0]?.state._tag === "Running", notifyGate, notifyReached, null, reached()) },
+      { ...ONE, wrapUi: holdingUi((e) => e.parts[0]?.state._tag === "Running", notifyGate, notifyReached, ending === "passed" ? finished : null, finishedReached) },
     );
     await r.suiteStarted();
     await r.linesWritten(2);
-    await r.poll();
-    await notifyReached.promise;
+    await r.advancePoll();
+    await within("the held notification", notifyReached.promise);
     stage.open();
     await r.linesWritten(5);
-    const stopping = ending === "stop" ? r.stop() : Promise.resolve();
-    await new Promise((res) => setTimeout(res, 50));
-    notifyGate.open();
-    await stopping;
+    if (ending === "stop") {
+      const { requested, done } = r.requestStop();
+      await within("the stop request", requested);
+      notifyGate.open();
+      await within("the run's end after Stop task", done);
+    } else {
+      // The command returns at once; its suite's Finished output, held here, is what precedes the close.
+      await within("the suite's Finished output", finishedReached.promise);
+      finished.open();
+      notifyGate.open();
+    }
     assert.equal(exitCodeOf(await r.exit()), ending === "passed" ? 0 : 130);
     assert.deepEqual(partsEvents(r.probe.ui.notified, 1).map(states), ["NotStarted,NotStarted", "Running,NotStarted", "Ended,NotStarted", "Ended,Running", "Ended,Ended"]);
     assert.deepEqual(partsOf(wholeParts(r.counts())).map((p) => p.state._tag), ["Ended", "Ended"]);
@@ -78,9 +89,8 @@ test("(14) a poll after the command returned reads the announcement: the next ru
   const finished = gate();
   const finishedReached = reached();
   const r = startRun([{ stages: [{ append: whole }], result: exitFailed }, { stages: [{ append: whole }], result: passedResult }], { ...TWO, wrapUi: holdingUi(null, gate(), reached(), finished, finishedReached) });
-  await finishedReached.promise;
-  await r.held.sleepRegistered(SUITE_PARTS_POLL_MS);
-  r.held.advance(SUITE_PARTS_POLL_MS);
+  await within("the suite's Finished output", finishedReached.promise, RUN_MS);
+  await r.advancePoll();
   await r.partsSeen(1, 1);
   finished.open();
   assert.equal(exitCodeOf(await r.exit()), 0);
@@ -104,11 +114,10 @@ test("(14b) a read that began before the command returned and ended after it: th
     wrapUi: holdingUi(null, gate(), reached(), finished, finishedReached),
   });
   await r.suiteStarted();
-  await r.held.sleepRegistered(SUITE_PARTS_POLL_MS);
-  r.held.advance(SUITE_PARTS_POLL_MS);
-  await readReached.promise;
+  await r.advancePoll();
+  await within("the held poll's read", readReached.promise);
   stage.open();
-  await finishedReached.promise;
+  await within("the suite's Finished output", finishedReached.promise);
   readGate.open();
   await r.partsSeen(1, 1);
   finished.open();
@@ -116,6 +125,7 @@ test("(14b) a read that began before the command returned and ended after it: th
   forecastOfSecond(r);
 });
 
+const THREE = ["npm run a", "npm run b", "npm run c"] as const;
 for (const ending of ["timedOut", "stop"] as const) {
   test(`(15${ending === "stop" ? "b" : ""}) the parts are closed at the instant the command ${ending === "stop" ? "was interrupted" : "returned"}, not after its output was drained`, async () => {
     const notifyGate = gate();
@@ -124,28 +134,31 @@ for (const ending of ["timedOut", "stop"] as const) {
     const finishedReached = reached();
     const stage = gate();
     const r = startRun(
-      [{ stages: [{ append: (at) => announceLine(NAMES)(at) + startedLine("npm run a")(at) + startedLine("npm run b")(at) + endedLine(passed("npm run a"))(at) }, { append: "", gate: stage.wait }], result: ending === "timedOut" ? timedOut : "hang" }],
+      [{ stages: [{ append: (at) => announceLine(THREE)(at) + startedLine("npm run a")(at) + startedLine("npm run b")(at) + endedLine(passed("npm run a"))(at) }, { append: "", gate: stage.wait }], result: ending === "timedOut" ? timedOut : "hang" }],
       { ...ONE, wrapUi: holdingUi((e) => e.parts[0]?.state._tag === "Ended", notifyGate, notifyReached, finished, finishedReached) },
     );
     await r.suiteStarted();
     await r.linesWritten(4);
-    await r.poll();
-    await notifyReached.promise;
+    await r.advancePoll();
+    await within("the held notification", notifyReached.promise);
     const t = iso(START + SUITE_PARTS_POLL_MS);
-    const stopping = ending === "stop" ? r.stop() : (stage.open(), Promise.resolve());
-    await finishedReached.promise;
+    const stopping = ending === "stop" ? r.requestStop() : (stage.open(), null);
+    if (stopping !== null) await within("the stop request", stopping.requested);
+    await within("the suite's Finished output", finishedReached.promise);
     r.held.advance(60_000);
     notifyGate.open();
     finished.open();
-    await stopping;
+    if (stopping !== null) await within("the run's end after Stop task", stopping.done);
     assert.equal(exitCodeOf(await r.exit()), ending === "stop" ? 130 : 0);
-    const last = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts[1]!.state;
-    assert.ok(last._tag === "Unfinished" && last.endedAt === t, JSON.stringify(last));
     const closed = wholeParts(r.counts()).filter((l) => l.kind === "closed");
-    assert.ok(closed.length > 0 && closed.every((l) => l.at === t), JSON.stringify(closed));
-    if (ending === "timedOut") {
-      const recorded = r.record(1).parts[1]!.state;
-      assert.ok(recorded._tag === "Unfinished" && recorded.endedAt === t, JSON.stringify(recorded));
-    }
+    assert.deepEqual(closed, [
+      { kind: "closed", name: "npm run b", state: "unfinished", at: t },
+      { kind: "closed", name: "npm run c", state: "notRun", at: t },
+    ]);
+    const last = partsEvents(r.probe.ui.notified, 1).at(-1)!.parts;
+    assert.deepEqual(last.map((p) => `${p.name}:${p.state._tag}`), ["npm run a:Ended", "npm run b:Unfinished", "npm run c:NotRun"]);
+    const b = last[1]!.state;
+    assert.ok(b._tag === "Unfinished" && b.endedAt === t, JSON.stringify(b));
+    if (ending === "timedOut") assert.deepEqual(r.record(1).parts, last);
   });
 }

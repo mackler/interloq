@@ -83,13 +83,17 @@ test("a valid sequence reads back as written, and its parts are the fold of its 
 
 test("a cut anywhere reads, with complete lines alone, exactly the lines it holds", () => {
   fc.assert(fc.property(arbSequence, fc.nat(), (g, n) => {
-    const text = textOf(g.lines);
-    const cut = text.slice(0, n % (text.length + 1));
-    const complete = cut.split("\n").length - 1;
+    // Built here, not by encodeSuiteLine, so the property does not take the writer's word for what a line is.
+    const serialized = g.lines.map((line) => `${JSON.stringify(line)}\n`);
+    const text = serialized.join("");
+    const at = n % (text.length + 1);
+    const cut = text.slice(0, at);
+    const ends = serialized.reduce<number[]>((acc, line) => [...acc, (acc.at(-1) ?? 0) + line.length], []);
+    const expected = g.lines.filter((_, i) => ends[i]! <= at);
     const read = readSuiteLines(cut, false);
     assert.ok(Result.isSuccess(read), JSON.stringify(cut));
-    if (complete === 0) assert.ok(Option.isNone(read.success), JSON.stringify(cut));
-    else assert.deepEqual(linesOf(cut, false), g.lines.slice(0, complete));
+    if (expected.length === 0) assert.ok(Option.isNone(read.success), JSON.stringify(cut));
+    else assert.deepEqual(linesOf(cut, false), expected);
   }), RUNS);
 });
 

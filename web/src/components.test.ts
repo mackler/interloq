@@ -3602,6 +3602,8 @@ describe("TimelineRail: the tree that collapses", () => {
     const running = one(li, "[data-collapsed] [data-running]");
     expect(running.textContent).toContain(`${prompts.stageHeading(1, "first")} — ${prompts.planStepLabel(2, "step S2")}`);
     expect(running.querySelector(".circular-indeterminate")).not.toBe(null);
+    // Issue #261 (S46): a plan's running step keeps the agent wording; only a suite's says its parts are running.
+    expect(running.querySelector("[role=progressbar]")?.getAttribute("aria-label")?.startsWith(prompts.AGENT_WORKING_LABEL)).toBe(true);
     // Issue #110: the condition is no longer a line of its own; it is in the row's name.
     expect(li.querySelector("[data-condition]")).toBe(null);
     const bar = one(li, "[data-collapsed] [data-tally] [role=progressbar]");

@@ -25,6 +25,7 @@ import {
   appliedLine,
   closedParts,
   closingWrite,
+  type ClosingWrite,
   type CommandReport,
   fallenCounts,
   readSuiteLines,
@@ -616,6 +617,20 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
           yield* apply(read.success.value);
         });
         const poller = yield* Effect.forkChild(Effect.forever(Effect.sleep(SUITE_PARTS_POLL_MS).pipe(Effect.andThen(poll))));
+        /** S42: the close's read of the counts file: its text, no file, or a read that failed, which establishes nothing. */
+        type ClosingRead = Readonly<{ _tag: "Read"; text: string }> | Readonly<{ _tag: "Absent" }> | Readonly<{ _tag: "Failed" }>;
+        const closingRead: Effect.Effect<ClosingRead> = Effect.map(Effect.result(store.readSuiteCounts(n)), (r): ClosingRead =>
+          Result.isFailure(r) ? { _tag: "Failed" } : Option.isSome(r.success) ? { _tag: "Read", text: r.success.value } : { _tag: "Absent" },
+        );
+        const closingText = (read: ClosingRead): string => {
+          switch (read._tag) {
+            case "Read":
+              return read.text;
+            case "Absent":
+            case "Failed":
+              return "";
+          }
+        };
         type Closed = Readonly<{ parts: readonly SuitePart[]; announced: boolean; whileRunning: boolean; dropped: boolean }>;
         const closed = yield* Ref.make(Option.none<Closed>());
         const close: Effect.Effect<Closed> = Effect.uninterruptible(
@@ -623,15 +638,17 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             const done = yield* Ref.get(closed);
             if (Option.isSome(done)) return done.value;
             yield* Fiber.interrupt(poller);
-            const text = Option.getOrElse(yield* readText, () => "");
+            const read = yield* closingRead;
+            const text = closingText(read);
             const whole = readSuiteLines(text, true);
             const lines = Result.isSuccess(whole) ? whole.success : Result.getOrElse(readSuiteLines(text, false), () => Option.none());
-            if (!(yield* Ref.get(watch)).failed && Option.isSome(lines)) yield* apply(lines.value);
+            if (read._tag !== "Failed" && !(yield* Ref.get(watch)).failed && Option.isSome(lines)) yield* apply(lines.value);
             const w = yield* Ref.get(watch);
             const returned = yield* Ref.get(returnedAt);
             const closedAt = Option.isSome(returned) ? returned.value : yield* Clock.currentTimeMillis;
             const ending = w.announced ? closedParts(w.parts, new Date(closedAt).toISOString()) : { parts: w.parts, lines: [] };
-            const write = closingWrite(text, ending.lines);
+            // A failed read establishes nothing of what the file holds, so nothing is written to it.
+            const write: ClosingWrite = read._tag === "Failed" ? { _tag: "Nothing" } : closingWrite(text, ending.lines);
             const wrote = yield* (write._tag === "Append" ? store.appendSuiteCounts(n, write.text) : write._tag === "Rewrite" ? store.writeSuiteCounts(n, write.text) : Effect.void).pipe(
               Effect.as(true),
               Effect.orElseSucceed(() => false),
@@ -660,16 +677,19 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const countsFile = `${store.dir}/${pathOf({ kind: "suiteCountsFile", n })}`;
         const watcher = yield* watchParts(n, phase);
         // Each of the two lines is written at most once, whichever exit runs `finish` first; a failed write is ignored.
-        const recorded = yield* Ref.make({ parts: false, dropped: false });
-        const once = (which: "parts" | "dropped", line: string) =>
+        const recorded = yield* Ref.make({ parts: false, dropped: false, withdrawn: false });
+        /** Each of the parts line, the dropped line and the forecast's withdrawal at most once; a line's failed write ignored. */
+        const once = (which: "parts" | "dropped" | "withdrawn", act: string | (() => Effect.Effect<void>)) =>
           Effect.gen(function* () {
             if ((yield* Ref.get(recorded))[which]) return;
             yield* Ref.update(recorded, (r) => ({ ...r, [which]: true }));
-            yield* writeLine(line).pipe(Effect.ignore);
+            yield* (typeof act === "string" ? writeLine(act).pipe(Effect.ignore) : act());
           });
         const finish = Effect.uninterruptible(
           Effect.gen(function* () {
             const closed = yield* watcher.close;
+            // S45: a forecast of a run that announced nothing is withdrawn on every exit, before any counts are told.
+            if (forecast && !closed.announced) yield* once("withdrawn", () => ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts: [] }));
             if (closed.dropped) yield* once("dropped", suiteCountsLineDroppedLine(name));
             if (closed.parts.length > 0) yield* once("parts", suitePartsLine(name, closed.parts));
           }),
@@ -685,7 +705,6 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
           const log = recordPath(store.root, { kind: "suiteLog", n });
           // Issue #39: the counts the command wrote, recorded in suite-<n>.json and notified to the page where it reported any.
           const reported = suiteReportedOf(yield* store.readSuiteCounts(n));
-          if (forecast && !closed.announced) yield* ui.notify({ _tag: "SuiteParts", phase, forecast: false, parts: [] });
           yield* store.saveSuiteRecord(n, { version: 2, suite: n, command, result: suiteOutcomeOf(result), reported, parts: closed.parts });
           yield* finish;
           const partNames = closed.announced ? closed.parts.map((p) => p.name) : reported._tag === "Reported" ? reported.commands.map((c) => c.name) : [];

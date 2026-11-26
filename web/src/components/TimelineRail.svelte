@@ -95,11 +95,11 @@
 
 <!-- Issue #110: a collapsed row carries the step that runs inside it and, once a step is complete, its bar of steps
      complete; its condition is in the row's name, not a line of its own. -->
-{#snippet collapsedRow(c: Collapsed)}
+{#snippet collapsedRow(c: Collapsed, workingLabel: string)}
   {#if c.running !== null || (c.tally !== null && c.tally.done > 0)}
     <div class="collapsed" data-collapsed>
       {#if c.running !== null}
-        <span class="m3-font-body-small running" data-running><span class="inline-mark"><CircularIndeterminate label={`${AGENT_WORKING_LABEL}: ${c.running}`} glyph="●" /></span><span>{c.running}</span>{@render elapsed()}</span>
+        <span class="m3-font-body-small running" data-running><span class="inline-mark"><CircularIndeterminate label={`${workingLabel}: ${c.running}`} glyph="●" /></span><span>{c.running}</span>{@render elapsed()}</span>
       {/if}
       {#if c.tally !== null && c.tally.done > 0}
         <div class="tally" data-tally><LinearProgress percent={(c.tally.done / c.tally.total) * 100} aria-label={stepsCompleteLabel(c.tally.done, c.tally.total)} {...{ "aria-valuenow": Math.round((c.tally.done / c.tally.total) * 100), "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuetext": stepsCompleteLabel(c.tally.done, c.tally.total) }} /></div>
@@ -167,13 +167,14 @@
         {#if node._tag === "Disclosure"}
         <div class="body" id={idOf(node, "body")}>
         {#if !node.open}
-          {@render collapsedRow(node.collapsed)}
+          <!-- Issue #261 (S46): no agent works during a suite; its running parts are what the indicator names. -->
+          {@render collapsedRow(node.collapsed, entry.phase.kind === "suite" ? SUITE_PART_STATE_LABEL.running : AGENT_WORKING_LABEL)}
         {:else}
         {@render loops(entry.groups)}
         <!-- Issue #261: the suite's parts, indented as a stage's steps are; the count lines of issue #39 give way to them. -->
         {#if entry.parts !== null}
           <ol class="suite-parts" data-suite-parts>
-            {#each entry.parts.parts as part (part.name)}
+            {#each entry.parts.parts as part, p (p)}
               {@render partRow(part, entry.parts.forecast)}
             {/each}
           </ol>
@@ -206,7 +207,7 @@
                 {#if stageNode._tag === "Disclosure"}
                 <div id={idOf(stageNode, "body")}>
                 {#if !stageNode.open}
-                  {@render collapsedRow(stageNode.collapsed)}
+                  {@render collapsedRow(stageNode.collapsed, AGENT_WORKING_LABEL)}
                 {:else}
                 <ol>
                   {#each stage.steps as step (step.id)}
@@ -277,6 +278,8 @@
   .suite-part .mark { left: 0.25rem; }
   .suite-part .mark.failed { color: var(--m3c-error); }
   .suite-part.running { font-weight: 600; }
+  /* Issue #261 (S48): a box of its own, so a long name wraps within the column and its clipping can be measured. */
+  .suite-part [data-part-name] { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
   .suite-part.notRun, .suite-part.expected { color: var(--m3c-on-surface-variant); }
   .part-note { margin-left: 0.375rem; font-style: italic; }
   .part-time, .part-counts { display: block; color: var(--m3c-on-surface-variant); }

@@ -2424,6 +2424,20 @@ test.describe("the tests of the argumentStructure server, in order", () => {
   }
 });
 
+/**
+ * Issue #261 (S48): each part's name has a box of its own, so its clipping is measured: a width and a height above 0,
+ * and no more content than its width shows.
+ */
+const partNameProblems = (nav: import("@playwright/test").Locator): Promise<string[]> =>
+  nav.evaluate((rail) =>
+    [...rail.querySelectorAll<HTMLElement>("[data-part-name]")].flatMap((name) => {
+      const label = name.textContent ?? "?";
+      const box = name.getBoundingClientRect();
+      if (!(name.clientWidth > 0) || !(box.height > 0)) return [`${label}: no box to measure (clientWidth ${name.clientWidth}, height ${box.height})`];
+      return name.scrollWidth > name.clientWidth ? [`${label}: clipped (${name.scrollWidth} > ${name.clientWidth})`] : [];
+    }),
+  );
+
 // Issue #261 (S33): a Full test suite row with parts is open while the suite runs, its parts listed inside its region,
 // each row's mark and name indented under the suite row's mark, inside the rail's column and unclipped, at every width
 // (the rail in the collapsible progress region below 840 px). One run serves the three sizes, since its suite stays
@@ -2465,11 +2479,11 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
             if (!(box.left > markLeft)) out.push(`${label}: its ${what} at ${box.left}, not right of the suite row's mark at ${markLeft}`);
             if (box.right > inner + 1) out.push(`${label}: its ${what} ends at ${box.right}, past the column at ${inner}`);
           }
-          if (name !== null && name.scrollWidth > name.clientWidth) out.push(`${label}: clipped`);
         }
         return out;
       });
       expect(problems, `the parts at ${size}`).toEqual([]);
+      expect(await partNameProblems(nav), `the parts' names at ${size}`).toEqual([]);
       expect(await railProblems(nav), `the rail at ${size}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
     }
@@ -2516,6 +2530,7 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
         return out;
       });
       expect(problems, `the parts at ${size}`).toEqual([]);
+      expect(await partNameProblems(nav), `the parts' names at ${size}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
     }
   });

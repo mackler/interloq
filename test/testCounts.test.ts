@@ -68,5 +68,7 @@ test("suiteReportedOf: the legacy file, an announced file with ends, one with no
 
 test("a suite record written before its parts decodes with none", () => {
   const record = { version: 2, suite: 1, command: "npm test", result: "passed", reported: { _tag: "NotReported" } };
-  assert.deepEqual(Schema.decodeUnknownSync(SuiteRecordSchema)(record).parts, []);
+  const decoded = Schema.decodeUnknownResult(SuiteRecordSchema)(record);
+  assert.ok(Result.isSuccess(decoded), `the record did not decode: ${JSON.stringify(record)}`);
+  assert.deepEqual(decoded.success.parts, []);
 });

@@ -4010,6 +4010,15 @@ describe("the parts of a Full test suite (issue #261)", () => {
     for (const entry of entryAfter([began, forecast, parts()])) expect(entry.parts).toBe(null);
     for (const entry of entryAfter([began, forecast, notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) expect(entry.parts).toBe(null);
   });
+  test("S45: a forecast repeating a command's name is kept whole, replaced by announced parts, and dropped by an empty SuiteParts, the phase's end and the run's end", () => {
+    const twice: SuitePart[] = [{ name: "npm test", state: ns }, { name: "npm test", state: ns }];
+    const forecast = notified({ _tag: "SuiteParts", phase: suite, forecast: true, parts: twice });
+    for (const entry of entryAfter([began, forecast])) expect(entry.parts).toEqual({ forecast: true, parts: twice });
+    for (const entry of entryAfter([began, forecast, parts({ name: "npm run a", state: ns })])) expect(entry.parts).toEqual({ forecast: false, parts: [{ name: "npm run a", state: ns }] });
+    for (const entry of entryAfter([began, forecast, parts()])) expect(entry.parts).toBe(null);
+    for (const entry of entryAfter([began, forecast, notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) expect(entry.parts).toBe(null);
+    for (const entry of entryAfter([began, forecast, endedEvent(HALTED)])) expect(entry.parts).toBe(null);
+  });
   test("a suite with no parts keeps none, and its counts as before", () => {
     for (const entry of entryAfter([began, notified({ _tag: "SuiteCounted", phase: suite, commands: [pass] }), notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) {
       expect([entry.parts, entry.counts]).toEqual([null, [pass]]);

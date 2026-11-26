@@ -118,8 +118,10 @@ describe("each part's mark, time, note and counts (issue #261)", () => {
   const mark = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-part-mark]")!;
   const text = (row: HTMLElement, attr: string) => row.querySelector(`[${attr}]`)?.textContent?.trim() ?? "";
   test("not started, running with its indicator and time, then passed and failed with their glyphs", () => {
-    const [ns] = rows([{ name: "npm run a", state: { _tag: "NotStarted" } }]);
-    expect(mark(ns!).dataset.mark).toBe("notStarted");
+    const three = rows([{ name: "npm run a", state: { _tag: "NotStarted" } }, { name: "npm run b", state: { _tag: "NotStarted" } }, { name: "npm run c", state: { _tag: "NotStarted" } }]);
+    expect(three.map((r) => [mark(r).dataset.mark, mark(r).textContent?.trim(), mark(r).getAttribute("role"), mark(r).getAttribute("aria-label")])).toEqual(
+      Array.from({ length: 3 }, () => ["notStarted", "○", "img", SUITE_PART_STATE_LABEL.notStarted]),
+    );
     const [running] = rows([{ name: "npm run a", state: { _tag: "Running", startedAt: T0 } }]);
     expect(mark(running!).dataset.mark).toBe("running");
     const indicator = mark(running!).firstElementChild!;
@@ -157,6 +159,8 @@ describe("each part's mark, time, note and counts (issue #261)", () => {
     ]);
     const states = ["notStarted", "passed", "failed", "unfinished", "notRun"] as const;
     expect(shown.map((r) => [mark(r).getAttribute("role"), mark(r).getAttribute("aria-label")])).toEqual(states.map((s) => ["img", SUITE_PART_STATE_LABEL[s]]));
+    const [expected] = rows([{ name: "npm run a", state: { _tag: "NotStarted" } }], true);
+    expect([mark(expected!).getAttribute("role"), mark(expected!).getAttribute("aria-label")]).toEqual(["img", SUITE_PART_STATE_LABEL.expected]);
   });
   test("an ended counted part shows its counts, a part not ended none", () => {
     const [a, b, c] = rows([
@@ -167,6 +171,74 @@ describe("each part's mark, time, note and counts (issue #261)", () => {
     expect(text(a!, "data-part-counts")).toBe("12 passed, 0 failed, 3 skipped");
     expect(text(b!, "data-part-counts")).toBe("4 passed, 1 failed, 0 skipped (a selection)");
     expect(text(a!, "data-part-counts")).toBe(partCountsText(whole._tag === "Counted" ? whole.counts : { passed: 0, failed: 0, skipped: 0 }, "whole"));
+    expect(text(b!, "data-part-counts")).toBe(partCountsText(selected._tag === "Counted" ? selected.counts : { passed: 0, failed: 0, skipped: 0 }, "selection"));
     expect(text(c!, "data-part-counts")).toBe("");
+    const unended = rows([
+      { name: "npm run a", state: { _tag: "NotStarted" } },
+      { name: "npm run b", state: { _tag: "Running", startedAt: T0 } },
+      { name: "npm run c", state: { _tag: "Unfinished", startedAt: T0, endedAt: T1 } },
+      { name: "npm run d", state: { _tag: "NotRun" } },
+    ]);
+    expect(unended.map((r) => r.querySelector("[data-part-counts]"))).toEqual([null, null, null, null]);
+    const [forecast] = rows([{ name: "npm run a", state: { _tag: "NotStarted" } }], true);
+    expect(forecast!.querySelector("[data-part-counts]")).toBeNull();
+  });
+});
+
+// Issue #261 (S45, W1-R1-1): a forecast taken from a legacy counts file may repeat a command's name; its rows render,
+// keyed by position, live and in a replay alike, and give way to the announced parts and to the phase's end.
+import { reduce, initialState, shownRun, type ViewState } from "./state.ts";
+import { PREPARATION_VIEW_OFF } from "../../src/preparationSwitch.ts";
+import { helloChain } from "./testChain.ts";
+import type { RunEvent, ServerMessage, Stamped } from "../../src/protocol.ts";
+import type { UiEvent } from "../../src/uiEvents.ts";
+describe("a forecast repeating a command's name (issue #261, S45)", () => {
+  const hello: ServerMessage = { type: "hello", preparation: PREPARATION_VIEW_OFF, chain: helloChain, location: "/p", current: { refinement: [], implementation: 1 }, incarnation: "a" };
+  const started: RunEvent = { _tag: "Started", project: "/p", location: "/p", task: "the task", mode: "implementation", item: { id: "1", title: "the task" } };
+  const notified = (event: UiEvent): RunEvent => ({ _tag: "Notified", event });
+  const suite = { kind: "suite", n: 1 } as const;
+  const stamp = (events: readonly RunEvent[]): Stamped[] => events.map((event, s) => ({ time: new Date(Date.UTC(2026, 10, 26, 9, 0, s)).toISOString(), event }));
+  const views = (events: readonly RunEvent[]): ViewState[] => {
+    const all = [started, ...events];
+    const live: ServerMessage[] = [hello, { type: "replay", ui: [], runs: [] }, ...stamp(all).map(({ time, event }, seq): ServerMessage => ({ type: "event", run: 1, seq, time, event }))];
+    const replay: ServerMessage[] = [hello, { type: "replay", ui: [], runs: [{ id: 1, events: stamp(all) }] }];
+    return [live.reduce(reduce, initialState), replay.reduce(reduce, initialState)];
+  };
+  const forecast = notified({ _tag: "SuiteParts", phase: suite, forecast: true, parts: [{ name: "npm test", state: { _tag: "NotStarted" } }, { name: "npm test", state: { _tag: "NotStarted" } }] });
+  const began = notified({ _tag: "PhaseBegan", phase: suite });
+  const render = (view: ViewState): HTMLElement => {
+    const run = shownRun(view, "implementation").run!;
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    expect(() => mounted.push(mount(TimelineRail, { target: root, props: { timeline: run.timeline, busy: false, rail: railView(run, false, false), onToggle: () => {} } }))).not.toThrow();
+    flushSync();
+    return root;
+  };
+  const partRows = (root: HTMLElement) => [...root.querySelectorAll("[data-suite-part]")].map((r) => [r.querySelector("[data-part-name]")?.textContent, r.querySelector("[data-part-note]")?.textContent?.trim()]);
+  test("its two rows render, each named npm test and noted expected", () => {
+    for (const view of views([began, forecast])) expect(partRows(render(view))).toEqual([["npm test", "expected"], ["npm test", "expected"]]);
+  });
+  test("announced parts replace it; an empty SuiteParts and the phase's end leave no part row", () => {
+    const announced = notified({ _tag: "SuiteParts", phase: suite, forecast: false, parts: [{ name: "npm run a", state: { _tag: "NotStarted" } }] });
+    for (const view of views([began, forecast, announced])) expect(partRows(render(view))).toEqual([["npm run a", undefined]]);
+    for (const view of views([began, forecast, notified({ _tag: "SuiteParts", phase: suite, forecast: false, parts: [] })])) expect(partRows(render(view))).toEqual([]);
+    for (const view of views([began, forecast, notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) expect(partRows(render(view))).toEqual([]);
+  });
+});
+
+// Issue #261 (S46, W1-R1-S6-3): a collapsed running suite row's indicator says that parts are running, not that an agent
+// is working.
+import { AGENT_WORKING_LABEL } from "../../src/prompts.ts";
+describe("a collapsed running suite row (issue #261, S46)", () => {
+  test("its indicator is named Running and the running part, not with the agent wording", () => {
+    const e: TimelineEntry = { ...entry, state: "active", ended: null, result: null, counts: [], parts: { forecast: false, parts: [{ name: "npm run test:unit", state: { _tag: "Running", startedAt: "2026-11-03T00:00:00.000Z" } }] } };
+    const run = { ...emptyRun(1), timeline: [e], ui: withFlag(emptyUiState, { scope, open: false }) };
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    mounted.push(mount(TimelineRail, { target: root, props: { timeline: [e], busy: false, rail: railView(run, false, false), onToggle: () => {} } }));
+    flushSync();
+    const name = root.querySelector("[data-collapsed] [data-running] [role=progressbar]")?.getAttribute("aria-label");
+    expect(name).toBe("Running: npm run test:unit");
+    expect(name).not.toContain(AGENT_WORKING_LABEL);
   });
 });

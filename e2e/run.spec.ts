@@ -6,7 +6,7 @@ import { modeOf, type RunScenario, runUrl } from "./ports.ts";
 import { ownName } from "../src/hostDir.ts";
 import { tabTitle } from "../web/src/title.ts";
 import { markedTabName } from "../web/src/notify.ts";
-import { partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
+import { FULL_SUITE_PHASE, partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
 
 // Plan step 5.2: the page against the server over scripted agents (e2e/server.ts), one server per scenario. Every test
 // fails on an uncaught error or a console error in any of its pages (e2e/fixtures.ts, finding 10 of docs/gui-review.md).
@@ -1249,7 +1249,12 @@ test.describe("the tests of the suiteParts server, in order", () => {
     });
     await startFromTab(page, url("suiteParts"), "implementation");
     const nav = page.getByRole("navigation", { name: "Progress of the run" });
-    await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
+    // S49: the parts are found inside the region the open Full test suite disclosure controls.
+    const suiteRow = nav.locator("li.entry", { has: page.locator("[data-label]", { hasText: FULL_SUITE_PHASE }) });
+    const toggle = suiteRow.locator(":scope > button.rail-toggle");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: WHOLE_RUN_END_MS });
+    const region = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+    await expect(region.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
     const seen = () => page.evaluate(() => (window as unknown as { partStates: string[][] }).partStates);
     expect((await seen())[0]).toEqual(["notStarted", "notStarted", "notStarted"]);
     for (const i of [0, 1, 2]) {
@@ -1259,8 +1264,8 @@ test.describe("the tests of the suiteParts server, in order", () => {
     const states = await seen();
     for (const i of [0, 1, 2]) expect(states.findIndex((s) => s[i] === "running"), `part ${i + 1} running before passed`).toBeLessThan(states.findIndex((s) => s[i] === "passed"));
     expect(states.findIndex((s) => s.includes("running")), "no part running in the first list").toBeGreaterThan(0);
-    await expect(nav.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText("12 passed, 0 failed, 3 skipped");
-    await expect(nav.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText(partCountsText({ passed: 12, failed: 0, skipped: 3 }, "whole"));
+    await expect(region.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText("12 passed, 0 failed, 3 skipped");
+    await expect(region.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText(partCountsText({ passed: 12, failed: 0, skipped: 3 }, "whole"));
     await toHaveEnded(page, "Completed", 60_000);
   });
 });

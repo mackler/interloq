@@ -3,6 +3,7 @@ import { test } from "node:test";
 import fc from "fast-check";
 import { controlled, tick } from "./stagesFake.ts";
 import { Option, Result } from "effect";
+import type { CommandReport } from "../src/testCounts.ts";
 import { countsFileOf, NO_REPORT, runStages, spawnStage, type Stage, type StageResult, type Stages, stageReport, summary, testStages, verdict } from "../scripts/test-all.ts";
 import { commandReportText } from "../src/prompts.ts";
 import { decodeCountsFile, encodeCountsFile } from "../src/testCounts.ts";
@@ -229,18 +230,30 @@ test("property: a run with a final stage reads back with that stage started if a
   );
 });
 
+type RawNodeCounts = Readonly<{ passed: number; failed: number; cancelled: number; skipped: number; todo: number }>;
+/** The report a stage's raw counts give, written here from the raw values and never by stageReport. */
+const expectedReport = (stage: Stage, code: number, raw: RawNodeCounts | null): CommandReport => {
+  const name = `npm run ${stage.script}`;
+  const outcome = code === 0 ? "passed" : "failed";
+  return stage.report.kind === "none" || raw === null
+    ? { _tag: "Uncounted", name, outcome }
+    : { _tag: "Counted", name, outcome, scope: "whole", counts: { passed: raw.passed, failed: raw.failed + raw.cancelled, skipped: raw.skipped + raw.todo } };
+};
+
 test("property: any interleaving of starts and ends, cut anywhere, reads as the reference model's lines and parts", () => {
+  const n50 = fc.nat({ max: 50 });
+  const arbRaw = fc.record({ passed: n50, failed: n50, cancelled: n50, skipped: n50, todo: n50 }, { noNullPrototype: true });
   const arbRun = fc.integer({ min: 1, max: 6 }).chain((n) => {
     const ops = Array.from({ length: n }, (_, i) => [i, i]).flat();
     return fc.tuple(
       fc.constant(n),
       fc.shuffledSubarray(ops, { minLength: ops.length, maxLength: ops.length }),
-      fc.array(fc.tuple(fc.integer({ min: 0, max: 1 }), fc.option(fc.nat({ max: 50 }), { nil: null })), { minLength: n, maxLength: n }),
+      fc.array(fc.tuple(fc.integer({ min: 0, max: 2 }), fc.boolean(), fc.option(arbRaw, { nil: null })), { minLength: n, maxLength: n }),
       fc.nat(),
     );
   });
   fc.assert(fc.property(arbRun, ([n, order, outcomes, cut]) => {
-    const stages = Array.from({ length: n }, (_, i): Stage => ({ name: `s${i}`, script: `s${i}`, report: { kind: "nodeTest" } }));
+    const stages = Array.from({ length: n }, (_, i): Stage => ({ name: `s${i}`, script: `s${i}`, report: outcomes[i]![1] ? { kind: "nodeTest" } : NO_REPORT }));
     const runs: Stages = { kind: "parallel", parallel: [stages[0]!, ...stages.slice(1)] };
     const seen = new Set<number>();
     const ops = order.map((i) => {
@@ -250,21 +263,22 @@ test("property: any interleaving of starts and ends, cut anywhere, reads as the 
     }).slice(0, cut % (order.length + 1));
     const { file, instants, writer } = memoryWriter();
     writer.announce(runs);
+    // The writer alone is given the reports stageReport builds from each stage's raw report text.
     const results = stages.map((s, i): StageResult => {
-      const [code, passed] = outcomes[i]!;
-      const report = stageReport(s, code, passed === null ? null : JSON.stringify({ passed, failed: code, cancelled: 0, skipped: 0, todo: 0 }));
-      return { stage: s, code, output: "", report };
+      const [code, , raw] = outcomes[i]!;
+      return { stage: s, code, output: "", report: stageReport(s, code, raw === null ? null : JSON.stringify(raw)) };
     });
+    const expectedReports = stages.map((s, i) => expectedReport(s, outcomes[i]![0], outcomes[i]![2]));
     for (const op of ops) (op.kind === "start" ? writer.started(stages[op.i]!) : writer.ended(results[op.i]!));
-    // The reference model, built from the operations alone.
+    // The reference model, built from the operations and the raw values alone.
     const names = stages.map((s) => `npm run ${s.script}`) as [string, ...string[]];
     const expected: SuiteLine[] = [{ kind: "parts", version: SUITE_LINE_VERSION, names, at: instants[0]! }];
-    ops.forEach((op, k) => expected.push(op.kind === "start" ? { kind: "started", name: names[op.i]!, at: instants[k + 1]! } : { kind: "ended", report: results[op.i]!.report, at: instants[k + 1]! }));
+    ops.forEach((op, k) => expected.push(op.kind === "start" ? { kind: "started", name: names[op.i]!, at: instants[k + 1]! } : { kind: "ended", report: expectedReports[op.i]!, at: instants[k + 1]! }));
     assert.deepEqual(wholeLines(file.text), expected);
     const parts = names.map((name, i): SuitePart => {
       const k0 = ops.findIndex((o) => o.i === i && o.kind === "start");
       const k1 = ops.findIndex((o) => o.i === i && o.kind === "end");
-      if (k1 >= 0) return { name, state: { _tag: "Ended", startedAt: instants[k0 + 1]!, endedAt: instants[k1 + 1]!, report: results[i]!.report } };
+      if (k1 >= 0) return { name, state: { _tag: "Ended", startedAt: instants[k0 + 1]!, endedAt: instants[k1 + 1]!, report: expectedReports[i]! } };
       if (k0 >= 0) return { name, state: { _tag: "Running", startedAt: instants[k0 + 1]! } };
       return { name, state: { _tag: "NotStarted" } };
     });
