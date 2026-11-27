@@ -405,7 +405,7 @@ for (const again of [true, false]) {
       assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`));
       // S26: A and W, pending at the review's end, are named as to be corrected.
       assert.ok(revision.includes(`The accepted corrections ${A} (first accepted in cycle 3), ${W} (first accepted in cycle 3) are to be made in this revision.`), revision);
-    } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+    } else assertKeptMade(revision, A);
   });
 }
 
@@ -465,6 +465,16 @@ test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input 
   assert.equal(count(probe.reviewer.partPrompts[2]!), 1, "the step part's prompt of cycle 3");
 });
 
+// W5-R2-S34-1, W5-R3-S27-1: a revision that keeps A named as made tells the planner not to make it again, and names A
+// in no sentence of the corrections to be made in this revision.
+const assertKeptMade = (revision: string, A: string): void => {
+  assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+  assert.ok(revision.includes("do not make them again"), revision);
+  assert.ok(!revision.includes(`${A} (first accepted in cycle`), revision);
+  const pending = /The accepted corrections ([^.]*?) are to be made in this revision\./.exec(revision);
+  if (pending !== null) assert.ok(!pending[1]!.includes(A), revision);
+};
+
 // Issue #269, S27 (W3-R1-1): a user decision for Codex's position on a correction made in place makes it pending again
 // as work, so the revision makes it; an answer for Claude Code's position keeps it named as made.
 for (const codex of [true, false]) {
@@ -495,7 +505,7 @@ for (const codex of [true, false]) {
       assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`), revision);
       assert.ok(revision.includes(`${A} (first accepted in cycle`) && revision.includes("are to be made in this revision"), revision);
       assert.ok(read(probe.dir, "user-decisions.md").includes(prompts.REVIEWER_POSITION), read(probe.dir, "user-decisions.md"));
-    } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+    } else assertKeptMade(revision, A);
   });
 }
 
@@ -616,5 +626,5 @@ for (const timing of ["afterLoop", "finishingBoundary"] as const)
 
 test("(21) S34: afterLoop, own, CorrectInPlace: an answer for Claude Code's position keeps A named as made", async () => {
   const { revision, A } = await s34("afterLoop", "own", "CorrectInPlace", false);
-  assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+  assertKeptMade(revision, A);
 });

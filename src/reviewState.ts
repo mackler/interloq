@@ -414,12 +414,14 @@ const roundOrLimit = (s: ReviewState, before: readonly ReviewCommand[] = []): Tr
 /**
  * Issue #269, S13: the corrections made in place whose id has no pending entry, each with the latest cycle at whose end
  * it was made; an id accepted again is pending and not exempt until its next batch is made, and a user decision for
- * Codex's position on it ends its exemption (S27).
+ * Codex's position on it ends its exemption (S27). The made-and-not-pending test is `isMadeNotPending`, which
+ * `reopenedByDecision` and `reopenedAfterLoop` share (S37).
  */
 export const exemptOf = (collected: readonly CollectedIssue[]): readonly MadeInPlace[] => {
-  const pending = new Set<string>(pendingOf(collected).map((c) => c.id));
+  const made = madeOf(collected);
+  const pending = pendingOf(collected);
   const latest = new Map<string, number>();
-  for (const c of madeOf(collected)) if (!pending.has(c.id)) latest.set(c.id, Math.max(latest.get(c.id) ?? 0, c.made!));
+  for (const c of made) if (isMadeNotPending(made, pending, c.id)) latest.set(c.id, Math.max(latest.get(c.id) ?? 0, c.made!));
   return [...latest].map(([id, round]) => ({ id, round }));
 };
 /** Issue #269, S26: the corrections pending at a review's end, each id once with its least pending cycle, in first-pending order. */

@@ -302,7 +302,11 @@ test("issue #267 S9 (3): an authority-resolution question open at the end: Amend
   const [key] = disputeKeys(t);
   const none = advance(t.state, { kind: "BoundaryReached", answers: [] });
   assert.deepEqual(last(none), { kind: "AmendRecords", round: 2, issues: [records("A", 1)] });
-  assert.equal(last(drained(batched(none, amended))).kind, "CallReviewer");
+  const reviewed = drained(batched(none, amended));
+  assert.equal(last(reviewed).kind, "CallReviewer");
+  // W5-R5-S3-1: the follow-up review of the amendment raises nothing, the unanswered question's boundary is read, and the loop converges.
+  const ended = drained(advance(reviewed.state, reviewOf()));
+  assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
   assert.deepEqual(last(advance(t.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.RESOLUTION_POSITION }] })), { kind: "Finish", result: "revise" });
 });
 
@@ -994,16 +998,21 @@ for (const scope of ["records", "trivial"] as const) {
   });
 }
 
-test("S33: an effective accepted self-correction of a response that asks a question answered non-empty is pending", () => {
-  const self = [{ id: "B", new_action: "accepted" as const, explanation: "B is valid", concern: "c", remedy: "r", resolution: null }];
-  const asked = run(begin(), scopedReview(["A", "work"]), withQuestion(scopedAnswer([["A", "rejected", "work"]], self)));
-  let t = asked;
-  if (last(t).kind === "CallInvestigation") t = runAll(t, { ...(withQuestion(scopedAnswer([["A", "rejected", "work"]], self)) as object), kind: "InvestigationDecoded" } as never);
-  assert.equal(last(t).kind, "AskDecision");
-  const ended = advance(t.state, { kind: "DecisionGiven", text: "do it" });
-  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-  assert.ok(pendingListOf(ended.state.collected).some((p) => p.id === "B"), JSON.stringify(ended.state.collected));
-});
+// S33 (W5-R1-S33-1): the self-correction follows a made batch, so B is new in cycle 3 after A was made in cycle 2.
+for (const scope of ["records", "trivial"] as const) {
+  const batch: TestEvent = scope === "records" ? amended : corrected(["A", true]);
+  test(`S33: ${scope === "records" ? "AmendRecords" : "CorrectInPlace"}: an effective accepted self-correction of a later response that asks a question answered non-empty is pending`, () => {
+    let t = run(begin(), scopedReview(["A", scope]), scopedAnswer([["A", "accepted", scope]]), observed, reviewOf());
+    t = batched(t, batch);
+    assert.deepEqual(exemptOfState(t.state.collected), [{ id: "A", round: 2 }]);
+    const self = [{ id: "B", new_action: "accepted" as const, explanation: "B is valid", concern: "c", remedy: "r", resolution: null }];
+    const asked = run(t, scopedReview(["A", scope]), withQuestion(scopedAnswer([["A", "accepted", scope]], self)));
+    assert.equal(last(asked).kind, "AskDecision");
+    const ended = advance(asked.state, { kind: "DecisionGiven", text: "do it" });
+    assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+    assert.ok(pendingListOf(ended.state.collected).some((p) => p.id === "B" && p.round === 3), JSON.stringify(ended.state.collected));
+  });
+}
 
 // Issue #269, S34: a revising end defers a dispute answer read at its finishing boundary to the run's registry
 // (issue #243), where the next planning phase takes it after the loop; the loop records and acknowledges nothing of it.
