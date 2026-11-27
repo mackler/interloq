@@ -498,6 +498,9 @@ test("issue #269 (property): leave with all where a pending correction is work; 
           }
           const allRecords = pending().every((e) => e.scope === "records");
           assert.deepEqual(end, { kind: allRecords ? "AmendRecords" : "CorrectInPlace", round: n, issues: pending() });
+          // S23 (W2-R1-S15-1): the batch's line names exactly the pending corrections at this review.
+          const batchLine = allRecords ? prompts.recordsAmendedLine("Work review 1", n, pending()) : prompts.correctingInPlaceLine("Work review 1", n, pending());
+          assert.ok(said(t).includes(batchLine), said(t));
           const outcomes = pending().map((e) => [e.id, allRecords || madeFlags[flag++ % madeFlags.length]!] as const);
           const madeIds = new Set(outcomes.filter(([, m]) => m).map(([id]) => id as string));
           entries = entries.map((e) => (e.made !== null ? e : madeIds.has(e.id) ? { ...e, made: n } : { ...e, scope: "work" }));
@@ -601,4 +604,209 @@ test("S13: CallReviewer.exempt names a correction made in place until it is acce
   assert.deepEqual(exempt(cycle4), []);
   const cycle5 = batched(advance(cycle4.state, reviewOf()), corrected(["A", true]));
   assert.deepEqual(exempt(cycle5), [{ id: "A", round: 4 }]);
+});
+
+// Issue #269, S19 (W1-R1-S3-1, code review 2): an id's kind history survives the withdrawal of its pending correction,
+// and a correction reported not made stays work however it is accepted again.
+/** Drives the loop past a boundary to its next review, batch or end, answering no question. */
+const settle = (t0: Transition): Transition => {
+  let t = t0;
+  for (let steps = 0; steps < 20; steps++) {
+    const c = last(t);
+    if (c?.kind === "AwaitBoundary") t = advance(t.state, { kind: "BoundaryReached", answers: [] });
+    else return t;
+  }
+  return t;
+};
+/** `run` with every boundary and observation between the events settled. */
+const runSettled = (first: Transition, ...events: TestEvent[]): Transition => settle(events.reduce((t, e) => settle(advanceState(t.state, completeAll(t.state, e))), first));
+/** Cycle 1 accepts A check and B with `bKind`; cycle 2 withdraws A beside a rejected Z; cycle 3 has no counted issue. */
+const withdrawnA = (bKind: "records" | "check"): Transition =>
+  runSettled(begin({}, 20), scopedReview(["A", "check"], ["B", bKind]), scopedAnswer([["A", "accepted", "check"], ["B", "accepted", bKind]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
+
+for (const bKind of ["records", "check"] as const) {
+  test(`S19 (${bKind === "records" ? 1 : 2}): A check, withdrawn, B made through ${bKind === "records" ? "AmendRecords" : "CorrectInPlace"}, A accepted again trivial: revise naming A`, () => {
+    const t = withdrawnA(bKind);
+    const batch = last(t);
+    assert.deepEqual(batch, { kind: bKind === "records" ? "AmendRecords" : "CorrectInPlace", round: 3, issues: [scoped("B", 1, bKind)] });
+    assert.ok(said(t).includes(prompts.correctionsWithdrawnLine("Work review 1", [scoped("A", 1, "check")])), said(t));
+    const line = bKind === "records" ? prompts.recordsAmendedLine("Work review 1", 3, [scoped("B", 1, bKind)]) : prompts.correctingInPlaceLine("Work review 1", 3, [scoped("B", 1, bKind)]);
+    assert.ok(said(t).includes(line));
+    const cycle4 = settle(batched(t, bKind === "records" ? amended : corrected(["B", true])));
+    assert.equal(last(cycle4).kind, "CallReviewer");
+    const ended = runSettled(cycle4, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+    assert.ok(!ended.commands.some((c) => c.kind === "CorrectInPlace"), JSON.stringify(last(ended)));
+    assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+    assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 5, [scoped("A", 4, "work")], [scoped("B", 1, bKind, 3)])), said(ended));
+  });
+}
+
+test("S19 (3): A withdrawn and accepted again with the same kind check is made in place", () => {
+  const cycle4 = settle(batched(withdrawnA("records"), amended));
+  const ended = runSettled(cycle4, scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  assert.deepEqual(last(ended), { kind: "CorrectInPlace", round: 5, issues: [scoped("A", 4, "check")] });
+});
+
+test("S19 (4): A check reported not made, then accepted again check: revise naming A, never made in place", () => {
+  const t = run(begin({}, 20), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  const cycle3 = batched(t, corrected(["A", false]));
+  const ended = runSettled(cycle3, scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  assert.ok(!ended.commands.some((c) => c.kind === "CorrectInPlace"));
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 1, "work")], [])), said(ended));
+});
+
+test("S19 (5): A check reported not made, then withdrawn: revise naming A", () => {
+  const t = run(begin({}, 20), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  const cycle3 = batched(t, corrected(["A", false]));
+  const ended = runSettled(cycle3, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(said(ended).includes("A"), said(ended));
+});
+
+test("S19 (property): over one id's acceptances, withdrawals and batches beside a second id, the loop leaves exactly where A's kinds disagree or one is work", () => {
+  const nonWork = fc.constantFrom<S.CorrectionScope>(...S.CorrectionScope.literals.filter((k) => k !== "work"));
+  // Weighted so that a withdrawal, a batch beside B and a later acceptance of A are common.
+  const step = fc.oneof(
+    { arbitrary: nonWork.map((k) => ({ kind: "acceptA" as const, scope: k })), weight: 3 },
+    { arbitrary: fc.constant({ kind: "withdrawA" as const }), weight: 2 },
+    { arbitrary: fc.constant({ kind: "acceptB" as const }), weight: 2 },
+    { arbitrary: fc.boolean().map((m) => ({ kind: "empty" as const, aMade: m })), weight: 2 },
+  );
+  fc.assert(
+    fc.property(fc.constantFrom<"records" | "check">("records", "check"), fc.array(step, { minLength: 1, maxLength: 10 }), (bKind, steps) => {
+      const history: S.CorrectionScope[] = [];
+      // A withdrawn stays pending until the loop's end drops it, where nothing pending is work.
+      let aPending = false;
+      let aWithdrawn = false;
+      let bPending = false;
+      let t = begin({}, 40);
+      const uniform = (): S.CorrectionScope => (history.every((k) => k === history[0]) ? history[0]! : "work");
+      for (const st of steps) {
+        if (st.kind === "acceptA") {
+          t = runSettled(t, scopedReview(["A", st.scope]), scopedAnswer([["A", "accepted", st.scope]]), observed);
+          history.push(st.scope);
+          aPending = true;
+          aWithdrawn = false;
+        } else if (st.kind === "acceptB") {
+          t = runSettled(t, scopedReview(["B", bKind]), scopedAnswer([["B", "accepted", bKind]]), observed);
+          bPending = true;
+        } else if (st.kind === "withdrawA") {
+          if (!aPending) continue;
+          t = runSettled(t, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed);
+          aWithdrawn = true;
+        } else {
+          t = settle(advance(t.state, reviewOf()));
+          const end = last(t);
+          if (aPending && uniform() === "work") {
+            assert.deepEqual(end, { kind: "Finish", result: "revise" });
+            return;
+          }
+          if (aWithdrawn) aPending = false;
+          aWithdrawn = false;
+          if (!aPending && !bPending) {
+            assert.deepEqual(end, { kind: "Finish", result: "converged" });
+            return;
+          }
+          assert.ok(end.kind === "AmendRecords" || end.kind === "CorrectInPlace", JSON.stringify(end));
+          const ids = (end as Extract<ReviewCommand, { kind: "CorrectInPlace" }>).issues.map((i) => i.id as string);
+          assert.deepEqual([...ids].sort(), [...(aPending ? ["A"] : []), ...(bPending ? ["B"] : [])].sort());
+          const aMade = end.kind === "AmendRecords" || st.aMade;
+          const outcomes = ids.map((id) => [id, id === "A" ? aMade : true] as const);
+          t = settle(batched(t, end.kind === "AmendRecords" ? amended : corrected(...outcomes)));
+          if (aPending && !aMade) history.push("work");
+          aPending = aPending && !aMade;
+          bPending = false;
+        }
+        assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
+      }
+    }),
+    { numRuns: 300, examples: [["records", [{ kind: "acceptA", scope: "check" }, { kind: "acceptB" }, { kind: "withdrawA" }, { kind: "empty", aMade: true }, { kind: "acceptA", scope: "trivial" }, { kind: "empty", aMade: true }]]] },
+  );
+});
+
+// Issue #269, S21 (W2-R1-S12-1): the identical-content check ignores the observations taken after a batch.
+const seenAt = (hash: string): TestEvent => ({ kind: "FileObserved", hash, text: "" });
+const identicalLines = (t: Transition): readonly string[] =>
+  t.commands.flatMap((c) => (c.kind === "Converse" && c.markdown.includes(prompts.IDENTICAL_CONTENT_HEADING) ? [c.markdown] : []));
+const startAt = (hash: string): Transition => advance(initialState(setup, { maxRounds: 30, maxIdleRounds: 30, countMinor: true }), { kind: "Begin", hash, text: "", log: [] });
+/** A cycle that rejects an unrelated finding `id`, its response observed at `hash`. */
+const rejecting = (t: Transition, id: string, hash: string): Transition => run(t, reviewOf(id), answer([[id, "rejected"]]), seenAt(hash));
+/** A cycle accepting `id` trivial (observed at `hash`), then an empty cycle whose batch is made and observed at `batchHash`. */
+const madeInPlace = (t: Transition, id: string, hash: string, batchHash: string): Transition => {
+  const accepted = run(t, scopedReview([id, "trivial"]), scopedAnswer([[id, "accepted", "trivial"]]), seenAt(hash), reviewOf());
+  assert.equal(last(accepted).kind, "CorrectInPlace");
+  const observing = advance(accepted.state, corrected([id, true]));
+  assert.deepEqual(last(observing), { kind: "ObserveFile", stage: "batch" });
+  return advance(observing.state, seenAt(batchHash));
+};
+const identicalLine = (round: number, seen: string): string => prompts.identicalContentLine("changes.diff", round, seen).trim();
+
+test("S21 (1): response h0, response h1, batch h0, response h0: the line is kept, naming the response observation of h0", () => {
+  const t1 = rejecting(startAt("hs"), "Z1", "h0");
+  const t3 = madeInPlace(t1, "A", "h1", "h0");
+  const t4 = rejecting(t3, "Z2", "h0");
+  assert.equal(identicalLines(t4).length, 1, said(t4));
+  assert.ok(identicalLines(t4)[0]!.includes(identicalLine(4, prompts.observedAfter(1, false))), identicalLines(t4)[0]);
+});
+
+test("S21 (2): response h1, batch h2, response h1: no line", () => {
+  const t2 = madeInPlace(startAt("hs"), "A", "h1", "h2");
+  const t3 = rejecting(t2, "Z", "h1");
+  assert.deepEqual(identicalLines(t3), []);
+});
+
+test("S21 (3): no line names the batch's observation", () => {
+  const t1 = rejecting(startAt("hs"), "Z1", "h0");
+  const t3 = madeInPlace(t1, "A", "h1", "h5");
+  const t5 = rejecting(rejecting(t3, "Z2", "h6"), "Z3", "h5");
+  assert.deepEqual(identicalLines(t5), []);
+});
+
+test("S21 (property): the identical-content lines equal a model that keeps every observation but the batch ones", () => {
+  const pool = fc.constantFrom("h0", "h1", "h2");
+  const cycle = fc.oneof(
+    pool.map((hash) => ({ kind: "reject" as const, hash })),
+    fc.record({ kind: fc.constant("batch" as const), scope: fc.constantFrom<"trivial" | "records">("trivial", "records"), hash: pool, batchHash: pool }),
+  );
+  fc.assert(
+    fc.property(pool, fc.array(cycle, { minLength: 1, maxLength: 6 }), (start, cycles) => {
+      // The model: the non-batch observations, the start first, each with the text describeObservation gives it.
+      const kept: { hash: string; seen: string }[] = [{ hash: start, seen: prompts.observedAfter(0, false) }];
+      const expected: string[] = [];
+      const lines: string[] = [];
+      let t = startAt(start);
+      let fresh = 0;
+      const respond = (hash: string): void => {
+        const round = t.state.round;
+        const prior = kept.find((o) => o.hash === hash);
+        if (hash !== kept[kept.length - 1]!.hash && prior !== undefined) expected.push(identicalLine(round, prior.seen));
+        kept.push({ hash, seen: prompts.observedAfter(round, false) });
+      };
+      for (const c of cycles) {
+        if (c.kind === "reject") {
+          const id = `Z${++fresh}`;
+          t = run(t, reviewOf(id), answer([[id, "rejected"]]));
+          respond(c.hash);
+          t = advance(t.state, seenAt(c.hash));
+          lines.push(...identicalLines(t));
+        } else {
+          const id = `A${++fresh}`;
+          t = run(t, scopedReview([id, c.scope]), scopedAnswer([[id, "accepted", c.scope]]));
+          respond(c.hash);
+          t = advance(t.state, seenAt(c.hash));
+          lines.push(...identicalLines(t));
+          t = advance(t.state, reviewOf());
+          assert.ok(last(t).kind === "AmendRecords" || last(t).kind === "CorrectInPlace", JSON.stringify(last(t)));
+          t = advance(t.state, c.scope === "records" ? amended : corrected([id, true]));
+          t = advance(t.state, seenAt(c.batchHash));
+          lines.push(...identicalLines(t));
+        }
+        assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
+      }
+      assert.equal(lines.length, expected.length, JSON.stringify({ lines, expected }));
+      lines.forEach((l, k) => assert.ok(l.includes(expected[k]!), JSON.stringify({ line: l, expected: expected[k] })));
+    }),
+    { numRuns: 300, examples: [["h0", [{ kind: "reject", hash: "h2" }, { kind: "batch", scope: "trivial", hash: "h0", batchHash: "h0" }]]] },
+  );
 });

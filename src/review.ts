@@ -18,7 +18,7 @@ import { correctiveValidation, investigationValidation, partCollisionValidation,
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
 import type { OpenDispute } from "./openDisputes.ts";
 import { parseUnchangedAnswer } from "./input.ts";
-import { advance, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
+import { advance, exemptOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
@@ -426,7 +426,8 @@ export const analysisProgress = (decision: number, question: number | null, chec
 type LoopAnswers = Readonly<{ accepting: boolean; answers: ReadonlyMap<BesideKey, string> }>;
 
 /** How a review loop ended, and in which round. */
-export type LoopEnd = Readonly<{ result: LoopResult; round: number }>;
+/** Issue #269, S20: `made`, the corrections made in place and not accepted again since, `[]` for a loop that made none. */
+export type LoopEnd = Readonly<{ result: LoopResult; round: number; made: readonly MadeInPlace[] }>;
 
 /**
  * Issue #243: `continueFrom`, the end of a loop of the same subject that ran before in this phase, whose round numbers
@@ -830,7 +831,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         for (const command of transition.commands) {
           const outcome = yield* execute(command, transition.state);
           if (outcome === null) continue;
-          if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round };
+          if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round, made: exemptOf(transition.state.collected) };
           const next = advance(transition.state, outcome);
           // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow, a batch
           // of corrections made in place included, since the next cycle reviews it (issue #269); one that finishes or halts

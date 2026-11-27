@@ -31,6 +31,8 @@ const runProgram = (options: TestOptions) => {
 };
 const phasesBegun = (notified: readonly { _tag: string }[]) => notified.flatMap((e) => (e._tag === "PhaseBegan" ? [(e as unknown as { phase: { kind: string } }).phase.kind] : []));
 const inPlaceCalls = (probe: ReturnType<typeof runProgram>["probe"]) => probe.planner.capabilities.filter((c) => c === "inPlace").length;
+/** Planning phase 2's revision prompt after code review 1, or undefined. */
+const revisionPrompt = (probe: ReturnType<typeof runProgram>["probe"]): string | undefined => [...probe.planner.history.values()].flat().find((p) => p.includes("Correct every issue accepted in those cycles"));
 const amendmentAsked = (probe: ReturnType<typeof runProgram>["probe"]): boolean => [...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report"));
 /** A commit of a.txt in the project, as the in-place call's trivial edit makes it. */
 const commitEdit = (project: () => string) => () => {
@@ -263,6 +265,8 @@ test("(11) S12: a trivial edit made in place and then the round limit: the saved
   assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLimitLine("Work review 1", 2)), "the loop left at its limit");
   assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the saved change record holds the edit");
   assert.ok(shownDiffs(probe).at(-1)?.includes("trivial edit"), "the last diff shown holds the edit");
+  // S20 (W2-R1-1): the round limit's exit tells the revision the correction made in place.
+  assert.ok(revisionPrompt(probe)?.includes(`${A} (made at the end of cycle 2)`), revisionPrompt(probe));
 });
 
 test("(12) S12: a trivial edit made in place while the idle question is answered: the boundary leaves, and the change record holds the edit", async () => {
@@ -296,7 +300,9 @@ test("(12) S12: a trivial edit made in place while the idle question is answered
   assert.equal(inPlaceCalls(probe), 1);
   assert.ok(exists(probe.dir, "planning-2"), "the boundary after the batch leaves for planning");
   assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the saved change record holds the edit");
-  assert.ok(shownDiffs(probe).some((d) => d.includes("trivial edit")), "a diff shown holds the edit");
+  assert.ok(shownDiffs(probe).at(-1)?.includes("trivial edit"), "the last diff shown holds the edit");
+  // S20 (W2-R1-1): the boundary's exit tells the revision the correction made in place.
+  assert.ok(revisionPrompt(probe)?.includes(`${A} (made at the end of cycle 3)`), revisionPrompt(probe));
 });
 
 test("(13) S13: corrections made in place and raised again are pending, not exempt, until their next batch is made", async () => {
@@ -338,4 +344,118 @@ test("(14) S14: after a batch, a step part's schema, validation and collision re
   const cycle3 = probe.reviewer.partPrompts.slice(2, 6);
   assert.equal(cycle3.length, 4, "the review and its three repair turns");
   assert.deepEqual(cycle3.map(count), [1, 1, 1, 1], "the note once in each turn of the cycle");
+});
+
+// Issue #269, S19 (W1-R1-S3-1, code review 2): a withdrawal of a pending correction does not erase its id's kind history.
+test("(15) S19: A check withdrawn, B records amended, A raised again trivial: work, planning phase 2, no in-place call", async () => {
+  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", Z = "W1-R2-S1-1";
+  const withdrawing = (): PlanningStep => ({ output: respond([], { dispositions: [disposition(Z, "records", "rejected")], self_corrections: [{ id: A, new_action: "rejected", explanation: "the check is already reported", concern: "c", remedy: "m", resolution: null }] as never }) });
+  const { probe, code } = runProgram({
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "check"), disposition(B, "records")),
+      withdrawing(),
+      withdrawing(),
+      { output: { amendments: [{ id: B, text: "the report omitted it" }] } },
+      response(disposition(A, "trivial")),
+      { output: noQuestions },
+    ],
+    reviews: reviews(12),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "check"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+  });
+  const ended = await code.catch((e: unknown) => e);
+  assert.equal(inPlaceCalls(probe), 0, "no in-place call");
+  assert.equal(ended, 0, read(probe.dir, "conversation.md").slice(-3000));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.deepEqual(JSON.parse(read(probe.dir, "work-review-1/in-place-3.json")).corrections.map((c: { id: string }) => c.id), [B]);
+  assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [{ id: A as never, round: 1, scope: "check", made: null }])), conversation.slice(-3000));
+  assert.ok(exists(probe.dir, "planning-2"));
+  const revision = [...probe.planner.history.values()].flat().find((p) => p.includes("Correct every issue accepted in those cycles"));
+  assert.ok(revision !== undefined, "planning phase 2 revises from the code review");
+  // The revision prompt names the code review's rounds, not ids: the leave line names A as pending work.
+  assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null }], [{ id: B as never, round: 1, scope: "records", made: 3 }])), conversation.slice(-3000));
+});
+
+// Issue #269, S20 (W2-R1-1): the revision is told only the corrections still made at the review's end.
+for (const again of [true, false]) {
+  test(`(16${again ? "a" : "b"}) S20: A trivial made at cycle 2's end, then ${again ? "A raised again with" : "only"} a work correction W in cycle 3: the revision ${again ? "is not told A was made" : "names A as made"}`, async () => {
+    const ref: { project: string } = { project: "" };
+    const A = "W1-R1-S1-1", W = "W1-R3-S1-1";
+    const { probe, code } = runProgram({
+      steps: [
+        { output: noQuestions, plan: "v1" },
+        response(disposition(A, "trivial")),
+        { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+        again ? response(disposition(A, "trivial"), disposition(W, "work")) : response(disposition(W, "work")),
+        { output: noQuestions },
+      ],
+      reviews: reviews(10),
+      partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: again ? [scoped(A, "trivial"), scoped(W, "work")] : [scoped(W, "work")] }, empty(), empty(), empty()] },
+    });
+    ref.project = probe.project;
+    assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+    assert.ok(exists(probe.dir, "planning-2"));
+    const revision = revisionPrompt(probe);
+    assert.ok(revision !== undefined);
+    if (again) {
+      assert.ok(!revision.includes("made in place"), revision);
+      assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`));
+    } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+  });
+}
+
+// Issue #269, S21 (W2-R1-S12-1): the identical-content check ignores the observations taken after a batch.
+test("(17) S21: an edit made in place and undone by a second batch: cycle 5's line names the start observation", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1", B = "W1-R3-S1-1", Z = "W1-R5-S1-1";
+  const undoEdit = () => {
+    const file = path.join(ref.project, "a.txt");
+    fs.writeFileSync(file, read(ref.project, "a.txt").replace(/trivial edit\n$/, ""));
+    execFileSync("git", ["-C", ref.project, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "undo the trivial edit"]);
+  };
+  const { probe, code } = runProgram({
+    config: { ...config, maxRounds: 10 },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a line added", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+      response(disposition(B, "trivial")),
+      { output: { corrections: [{ id: B, outcome: { kind: "trivial", change: "the line removed", commit: "def5678" } }] }, onCall: undoEdit },
+      response(disposition(Z, "trivial", "rejected")),
+    ],
+    reviews: reviews(10),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), { issues: [scoped(Z, "trivial")] }, empty()] },
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.equal(inPlaceCalls(probe), 2);
+  const conversation = read(probe.dir, "conversation.md");
+  assert.ok(conversation.includes(prompts.identicalContentLine("changes.diff", 5, prompts.observedAfter(0, false)).trim()), conversation.slice(-4000));
+});
+
+// Issue #269, S22 (W2-R1-S13-1): a later cycle in a new thread carries the clause allowing a correction made in place to be raised again.
+test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input limit, and each part's prompt carries the reraise clause once", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1";
+  const { probe, code } = runProgram({
+    config: { ...config, codexTurnInputLimit: 1000 },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+    ],
+    reviews: [empty(), empty(), { issues: [], inputTokens: 2000 }, ...reviews(4)],
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, { issues: [], inputTokens: 2000 }, empty(), empty()] },
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  const conversation = read(probe.dir, "conversation.md");
+  for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "", text: "" } as const])
+    assert.ok(conversation.includes(prompts.threadRestartLine("Work review 1", 3, 2000, 1000, part)), conversation.slice(-3000));
+  const count = (text: string): number => text.split(prompts.MADE_IN_PLACE_RERAISE).length - 1;
+  const cycles = codeReviewPrompts(probe);
+  assert.equal(cycles.length, 3);
+  assert.ok(cycles[2]!.includes("Its earlier rounds were held in another conversation"), "cycle 3 is a new thread");
+  assert.equal(count(cycles[2]!), 1, "the whole-work prompt of cycle 3");
+  assert.equal(count(probe.reviewer.partPrompts[2]!), 1, "the step part's prompt of cycle 3");
 });

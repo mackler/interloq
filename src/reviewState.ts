@@ -11,7 +11,7 @@ import * as log from "./issueLog.ts";
 import { renderRound } from "./render.ts";
 import { type IssueId, validateRound, type ValidatedIssue, type ValidatedReview, type ValidatedRound } from "./round.ts";
 import type { CheckpointPoint, RoundRecord } from "./records.ts";
-import type { Config, FileChange, Investigation, LogEntry, PlannerResponse, Position, Review, UserQuestion, WorkEffect, WorkEffects } from "./schema.ts";
+import type { Config, CorrectionScope, FileChange, Investigation, LogEntry, PlannerResponse, Position, Review, UserQuestion, WorkEffect, WorkEffects } from "./schema.ts";
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
@@ -289,6 +289,12 @@ export type ReviewState = Readonly<{
    * acceptance and whether it changes the work or only the run's records.
    */
   collected: readonly CollectedIssue[];
+  /**
+   * Issue #269, S19: every kind each id was given in this review, in order, never removed: the agreed kind of each
+   * acceptance and work for each correction reported not made. A withdrawal removes a pending correction from
+   * `collected` but not its kinds here, so an id's agreement spans its whole history in the review.
+   */
+  kinds: readonly IdKind[];
   step: Step;
   round: number;
   limit: number;
@@ -310,6 +316,9 @@ export type ReviewState = Readonly<{
 
 export type Transition = Readonly<{ state: ReviewState; commands: readonly ReviewCommand[] }>;
 
+/** Issue #269, S19: one kind an id was given in the review. */
+export type IdKind = Readonly<{ id: string; scope: CorrectionScope }>;
+
 const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0 };
 
 /**
@@ -319,6 +328,7 @@ const freshRound: RoundInProgress = { review: null, validatedReview: null, round
 export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds" | "maxIdleRounds" | "countMinor">, continueFrom: Readonly<{ round: number }> | null = null): ReviewState => ({
   setup: { ...setup, maxRounds: config.maxRounds, maxIdleRounds: config.maxIdleRounds, countMinor: config.countMinor },
   collected: [],
+  kinds: [],
   step: { name: "idle" },
   round: continueFrom?.round ?? 0,
   limit: (continueFrom?.round ?? 0) + config.maxRounds,
@@ -405,7 +415,7 @@ const roundOrLimit = (s: ReviewState, before: readonly ReviewCommand[] = []): Tr
  * Issue #269, S13: the corrections made in place whose id has no pending entry, each with the latest cycle at whose end
  * it was made; an id accepted again is pending and not exempt until its next batch is made.
  */
-const exemptOf = (collected: readonly CollectedIssue[]): readonly MadeInPlace[] => {
+export const exemptOf = (collected: readonly CollectedIssue[]): readonly MadeInPlace[] => {
   const pending = new Set<string>(pendingOf(collected).map((c) => c.id));
   const latest = new Map<string, number>();
   for (const c of madeOf(collected)) if (!pending.has(c.id)) latest.set(c.id, Math.max(latest.get(c.id) ?? 0, c.made!));
@@ -637,7 +647,9 @@ const observeBatch = (s: ReviewState, round: number, issues: readonly CollectedI
 const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIssue[], madeIds: ReadonlySet<string>): Transition => {
   const inBatch = new Set<string>(issues.map((c) => c.id));
   const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const }));
-  const next: ReviewState = { ...s, collected, step: { name: "awaitingReview" } };
+  // S19: a correction reported not made is work in its id's history, whatever later acceptances or withdrawals follow.
+  const notMade = issues.filter((c) => !madeIds.has(c.id)).map((c): IdKind => ({ id: c.id, scope: "work" }));
+  const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" } };
   return withBefore(startRound(next), [checkpoint(next, "reviewed")]);
 };
 
@@ -1107,32 +1119,33 @@ const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result
         { kind: "correct" };
 
 /**
- * Issues #267 and #269: the kind of an id over its earlier entries and a new acceptance: the new kind where every
- * earlier entry, made or pending, states it, and work otherwise.
+ * Issues #267 and #269: the kind of an id over its earlier kinds in the review and a new acceptance: the new kind where
+ * every earlier kind states it, and work otherwise.
  */
-const agreedOver = (earlier: readonly CollectedIssue[], scope: CollectedIssue["scope"]): CollectedIssue["scope"] =>
-  earlier.every((x) => x.scope === scope) ? scope : "work";
+const agreedOver = (earlier: readonly CorrectionScope[], scope: CorrectionScope): CorrectionScope =>
+  earlier.every((x) => x === scope) ? scope : "work";
 
 /**
  * Issues #267 and #269: the corrections due of a round of a collecting loop added to those collected: each accepting
  * disposition with the kind both agents state (agreedScope), and each effective self-correction as work. A pending id
  * keeps the cycle of its first acceptance; an id accepted again after it was made in place is pending again. The
- * agreement spans the id's whole acceptance history in the review: an id keeps a kind other than work only where
- * every acceptance of it, those already made in place included, stated that kind (S11).
+ * agreement spans the id's whole history in the review (S11, S19): an id keeps a kind other than work only where every
+ * kind it was given before, in `kinds`, states that kind, withdrawn acceptances and corrections reported not made
+ * included; each new acceptance's agreed kind is appended to `kinds`.
  */
-const collectedAfter = (collected: readonly CollectedIssue[], round: ValidatedRound, review: ValidatedReview | null): readonly CollectedIssue[] => {
+const collectedAfter = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], round: ValidatedRound, review: ValidatedReview | null): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
   const due: readonly CollectedIssue[] = [
     ...round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d): CollectedIssue => ({ id: d.id, round: round.round, scope: agreedScope(review?.issues.find((i) => i.id === d.id), d), made: null })),
     ...round.selfCorrections.filter((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error")).map((sc): CollectedIssue => ({ id: sc.id, round: round.round, scope: "work", made: null })),
   ];
-  return due.reduce<readonly CollectedIssue[]>((acc, c) => {
-    const earlier = acc.filter((x) => x.id === c.id);
-    const scope = agreedOver(earlier, c.scope);
+  return due.reduce<Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }>>(({ collected: acc, kinds: history }, c) => {
+    const scope = agreedOver(history.filter((k) => k.id === c.id).map((k) => k.scope), c.scope);
+    const kindsNext = [...history, { id: c.id, scope }];
     const at = acc.findIndex((x) => x.id === c.id && x.made === null);
-    if (at < 0) return [...acc, { ...c, scope }];
-    return scope !== acc[at]!.scope ? acc.map((x, k) => (k === at ? { ...x, scope } : x)) : acc;
-  }, collected);
+    if (at < 0) return { collected: [...acc, { ...c, scope }], kinds: kindsNext };
+    return { collected: scope !== acc[at]!.scope ? acc.map((x, k) => (k === at ? { ...x, scope } : x)) : acc, kinds: kindsNext };
+  }, { collected, kinds });
 };
 
 /** The loop leaves for a planning phase (a work review, plan 2.4). */
@@ -1148,8 +1161,8 @@ const logStep = (s: ReviewState, before: readonly ReviewCommand[] = []): Transit
   const { state, logged } = logRound(s, null, before);
   const due = log.correctionsDue(s.current.round!);
   if (s.setup.onAcceptance === "leave" && due) return leave(state, logged);
-  const collected = s.setup.onAcceptance === "collect" ? collectedAfter(state.collected, s.current.round!, s.current.validatedReview) : state.collected;
-  return { state: { ...state, collected, step: { name: "observingResponse" } }, commands: [...logged, { kind: "ObserveFile", stage: "response" }] };
+  const after = s.setup.onAcceptance === "collect" ? collectedAfter(state.collected, state.kinds, s.current.round!, s.current.validatedReview) : { collected: state.collected, kinds: state.kinds };
+  return { state: { ...state, collected: after.collected, kinds: after.kinds, step: { name: "observingResponse" } }, commands: [...logged, { kind: "ObserveFile", stage: "response" }] };
 };
 const logRound = (s: ReviewState, change: FileChange | null, before: readonly ReviewCommand[]): { state: ReviewState; logged: readonly ReviewCommand[] } => {
   const updated = roundLog(s, s.current.decisions, change);
@@ -1163,8 +1176,15 @@ const roundCounts = (s: ReviewState): { accepted: number; selfCount: number } =>
 });
 
 /** Behaviour 7's identical-content check (issue #243: a line, asking nothing), then the end of the round. */
+/** Issue #269, S21: the observations but those taken after a batch, in order, which the identical-content check compares. */
+const nonBatchObservations = (s: ReviewState): readonly Observation[] => s.observations.filter((o) => o.stage !== "batch");
+/**
+ * Content identical to an earlier observation is a recorded line. The observations taken after a batch are left out
+ * (S21): they are the baseline of the response measurement alone, so they neither suppress, add nor are named by a line.
+ */
 const identicalCheck = (s: ReviewState, hash: string, stage: Stage, before: readonly ReviewCommand[] = []): Transition => {
-  const seen = hash !== lastHash(s) ? s.observations.find((o) => o.hash === hash) : undefined;
+  const kept = nonBatchObservations(s);
+  const seen = hash !== (kept[kept.length - 1]?.hash ?? "") ? kept.find((o) => o.hash === hash) : undefined;
   if (seen === undefined) return finishRound(s, hash, stage, before);
   return finishRound(s, hash, stage, [...before, ...recordedLine(prompts.IDENTICAL_CONTENT_HEADING, prompts.identicalContentLine(s.setup.fileLabel, s.round, describeObservation(seen)).trim())]);
 };

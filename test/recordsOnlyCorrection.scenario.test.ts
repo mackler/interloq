@@ -11,6 +11,7 @@ import { program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import type { QuestionOrigin } from "../src/question.ts";
 import type { IssueId } from "../src/round.ts";
+import { RUNS_DIR, type RunRoot } from "../src/artifacts.ts";
 import * as S from "../src/schema.ts";
 import type { SuiteResult } from "../src/suite.ts";
 import { fakeTrackerOf, finished, issue, respond, scriptedItem, scriptedStart, type TestOptions, tempRepo, testWiring } from "./helpers.ts";
@@ -34,6 +35,13 @@ const runProgram = (options: TestOptions, stop?: AbortSignal) => {
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fakeTrackerOf([scriptedItem]), config, suite: [passed, passed, passed, passed], execs: [report, finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}], ...options });
   return { probe, code: Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)), stop === undefined ? undefined : { signal: stop }) };
 };
+const rootOf = (dir: string): RunRoot => `${RUNS_DIR}/${path.basename(dir)}` as RunRoot;
+/** S23 (W2-R2-S16-1): what the step part's follow-up review found written: the report's amendment and the batch's record. */
+type AtReview = { amendment: unknown; record: S.InPlaceCorrectionFile | null };
+const atReviewOf = (dir: string | null, n: number): AtReview => ({
+  amendment: dir !== null && exists(dir, "execution-1/report-amendment.json") ? JSON.parse(read(dir, "execution-1/report-amendment.json")) : null,
+  record: dir !== null && exists(dir, `work-review-1/in-place-${n}.json`) ? JSON.parse(read(dir, `work-review-1/in-place-${n}.json`)) : null,
+});
 const phasesBegun = (notified: readonly { _tag: string }[]) => notified.flatMap((e) => (e._tag === "PhaseBegan" ? [(e as unknown as { phase: { kind: string } }).phase.kind] : []));
 
 test("case 1, the run of item #139: a report-only correction is amended, the final commands run, and the run ends 0 with one planning and one execution phase", async () => {
@@ -338,12 +346,13 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
       }
     };
     const atCycle4: { log: string | null } = { log: null };
+    const atCycle5: { seen: AtReview | null } = { seen: null };
     const ref: { dir: () => string | null } = { dir: () => null };
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
       // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
       reviews: Array.from({ length: 6 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [] }] },
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [], onCall: () => { atCycle5.seen ??= atReviewOf(ref.dir(), 4); } }] },
       answers: [{ beside: "2", when }],
     }, stop.signal);
     ref.dir = () => probe.dir;
@@ -376,7 +385,11 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
     // S16 (W1-R1-S3-4): the step part's cycle 5 reviews the amendment of B, written at cycle 4's end.
     assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 5");
-    assert.ok(probe.reviewer.partPrompts[4]!.includes("in-place-4.json"), "cycle 5 carries the amendment's note");
+    // S23 (W2-R2-S16-1): when cycle 5 reviews, the amendment of B and its batch's record are written, and its prompt carries that record's note.
+    const seen5 = atCycle5.seen;
+    assert.ok(seen5 !== null && seen5.record !== null, "the batch's record exists when cycle 5 reviews");
+    assert.deepEqual((seen5.amendment as { amendments: unknown }).amendments, [{ id: B, round: 3, text: AMENDED }]);
+    assert.ok(probe.reviewer.partPrompts[4]!.includes(prompts.inPlaceReviewText(seen5.record, rootOf(probe.dir))), "cycle 5 carries the amendment's note");
     assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [6, 0], "every scripted review consumed");
   } finally {
     stop.abort();
@@ -458,6 +471,7 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
   const stop = new AbortController();
   const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
   const failures: unknown[] = [];
+  const atCycle4: { seen: AtReview | null } = { seen: null };
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
   try {
@@ -468,7 +482,7 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
       reviews: Array.from({ length: 7 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [], onCall: () => { atCycle4.seen ??= atReviewOf(ref.probe?.dir ?? null, 3); } }, { issues: [] }] },
       answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
@@ -482,7 +496,11 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     assert.ok(exists(probe.dir, "planning-2"), "the run revises");
     // S16 (W1-R1-S3-3): the step part's cycle 4 reviews the amendment of B, written at cycle 3's end, before the loop converges.
     assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 4 of code review 1 and its cycle of code review 2");
-    assert.ok(probe.reviewer.partPrompts[3]!.includes("in-place-3.json"), "cycle 4 carries the amendment's note");
+    // S23 (W2-R2-S16-1): when cycle 4 reviews, the amendment of B and its batch's record are written, and its prompt carries that record's note.
+    const seen4 = atCycle4.seen;
+    assert.ok(seen4 !== null && seen4.record !== null, "the batch's record exists when cycle 4 reviews");
+    assert.deepEqual((seen4.amendment as { amendments: unknown }).amendments, [{ id: B, round: 1, text: AMENDED }]);
+    assert.ok(probe.reviewer.partPrompts[3]!.includes(prompts.inPlaceReviewText(seen4.record, rootOf(probe.dir))), "cycle 4 carries the amendment's note");
     assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [7, 0], "every scripted review consumed");
   } finally {
     stop.abort();

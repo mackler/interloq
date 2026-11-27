@@ -83,3 +83,16 @@ test("S13 (property): madeInPlaceExemption names every id with the cycle at whos
     { numRuns: 100 },
   );
 });
+
+// Issue #269, S22 (W2-R1-S13-1): a later round in a new thread carries the clause that a correction made in place may be raised again.
+test("S22: the made-in-place reraise clause is in every later round of the code review, continued or new thread, once, and not in round 1", () => {
+  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t" };
+  const count = (text: string): number => text.split(prompts.MADE_IN_PLACE_RERAISE).length - 1;
+  for (const part of [{ _tag: "Whole" } as const, step]) {
+    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, part, null);
+    assert.equal(count(at(2, "new")), 1, part._tag);
+    assert.equal(count(at(2, "continued")), 1, part._tag);
+    assert.equal(count(at(1, "continued")), 0, part._tag);
+    assert.equal(count(at(1, "new")), 0, part._tag);
+  }
+});

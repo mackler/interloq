@@ -1316,15 +1316,19 @@ export const completenessDemand = (kind: CompletenessKind): string => {
  * review ends, so an accepted defect is still in the diff in the review's later cycles.
  */
 export const WORK_ACCEPTED_NOT_REPEATED = "An issue accepted earlier in this code review whose correction has not been made in place is not corrected yet: the planner's response cannot modify files, and the plan is revised only after this review ends, so the diff still shows the defect. Do not raise it again; in this review this overrides the rule not to repeat an accepted issue unless the file still contains the defect. The corrections made in place are named in a note below, where any were.";
+/** Issue #269: the corrections made in place, each with the cycle at whose end it was made. */
+const madeList = (made: readonly MadeInPlace[]): string => made.map((m) => `${m.id} (made at the end of cycle ${m.round})`).join(", ");
 /** Issue #269, S13: the corrections made in place that Codex may raise again under their ids where their defect is still present. */
 export function madeInPlaceExemption(made: readonly MadeInPlace[]): string {
-  const list = made.map((m) => `${m.id} (made at the end of cycle ${m.round})`).join(", ");
+  const list = madeList(made);
   return `Corrections made in place in this code review: ${list}. The rule not to raise an accepted issue again does not apply to these; where the defect of one is still present, raise it again under its id.`;
 }
+/** Issue #269, S22: a correction made in place may be raised again, in every later round of the code review, a new thread's included. */
+export const MADE_IN_PLACE_RERAISE = "A correction made in place may also be raised again under its id where the diff, the report or a check shows its defect still there.";
 /** Issue #252: a later round of the plan review or the code review asks for defects not yet reported. */
 export const laterCycleCompleteness = (kind: CompletenessKind): string => {
   const base = `Report every defect not yet reported in this review. Raise an earlier issue again only where the rules above allow it: a clarification request raised again under its id with the answer, or an issue whose rejection rationale contains a specific error, raised again under its id with that error. ${DEFECT_LEFT_COST}`;
-  return kind === "work" ? `${base}\n${WORK_ACCEPTED_NOT_REPEATED} A correction made in place may also be raised again under its id where the diff, the report or a check shows its defect still there.` : base;
+  return kind === "work" ? `${base}\n${WORK_ACCEPTED_NOT_REPEATED} ${MADE_IN_PLACE_RERAISE}` : base;
 };
 
 /** Issue #267: the issues a collecting code review accepted, grouped by the cycle each was first accepted in, in cycle order. */
@@ -2112,7 +2116,7 @@ export function cycleInvalidText(parts: readonly string[]): string {
 // ---- work review ----------------------------------------------------------------------------------
 
 /** What the work review of phase k ended with: convergence, or leaving for a planning phase in a round. */
-export type WorkReviewEnd = "converged" | Readonly<{ revisedInRound: number }>;
+export type WorkReviewEnd = "converged" | Readonly<{ revisedInRound: number; made: readonly MadeInPlace[] }>;
 
 /**
  * Issue #162 (requirements Q4, P1-R1-1) and issue #245 (the developer's instruction of 3 Nov 2026): the work review's
@@ -2183,7 +2187,9 @@ export function workReviewPrompt(root: RunRoot, phase: number, round: number, wi
   const later = () => `${runDir(root)}/${changes} has been rewritten from the current project for this round.
 ${laterRound(root, changes, log, prefix, round, part)}
 ${laterCycleCompleteness("work")}`;
-  return `${reviewPartLine(part)}\n${byThread(round, thread, log, root, later, () => workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, execution, part, since))}`;
+  // S22: a later round in a new thread gets the first round's instructions, so it is told here that a correction made in place may be raised again.
+  const first = () => `${workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, execution, part, since)}${round > 1 && thread === "new" ? `\n${MADE_IN_PLACE_RERAISE}` : ""}`;
+  return `${reviewPartLine(part)}\n${byThread(round, thread, log, root, later, first)}`;
 }
 function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix: string; log: string; changes: string }>, round: number, withRequirements: boolean, execution: WorkExecution, part: ReviewPart, since: SinceReview): string {
   const { phase, prefix, log, changes } = names;
@@ -2362,10 +2368,10 @@ export function execStopRevisionLine(label: string, status: string): string {
  * of it and asked to correct every issue accepted in them, and to reconsider those not accepted (a review that left at
  * its limit may have accepted none).
  */
-const workReviewRevisedText = (root: RunRoot, phase: number, n: number): string => {
+const workReviewRevisedText = (root: RunRoot, phase: number, n: number, made: readonly MadeInPlace[]): string => {
   const round = (k: number): string => `${runDir(root)}/${pathOf({ kind: "round", subject: { work: phase }, round: k })}`;
   const rounds = n === 1 ? round(1) : `${round(1)} … ${round(n)}`;
-  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken. A correction already made in place in this review is recorded in ${runDir(root)}/${subjectDir({ work: phase })}/in-place-*.json and ${recordPath(root, { kind: "reportAmendment", phase })}; do not make it again.`;
+  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken.${made.length === 0 ? "" : ` The corrections ${madeList(made)} were made in place in this review and not accepted again since, as ${runDir(root)}/${subjectDir({ work: phase })}/in-place-*.json and ${recordPath(root, { kind: "reportAmendment", phase })} record; do not make them again. Every other issue accepted in those cycles, one accepted again after an earlier correction in place included, is corrected in this revision.`}`;
 };
 const revisionCauseText = (root: RunRoot, phase: number, cause: RevisionCause): string => {
   switch (cause._tag) {
@@ -2374,7 +2380,7 @@ const revisionCauseText = (root: RunRoot, phase: number, cause: RevisionCause): 
       const review =
         cause.workReview === "converged"
           ? `\nWork review ${phase} found no issue in the work so far.`
-          : `\n${workReviewRevisedText(root, phase, cause.workReview.revisedInRound)}`;
+          : `\n${workReviewRevisedText(root, phase, cause.workReview.revisedInRound, cause.workReview.made)}`;
       return `${stop}${review}`;
     }
     case "SuiteFailed":

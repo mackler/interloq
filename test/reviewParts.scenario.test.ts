@@ -46,7 +46,7 @@ test("S6: each cycle sends one request per part, merges their issues into one re
       "step-S2": [{ issues: [issue("W1-R1-S2-1")] }, { issues: [later] }, { issues: [issue("W1-R3-S2-1"), issue("W1-R3-S2-1")] }, { issues: [] }],
     },
   }, subject);
-  assert.deepEqual(end, { result: "converged", round: 3 });
+  assert.deepEqual(end, { result: "converged", round: 3, made: [] });
   assert.equal(probe.reviewer.prompts.length, 3, "one whole-work request per cycle");
   assert.equal(probe.reviewer.partPrompts.length, 9, "two step parts per cycle, and their three repair turns");
   assert.equal(probe.reviewer.phases, 3, "one thread per part, kept across the cycles");
@@ -61,7 +61,7 @@ test("S6: each cycle sends one request per part, merges their issues into one re
 
 test("S6: a subject with no parts sends one request a cycle, its raw reply in review-<n>.json", async () => {
   const { end, probe } = await loop({ reviews: [{ issues: [] }] }, planSubject(TEST_ROOT, 1, false, null, NO_STEP_CHECKS));
-  assert.deepEqual(end, { result: "converged", round: 1 });
+  assert.deepEqual(end, { result: "converged", round: 1, made: [] });
   assert.equal(probe.reviewer.prompts.length, 1);
   assert.equal(probe.reviewer.phases, 1);
   assert.deepEqual(json(probe.dir, "planning-1/review-1.json"), { issues: [] });

@@ -94,18 +94,26 @@ test("the revision prompt after an execution phase names the stop and the work r
   assert.match(stopOnly, /^Execution phase 1 has ended\./);
   assert.match(stopOnly, /last entry of plan-review\/runs\/[^/\s]+\/user-decisions\.md/);
   assert.match(stopOnly, /Work review 1 found no issue in the work so far/);
-  const revise = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3 } }, NO_STEP_CHECKS);
+  const revise = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [] } }, NO_STEP_CHECKS);
   assert.doesNotMatch(revise, /last entry of plan-review\/runs\/[^/\s]+\/user-decisions\.md contains the user's input for this stop/);
   assert.match(revise, /Work review 2 ended after cycle 3/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/round-3\.json/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/round-1\.json/, "issue #252: every round of the collecting review");
   assert.match(revise, /Correct every issue accepted in those cycles/);
-  // Issue #269: a correction made in place is not made again.
-  assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/in-place-\*\.json/);
-  assert.match(revise, /plan-review\/runs\/[^/\s]+\/execution-2\/report-amendment\.json/);
+  // Issue #269, S20: with nothing made in place the revision is told nothing of corrections made in place.
+  assert.doesNotMatch(revise, /in-place/);
+  assert.doesNotMatch(revise, /made in place/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-log\.json/);
+  // S20 (W2-R1-1): the corrections still made at the review's end are named by id with their cycles, and no other.
+  const made = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [{ id: "W1-R1-1", round: 2 }] } }, NO_STEP_CHECKS);
+  assert.ok(made.includes("W1-R1-1 (made at the end of cycle 2)"), made);
+  assert.match(made, /were made in place in this review and not accepted again since/);
+  assert.match(made, /plan-review\/runs\/[^/\s]+\/work-review-2\/in-place-\*\.json/);
+  assert.match(made, /plan-review\/runs\/[^/\s]+\/execution-2\/report-amendment\.json/);
+  assert.match(made, /do not make them again/);
+  assert.match(made, /Every other issue accepted in those cycles, one accepted again after an earlier correction in place included, is corrected in this revision/);
   assert.ok(revise.includes(prompts.planIdRule(TEST_ROOT)));
-  const both = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 1, { _tag: "ExecutionEnded", stop: { _tag: "Answered" }, workReview: { revisedInRound: 1 } }, NO_STEP_CHECKS);
+  const both = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 1, { _tag: "ExecutionEnded", stop: { _tag: "Answered" }, workReview: { revisedInRound: 1, made: [] } }, NO_STEP_CHECKS);
   assert.match(both, /user's input for this stop/);
   assert.match(both, /Work review 1 ended after cycle 1/);
 });
@@ -1051,7 +1059,11 @@ test("issue #156: the corrective prompt names the mark, and correctiveValidation
       assert.ok(fresh.startsWith(prompts.newThreadSentence(TEST_ROOT, log, 3)), "the new thread's prompt does not open with the new-thread sentence");
       // The first round's instructions, built for round 3: the log rules with round 3's id form.
       const firstRoundBody = prompt(1, "new").replace(/-R1-1, (\S+)-R1-2/u, `-R3-1, $1-R3-2`);
-      assert.ok(fresh.endsWith(firstRoundBody), "the new thread's prompt is not the first round's instructions for its round");
+      // Issue #269, S22: the code review's later round in a new thread ends with the made-in-place reraise clause.
+      const reraise = `\n${prompts.MADE_IN_PLACE_RERAISE}`;
+      if (name === "work") assert.ok(fresh.endsWith(reraise), "the code review's new thread lacks the reraise clause");
+      const body = name === "work" ? fresh.slice(0, -reraise.length) : fresh;
+      assert.ok(body.endsWith(firstRoundBody), "the new thread's prompt is not the first round's instructions for its round");
       assert.ok(fresh.includes(`${prefix}-R3-1`));
       assert.ok(fresh.includes(log));
       assert.equal(prompt(1, "new"), prompt(1, "continued"), "round 1 depends on the thread");
