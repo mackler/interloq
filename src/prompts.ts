@@ -16,7 +16,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
-import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, overriddenSelfCorrection } from "./correctionScope.ts";
+import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, type MadeInPlace, overriddenSelfCorrection } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -1315,11 +1315,16 @@ export const completenessDemand = (kind: CompletenessKind): string => {
  * Issue #252: in the code review the planner's response cannot modify files, and the plan is revised only after the
  * review ends, so an accepted defect is still in the diff in the review's later cycles.
  */
-export const WORK_ACCEPTED_NOT_REPEATED = "An issue accepted earlier in this code review is not corrected yet: the planner's response cannot modify files, and the plan is revised only after this review ends, so the diff still shows the defect. Do not raise it again; in this review this overrides the rule not to repeat an accepted issue unless the file still contains the defect.";
+export const WORK_ACCEPTED_NOT_REPEATED = "An issue accepted earlier in this code review whose correction has not been made in place is not corrected yet: the planner's response cannot modify files, and the plan is revised only after this review ends, so the diff still shows the defect. Do not raise it again; in this review this overrides the rule not to repeat an accepted issue unless the file still contains the defect. The corrections made in place are named in a note below, where any were.";
+/** Issue #269, S13: the corrections made in place that Codex may raise again under their ids where their defect is still present. */
+export function madeInPlaceExemption(made: readonly MadeInPlace[]): string {
+  const list = made.map((m) => `${m.id} (made at the end of cycle ${m.round})`).join(", ");
+  return `Corrections made in place in this code review: ${list}. The rule not to raise an accepted issue again does not apply to these; where the defect of one is still present, raise it again under its id.`;
+}
 /** Issue #252: a later round of the plan review or the code review asks for defects not yet reported. */
 export const laterCycleCompleteness = (kind: CompletenessKind): string => {
   const base = `Report every defect not yet reported in this review. Raise an earlier issue again only where the rules above allow it: a clarification request raised again under its id with the answer, or an issue whose rejection rationale contains a specific error, raised again under its id with that error. ${DEFECT_LEFT_COST}`;
-  return kind === "work" ? `${base}\n${WORK_ACCEPTED_NOT_REPEATED}` : base;
+  return kind === "work" ? `${base}\n${WORK_ACCEPTED_NOT_REPEATED} A correction made in place may also be raised again under its id where the diff, the report or a check shows its defect still there.` : base;
 };
 
 /** Issue #267: the issues a collecting code review accepted, grouped by the cycle each was first accepted in, in cycle order. */
@@ -1794,6 +1799,10 @@ export function identicalContentLine(fileLabel: string, cycle: number, seen: str
 }
 export function observedAfter(cycle: number, afterDecision: boolean): string {
   return afterDecision ? `cycle ${cycle} (after the user's decision)` : `cycle ${cycle}`;
+}
+/** Issue #269, S12: an observation taken after the corrections made in place at the end of a cycle. */
+export function observedAfterBatch(cycle: number): string {
+  return `the corrections made in place at the end of cycle ${cycle}`;
 }
 export function alternatingSubject(fileLabel: string): string {
   return `which of the two alternating versions of ${fileLabel} is correct`;

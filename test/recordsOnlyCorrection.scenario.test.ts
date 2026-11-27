@@ -374,6 +374,10 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 4, [collected(B, 3)])), conversation.slice(-2000));
     assert.ok(!exists(probe.dir, "planning-2"));
     assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+    // S16 (W1-R1-S3-4): the step part's cycle 5 reviews the amendment of B, written at cycle 4's end.
+    assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 5");
+    assert.ok(probe.reviewer.partPrompts[4]!.includes("in-place-4.json"), "cycle 5 carries the amendment's note");
+    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [6, 0], "every scripted review consumed");
   } finally {
     stop.abort();
   }
@@ -463,8 +467,8 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     };
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
-      reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+      reviews: Array.from({ length: 7 }, () => ({ issues: [] })),
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
       answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
@@ -476,6 +480,10 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
     assert.ok(probe.ui.takes.some((t) => t.text === "1" && t.taken === "kept"), "the dispute's answer is kept after the loop");
     assert.ok(exists(probe.dir, "planning-2"), "the run revises");
+    // S16 (W1-R1-S3-3): the step part's cycle 4 reviews the amendment of B, written at cycle 3's end, before the loop converges.
+    assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 4 of code review 1 and its cycle of code review 2");
+    assert.ok(probe.reviewer.partPrompts[3]!.includes("in-place-3.json"), "cycle 4 carries the amendment's note");
+    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [7, 0], "every scripted review consumed");
   } finally {
     stop.abort();
     answered();

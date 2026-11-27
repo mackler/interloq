@@ -15,7 +15,7 @@ import type { Config, FileChange, Investigation, LogEntry, PlannerResponse, Posi
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { agreedScope, amendableAfter, type CollectedIssue, madeOf, pendingOf } from "./correctionScope.ts";
+import { agreedScope, amendableAfter, type CollectedIssue, type MadeInPlace, madeOf, pendingOf } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -24,7 +24,7 @@ import { type Brand, Result } from "effect";
 
 /** A reply's resolution as the program keeps it (issue #38); the round's validation has refused a blank one. */
 const resolvedOf = (r: S.ResolutionReply | null): S.Resolution | null => { const v = resolutionOf(r); return Result.isSuccess(v) ? v.success : null; };
-export type Stage = "start" | "response" | "decision";
+export type Stage = "start" | "response" | "decision" | "batch";
 export type Observation = Readonly<{ round: number; stage: Stage; hash: string }>;
 /** The one typed decision of the user (finding 15): the issue log entry and the record lines both derive from it. */
 export type DecisionEvent = Readonly<{ subject: string; id: IssueId | null; decision: string; phase: number; round: number }>;
@@ -56,7 +56,7 @@ export type ReviewCommand =
   /** Issue #243: the answers given so far to the questions open beside the review, read and never waited for. */
   | Readonly<{ kind: "AwaitBoundary" }>
   /** Issue #208: `unexplained`, the previous response's unexplained change the review is told of, or null. */
-  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null }>
+  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null; /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[] }>
   /** Issue #38: `investigating`, the ids whose disagreement Claude Code's response is to look for a resolution of first. */
   | Readonly<{ kind: "CallPlanner"; round: number; investigating: readonly IssueId[] }>
   /** Issue #38: investigation turn `attempt` of the round, in the same session; its reply comes back as InvestigationDecoded. */
@@ -232,6 +232,8 @@ export type Step =
   | Readonly<{ name: "amendingRecords"; round: number; issues: readonly CollectedIssue[] }>
   /** Issue #269: the corrections of a batch are being made in place. */
   | Readonly<{ name: "correctingInPlace"; round: number; issues: readonly CollectedIssue[] }>
+  /** Issue #269, S12: the observation of the reviewed file after a batch, before the batch's cycle ends. */
+  | Readonly<{ name: "observingBatch"; round: number; issues: readonly CollectedIssue[]; madeIds: readonly string[] }>
   /** A measured subject: the observation after the response, before the round is logged (issue #31). */
   | Readonly<{ name: "measuring" }>
   /** Issue #30: awaiting the reply of a corrective turn. */
@@ -341,7 +343,7 @@ export const idPrefixOf = (subject: SubjectId): string => (subject === "update" 
 const notify = (event: UiEvent): ReviewCommand => ({ kind: "Notify", event });
 /** The log entries of one id: the history a pause's facts show as prose (S11). */
 const entriesOf = (history: readonly LogEntry[], id: string): readonly LogEntry[] => history.filter((e) => e.id === id);
-const describeObservation = (o: Observation): string => prompts.observedAfter(o.round, o.stage === "decision");
+const describeObservation = (o: Observation): string => (o.stage === "batch" ? prompts.observedAfterBatch(o.round) : prompts.observedAfter(o.round, o.stage === "decision"));
 
 // ---- transitions --------------------------------------------------------------------------------
 
@@ -399,11 +401,21 @@ const roundOrLimit = (s: ReviewState, before: readonly ReviewCommand[] = []): Tr
   const [state, open] = opening(extended, { kind: "limit", limit: s.limit }, `R${s.round}/limit`);
   return withBefore(beginRound(state), [...before, ...counted, ...extension(s, "rounds", "asked"), open]);
 };
+/**
+ * Issue #269, S13: the corrections made in place whose id has no pending entry, each with the latest cycle at whose end
+ * it was made; an id accepted again is pending and not exempt until its next batch is made.
+ */
+const exemptOf = (collected: readonly CollectedIssue[]): readonly MadeInPlace[] => {
+  const pending = new Set<string>(pendingOf(collected).map((c) => c.id));
+  const latest = new Map<string, number>();
+  for (const c of madeOf(collected)) if (!pending.has(c.id)) latest.set(c.id, Math.max(latest.get(c.id) ?? 0, c.made!));
+  return [...latest].map(([id, round]) => ({ id, round }));
+};
 const beginRound = (s: ReviewState): Transition => {
   const n = s.round + 1;
   return {
     state: { ...s, round: n, step: { name: "awaitingReview" }, current: { ...freshRound, startText: s.lastText, startLog: s.log }, unexplained: null },
-    commands: [notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }), status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))), { kind: "CallReviewer", round: n, unexplained: s.unexplained }],
+    commands: [notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }), status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))), { kind: "CallReviewer", round: n, unexplained: s.unexplained, exempt: exemptOf(s.collected) }],
   };
 };
 
@@ -613,6 +625,15 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
  * it leaves for planning at the next end and is never tried in place again; then the loop goes on as the end of a
  * collecting round does, to the next cycle's review or, at the limit, the leave.
  */
+/**
+ * Issue #269, S12: both batch events lead here: the reviewed file is observed, so the next cycle's response is measured
+ * from the change record the batch left, before the batch's cycle ends (afterBatch).
+ */
+const observeBatch = (s: ReviewState, round: number, issues: readonly CollectedIssue[], madeIds: readonly string[]): Transition => ({
+  state: { ...s, step: { name: "observingBatch", round, issues, madeIds } },
+  commands: [{ kind: "ObserveFile", stage: "batch" }],
+});
+
 const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIssue[], madeIds: ReadonlySet<string>): Transition => {
   const inBatch = new Set<string>(issues.map((c) => c.id));
   const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const }));
@@ -1086,10 +1107,18 @@ const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result
         { kind: "correct" };
 
 /**
+ * Issues #267 and #269: the kind of an id over its earlier entries and a new acceptance: the new kind where every
+ * earlier entry, made or pending, states it, and work otherwise.
+ */
+const agreedOver = (earlier: readonly CollectedIssue[], scope: CollectedIssue["scope"]): CollectedIssue["scope"] =>
+  earlier.every((x) => x.scope === scope) ? scope : "work";
+
+/**
  * Issues #267 and #269: the corrections due of a round of a collecting loop added to those collected: each accepting
  * disposition with the kind both agents state (agreedScope), and each effective self-correction as work. A pending id
- * keeps the cycle of its first acceptance and a kind other than work only where every acceptance of it stated that
- * kind; an id accepted again after it was made in place is pending again.
+ * keeps the cycle of its first acceptance; an id accepted again after it was made in place is pending again. The
+ * agreement spans the id's whole acceptance history in the review: an id keeps a kind other than work only where
+ * every acceptance of it, those already made in place included, stated that kind (S11).
  */
 const collectedAfter = (collected: readonly CollectedIssue[], round: ValidatedRound, review: ValidatedReview | null): readonly CollectedIssue[] => {
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
@@ -1098,9 +1127,11 @@ const collectedAfter = (collected: readonly CollectedIssue[], round: ValidatedRo
     ...round.selfCorrections.filter((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error")).map((sc): CollectedIssue => ({ id: sc.id, round: round.round, scope: "work", made: null })),
   ];
   return due.reduce<readonly CollectedIssue[]>((acc, c) => {
+    const earlier = acc.filter((x) => x.id === c.id);
+    const scope = agreedOver(earlier, c.scope);
     const at = acc.findIndex((x) => x.id === c.id && x.made === null);
-    if (at < 0) return [...acc, c];
-    return c.scope !== acc[at]!.scope ? acc.map((x, k) => (k === at ? { ...x, scope: "work" as const } : x)) : acc;
+    if (at < 0) return [...acc, { ...c, scope }];
+    return scope !== acc[at]!.scope ? acc.map((x, k) => (k === at ? { ...x, scope } : x)) : acc;
   }, collected);
 };
 
@@ -1204,6 +1235,8 @@ const onObservation = (s: ReviewState, hash: string, text: string): Transition =
     }
     case "observingResponse":
       return checkResponse(s, hash);
+    case "observingBatch":
+      return afterBatch({ ...s, observations: [...s.observations, { round: s.step.round, stage: "batch", hash }] }, s.step.round, s.step.issues, new Set(s.step.madeIds));
     case "observingBeside":
       return startRound({ ...s, observations: [...s.observations, { round: s.round, stage: "decision", hash }] });
     default:
@@ -1271,9 +1304,9 @@ export const advance = (state: ReviewState, event: ReviewEvent): Transition => {
     case "Amended":
       return state.step.name === "amending" ? logStep(state) : noop(state);
     case "CorrectedInPlace":
-      return state.step.name === "correctingInPlace" ? afterBatch(state, state.step.round, state.step.issues, new Set(event.outcomes.filter((o) => o.made).map((o) => o.id))) : noop(state);
+      return state.step.name === "correctingInPlace" ? observeBatch(state, state.step.round, state.step.issues, event.outcomes.filter((o) => o.made).map((o) => o.id)) : noop(state);
     case "RecordsAmended":
-      return state.step.name === "amendingRecords" ? afterBatch(state, state.step.round, state.step.issues, new Set(state.step.issues.map((c) => c.id))) : noop(state);
+      return state.step.name === "amendingRecords" ? observeBatch(state, state.step.round, state.step.issues, state.step.issues.map((c) => c.id)) : noop(state);
     case "FileObserved":
       return onFileObserved(state, event.hash, event.text);
   }

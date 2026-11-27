@@ -22,8 +22,9 @@ test("agreedScope is not work exactly where the action accepts and both agents s
 
 // Issue #269: inPlaceProblems is empty exactly where the reply names each id once, with its kind or notMade and no blank field.
 test("inPlaceProblems is empty exactly where each id is named once with its agreed kind or notMade and no blank field", () => {
-  const kind = fc.constantFrom<"records" | "check" | "trivial">("records", "check", "trivial");
-  const outcomeKind = fc.constantFrom<"records" | "check" | "trivial" | "notMade">("records", "check", "trivial", "notMade");
+  const nonWork = S.CorrectionScope.literals.filter((k): k is Exclude<S.CorrectionScope, "work"> => k !== "work");
+  const kind = fc.constantFrom(...nonWork);
+  const outcomeKind = fc.constantFrom<Exclude<S.CorrectionScope, "work"> | "notMade">(...nonWork, "notMade");
   const text = fc.constantFrom("x", " ", "");
   fc.assert(
     fc.property(fc.uniqueArray(fc.constantFrom("A", "B", "C"), { minLength: 1 }).chain((ids) => fc.tuple(fc.constant(ids), fc.array(kind, { minLength: ids.length, maxLength: ids.length }), fc.array(fc.record({ id: fc.constantFrom("A", "B", "C", "D"), kind: outcomeKind, text }), { maxLength: 5 }))), ([ids, kinds, replies]) => {

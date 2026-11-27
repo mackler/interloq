@@ -22,7 +22,7 @@ import { advance, type Asks, type Beside, type BesideKey, subjectOf, type Disput
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
-import type { CollectedIssue } from "./correctionScope.ts";
+import type { CollectedIssue, MadeInPlace } from "./correctionScope.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
 import { compareJournaled, compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
@@ -78,7 +78,12 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: the batch
    * of corrections made in place at the previous cycle's end; null where there is none, and for every subject but the work.
    */
-  reviewNote: ((round: number) => Effect.Effect<string | null, RunError, Services>) | null;
+  reviewNote: ((round: number, exempt: readonly MadeInPlace[]) => Effect.Effect<string | null, RunError, Services>) | null;
+  /**
+   * Issue #269, S12: the rewrite of the subject's change record after a batch of corrections made in place, so the record
+   * saved and shown, and the next cycle's observation, include the batch; null for every subject but the work.
+   */
+  refreshAfterBatch: Effect.Effect<void, RunError, Services> | null;
   /** After the response of a round, an amendment that requires the user (the requirements); null otherwise. */
   amend: ((review: Review, response: R, round: number) => Effect.Effect<void, RunError, Services>) | null;
   /** Text of the "p" choice at the round limit; null: no such choice (the work review, Q13). */
@@ -429,6 +434,9 @@ export type LoopEnd = Readonly<{ result: LoopResult; round: number }>;
  * limits and unchanged files) live in the loop's own scope and are cancelled when it ends; a dispute's question lives in
  * the run's scope (OpenQuestions), since its answer applies after the loop too.
  */
+/** Issue #269, S14: a repair turn's prompt with the cycle's note after it, once; unchanged where the cycle has none. */
+export const withCycleNote = (prompt: string, note: string | null): string => (note === null ? prompt : `${prompt}\n\n${note}`);
+
 export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>, continueFrom: LoopEnd | null = null): Effect.Effect<LoopEnd, RunError, Services> =>
   Effect.scoped(Effect.gen(function* () {
     const loopScope = yield* Effect.scope;
@@ -478,6 +486,12 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
       if (document === null || (last !== null && sameDocument(last, document))) return;
       yield* Ref.set(lastShown, document);
       yield* ui.notify({ _tag: "DocumentShown", subject: id, document });
+    });
+
+    /** Issue #269, S12: after a batch, the subject's change record rewritten and shown, so every exit after it sees the batch. */
+    const afterBatchRecord = Effect.gen(function* () {
+      if (subject.refreshAfterBatch !== null) yield* subject.refreshAfterBatch;
+      yield* publishDocument;
     });
 
     // Codex runs without a sandbox, so the project and the reviewed file are compared after every turn,
@@ -711,8 +725,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             // Before the turn's guard takes its snapshot, so that it is not counted as a change during the turn.
             if (subject.prepare !== null) yield* subject.prepare;
             yield* publishDocument;
-            // Issue #269: one note for every turn of the cycle, its repair turns and a new thread's prompt included.
-            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round);
+            // Issue #269: one note for every turn of the cycle, its repair turns (S14, withCycleNote) and a new thread's prompt included.
+            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round, command.exempt);
             // Issue #252: every part at once, each in its own thread with its own guard and transport retry; a failure of
             // one interrupts the others.
             const replies = yield* Effect.forEach(
@@ -723,7 +737,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                   const prompt = promptFor(part, command.round, threads[i]!, command.unexplained, note);
                   const call = (text: string) => reviewCall(part, text, command.round, command.unexplained, note).pipe(Effect.map((reply) => reply.text));
                   // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first.
-                  const { value } = yield* decodeValidating("codex", reviewText, yield* call(prompt), (r) => call(r.prompt), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
+                  const { value } = yield* decodeValidating("codex", reviewText, yield* call(prompt), (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
                   return { part, call, review: value };
                 }),
               { concurrency: "unbounded" },
@@ -735,7 +749,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             for (const { part, call, review } of replies) {
               const collides = review.issues.some((i) => !logIds.has(i.id) && used.has(i.id));
               const repaired = collides
-                ? (yield* decodeValidating("codex", reviewText, JSON.stringify(review), (r) => call(r.prompt), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
+                ? (yield* decodeValidating("codex", reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
                 : review;
               for (const i of repaired.issues) if (!logIds.has(i.id)) used.add(i.id);
               merged.push({ key: part.key, review: repaired });
@@ -797,12 +811,13 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             // Issue #267: only a collecting subject collects, and only the work subject collects and amends its records.
             if (subject.amendRecords === null) return yield* Effect.die(new Error(`${subject.heading} cannot amend the run's records`));
             yield* subject.amendRecords(command.round, command.issues);
+            yield* afterBatchRecord;
             return { kind: "RecordsAmended" };
           case "CorrectInPlace": {
             // Issue #269: only the work subject makes its corrections in place.
             if (subject.correctInPlace === null) return yield* Effect.die(new Error(`${subject.heading} cannot make corrections in place`));
             const outcomes = yield* subject.correctInPlace(command.round, command.issues);
-            yield* publishDocument;
+            yield* afterBatchRecord;
             return { kind: "CorrectedInPlace", outcomes };
           }
           case "ObserveFile":

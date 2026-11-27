@@ -166,6 +166,12 @@ test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in th
   assert.equal(cycles.length, 5);
   const notes = cycles.map((p) => [p.includes("in-place-2.json"), p.includes("in-place-4.json")]);
   assert.deepEqual(notes, [[false, false], [false, false], [true, false], [false, false], [false, true]]);
+  // S13: from the cycle after a batch, every cycle names the corrections made in place and not pending again.
+  const first = prompts.madeInPlaceExemption([{ id: A, round: 2 }, { id: B, round: 2 }]);
+  const both = prompts.madeInPlaceExemption([{ id: A, round: 2 }, { id: B, round: 2 }, { id: C, round: 4 }]);
+  assert.ok(!cycles[0]!.includes(first) && !cycles[1]!.includes(first), "cycles 1 and 2 carry no note");
+  assert.ok(cycles[2]!.includes(first) && cycles[3]!.includes(first), "cycles 3 and 4 name the first batch's ids");
+  assert.ok(cycles[4]!.includes(both), "cycle 5 names both batches' ids");
   assert.equal(probe.reviewer.partPrompts.length, 5);
   assert.equal(new Set(probe.reviewer.callPhases.slice(1)).size, 1, "the whole-work part keeps one thread across the batches");
   assert.equal(probe.reviewer.phases, 3, "one thread each: the plan review, the whole work and the step");
@@ -210,3 +216,126 @@ for (const [label, file] of [["the previous batch's record", "work-review-1/in-p
     assert.equal(inPlaceCalls(probe), 2);
   });
 }
+
+test("(10) S11: records amended at cycle 2's end, then raised again as trivial in cycle 3: work, planning phase 2, no in-place call", async () => {
+  const A = "W1-R1-S1-1";
+  const { probe, code } = runProgram({
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "records")),
+      { output: { amendments: [{ id: A, text: "the report omitted it" }] } },
+      response(disposition(A, "trivial")),
+      { output: noQuestions },
+    ],
+    reviews: reviews(8),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+  });
+  const exit = await code.catch((e: unknown) => e);
+  assert.equal(inPlaceCalls(probe), 0, "no in-place call");
+  assert.equal(exit, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.ok(exists(probe.dir, "planning-2"));
+});
+
+/** The diffs the work review's subject showed, in order. */
+const shownDiffs = (probe: ReturnType<typeof runProgram>["probe"]): readonly string[] =>
+  probe.ui.notified.flatMap((e) => {
+    const shown = e as unknown as { _tag: string; subject: unknown; document: { _tag: string; text: string } };
+    return shown._tag === "DocumentShown" && JSON.stringify(shown.subject) === JSON.stringify({ work: 1 }) && shown.document._tag === "Diff" ? [shown.document.text] : [];
+  });
+
+test("(11) S12: a trivial edit made in place and then the round limit: the saved and shown change record holds the edit", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1";
+  const { probe, code } = runProgram({
+    config: { ...config, maxRounds: 2 },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+      { output: noQuestions },
+    ],
+    reviews: reviews(8),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.equal(inPlaceCalls(probe), 1);
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLimitLine("Work review 1", 2)), "the loop left at its limit");
+  assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the saved change record holds the edit");
+  assert.ok(shownDiffs(probe).at(-1)?.includes("trivial edit"), "the last diff shown holds the edit");
+});
+
+test("(12) S12: a trivial edit made in place while the idle question is answered: the boundary leaves, and the change record holds the edit", async () => {
+  const ref: { project: string; probe: ReturnType<typeof runProgram>["probe"] | null } = { project: "", probe: null };
+  const A = "W1-R1-S1-1", Z = "W1-R2-S1-1";
+  let started: () => void = () => {};
+  const inPlace = new Promise<void>((r) => (started = r));
+  const deadline = Date.now() + 120_000;
+  const taken = async (): Promise<void> => {
+    while (!(ref.probe?.ui.takes ?? []).some((t) => t.text === "1")) {
+      if (Date.now() > deadline) throw new Error("the idle answer was not taken");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  const { probe, code } = runProgram({
+    config: { ...config, maxIdleRounds: 1 },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "trivial")),
+      response(disposition(Z, "trivial", "rejected")),
+      { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: () => { commitEdit(() => ref.project)(); started(); }, gate: taken },
+      { output: noQuestions },
+    ],
+    reviews: reviews(10),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, { issues: [scoped(Z, "trivial")] }, empty(), empty(), empty()] },
+    answers: [{ beside: "1", when: () => inPlace }],
+  });
+  ref.project = probe.project;
+  ref.probe = probe;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.equal(inPlaceCalls(probe), 1);
+  assert.ok(exists(probe.dir, "planning-2"), "the boundary after the batch leaves for planning");
+  assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the saved change record holds the edit");
+  assert.ok(shownDiffs(probe).some((d) => d.includes("trivial edit")), "a diff shown holds the edit");
+});
+
+test("(13) S13: corrections made in place and raised again are pending, not exempt, until their next batch is made", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1", B = "W1-R1-S1-2";
+  const batch = { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }, { id: B, outcome: { kind: "records", text: "the report omitted it" } }] }, onCall: commitEdit(() => ref.project) };
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "trivial"), disposition(B, "records")), batch, response(disposition(A, "trivial"), disposition(B, "records")), batch],
+    reviews: reviews(8),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), { issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), empty(), empty()] },
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.ok(!exists(probe.dir, "planning-2"));
+  assert.ok(exists(probe.dir, "work-review-1/in-place-2.json") && exists(probe.dir, "work-review-1/in-place-4.json"));
+  const cycles = codeReviewPrompts(probe);
+  assert.equal(cycles.length, 5);
+  const names = (text: string, cycle: number) => [A, B].every((id) => text.includes(`${id} (made at the end of cycle ${cycle})`));
+  assert.ok(names(cycles[2]!, 2), "cycle 3 names both");
+  assert.ok(!cycles[3]!.includes("(made at the end of cycle"), "cycle 4 names neither, since both are pending again");
+  assert.ok(names(cycles[4]!, 4) && !cycles[4]!.includes("(made at the end of cycle 2)"), "cycle 5 names both with cycle 4");
+});
+
+test("(14) S14: after a batch, a step part's schema, validation and collision repair turns each carry the cycle's note once", async () => {
+  const A = "W1-R1-S1-1", X = "W1-R3-S1-1", W = "W1-R3-1";
+  const { probe, code } = runProgram({
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "check")),
+      { output: { corrections: [{ id: A, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } },
+      response(disposition(W, "work", "rejected")),
+    ],
+    reviews: [empty(), empty(), empty(), { issues: [scoped(W, "work")] }, empty(), empty()],
+    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty(), { issues: [], raw: "not json" }, { issues: [scoped(X, "work"), scoped(X, "work")] }, { issues: [scoped(W, "work")] }, empty(), empty()] },
+  });
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  const note = prompts.madeInPlaceExemption([{ id: A, round: 2 }]);
+  const count = (text: string) => text.split(note).length - 1;
+  const cycle3 = probe.reviewer.partPrompts.slice(2, 6);
+  assert.equal(cycle3.length, 4, "the review and its three repair turns");
+  assert.deepEqual(cycle3.map(count), [1, 1, 1, 1], "the note once in each turn of the cycle");
+});

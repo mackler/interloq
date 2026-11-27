@@ -60,3 +60,26 @@ test("S1: the question list's, the terms' and the verdict's reviews carry none o
     assert.ok(!text.includes(prompts.WORK_ACCEPTED_NOT_REPEATED));
   }
 });
+
+// Issue #269, S13 (W1-R1-1): the rule against raising an accepted issue again holds for the corrections not made in
+// place, and the corrections made in place, named by the cycle's note, may be raised again under their ids.
+import fc from "fast-check";
+
+test("S13: every code-review prompt says the rule concerns an accepted issue whose correction has not been made in place", () => {
+  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t" };
+  for (const part of [{ _tag: "Whole" } as const, step]) {
+    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, part, null);
+    for (const text of [at(1, "continued"), at(2, "continued"), at(2, "new")]) assert.match(text, /whose correction has not been made in place/);
+    assert.match(at(2, "continued"), /correction made in place may also be raised again under its id/);
+  }
+});
+
+test("S13 (property): madeInPlaceExemption names every id with the cycle at whose end it was made", () => {
+  fc.assert(
+    fc.property(fc.uniqueArray(fc.record({ id: fc.stringMatching(/^W1-R[1-9]-S[1-9]-[1-9]$/), round: fc.integer({ min: 1, max: 9 }) }), { selector: (m) => m.id, minLength: 1, maxLength: 4 }), (made) => {
+      const text = prompts.madeInPlaceExemption(made);
+      for (const m of made) assert.ok(text.includes(`${m.id} (made at the end of cycle ${m.round})`), text);
+    }),
+    { numRuns: 100 },
+  );
+});

@@ -12,6 +12,8 @@ export type AmendmentProblem = Readonly<{ kind: (typeof AMENDMENT_PROBLEM_KINDS)
  * `made`, the cycle at whose end Claude Code made it in place (issue #269), null while it is pending.
  */
 export type CollectedIssue = Readonly<{ id: IssueId; round: number; scope: CorrectionScope; made: number | null }>;
+/** Issue #269, S13: a correction made in place and not pending again, with the cycle at whose end it was made. */
+export type MadeInPlace = Readonly<{ id: string; round: number }>;
 
 /** Issue #269: the collected corrections not yet made in place. */
 export const pendingOf = (collected: readonly CollectedIssue[]): readonly CollectedIssue[] => collected.filter((c) => c.made === null);

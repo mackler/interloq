@@ -65,7 +65,7 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "CloseBeside": return { kind, key };
     case "AcknowledgeDisputes": return { kind, keys: [key] };
     case "AwaitBoundary": return { kind };
-    case "CallReviewer": return { kind, round: p.round, unexplained: null };
+    case "CallReviewer": return { kind, round: p.round, unexplained: null, exempt: [] };
     case "CallPlanner": return { kind, round: p.round, investigating: ids };
     case "CallInvestigation": return { kind, round: p.round, ids, attempt: p.attempt };
     case "CallCorrective": return { kind, round: p.round, attempt: p.attempt };

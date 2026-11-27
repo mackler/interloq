@@ -367,3 +367,10 @@ test("an inPlace planning call that changes the project does not halt; one that 
   const records = await guardedCall("records", { touchProject: true });
   assert.ok(Result.isFailure(records) && records.failure._tag === "ProjectChanged", JSON.stringify(records));
 });
+
+// Issue #269, S14: a repair turn's prompt carries the cycle's note once.
+import { withCycleNote } from "../src/review.ts";
+test("S14: withCycleNote appends the note after a blank line, and leaves the prompt unchanged without one", () => {
+  assert.equal(withCycleNote("repair", null), "repair");
+  assert.equal(withCycleNote("repair", "the note"), "repair\n\nthe note");
+});

@@ -67,3 +67,9 @@ test("a reply built from the prompt's ids and kinds, or notMade, passes (propert
     { numRuns: 200 },
   );
 });
+
+// Issue #269, S12: the observation after a batch, as an identical-content line names it.
+test("S12: observedAfterBatch names the corrections made in place and the cycle", () => {
+  const text = prompts.observedAfterBatch(2);
+  assert.ok(text.includes("corrections made in place") && text.includes("cycle 2"), text);
+});
