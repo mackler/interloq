@@ -38,6 +38,7 @@ import type { Baseline } from "./records.ts";
 import { plainPieces } from "./pieces.ts";
 import { applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
 import type { Answered, Withdrawn } from "./openDisputes.ts";
+import { reopenedAfterLoop } from "./correctionScope.ts";
 import { CLOSED_SLOT, closeSlot, openBeside, type OpenBeside, openInSlot, programContext, type QuestionDraft, saveOptionFigures, type SlotCell, slotQuestion, suiteStoppedOptions } from "./offer.ts";
 import { parseTransportAnswer } from "./input.ts";
 import { attachedOf, type QuestionOrigin } from "./question.ts";
@@ -271,6 +272,17 @@ const planStartOf = (earlier: EarlierPlan): Effect.Effect<PlanStart, StoreError,
 
 /** A line said on the page and written to conversation.md (issues #162, #176, #180). */
 // ---- issue #243 (Q1): the disagreements put to the developer beside the run, answered after their review ended ----
+
+/**
+ * Issue #269, S34: the revision cause reconciled with the dispute answers taken after the code review's loop (one its
+ * revising finishing boundary deferred, or one given after it left). An answer for Codex's position on a correction made
+ * in place ends its exemption, as reopenedByDecision does within the loop, so the revision makes it.
+ */
+const reconciledCause = (cause: PlanningCause, answered: readonly Answered[]): PlanningCause => {
+  if (cause._tag !== "ExecutionEnded" || typeof cause.workReview !== "object" || answered.length === 0) return cause;
+  const { made, pending } = reopenedAfterLoop(cause.workReview.made, cause.workReview.pending, answered.map((a) => ({ targets: a.dispute.targets, applies: a.applies, round: a.dispute.round })));
+  return { ...cause, workReview: { ...cause.workReview, made, pending } };
+};
 
 /**
  * Each answer recorded in user-decisions.md, with its line (none with a note), and, for a dispute on an issue, in its
@@ -838,7 +850,9 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         yield* ui.notify({ _tag: "PhaseBegan", phase: { kind: "planning", n: k } });
         yield* ui.say(planningBeganLine(label("planning", k), previous._tag === "FirstPlan"));
         // Issue #243: answers given since the last loop ended, recorded before this phase's planning call, which reads them.
-        yield* recordTaken(yield* openQuestions.takeAfterLoop);
+        const taken = yield* openQuestions.takeAfterLoop;
+        yield* recordTaken(taken);
+        previous = reconciledCause(previous, taken);
         // Issue #186: the run's first planning call returns a plan or the verdict that the item is not refined; Codex
         // reviews a verdict in this phase and session, and where it is withdrawn Claude Code writes the plan instead.
         const first = firstCauseOf(previous);

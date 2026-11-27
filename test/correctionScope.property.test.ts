@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { agreedScope, inPlaceProblems } from "../src/correctionScope.ts";
+import { agreedScope, inPlaceProblems, reopenedAfterLoop } from "../src/correctionScope.ts";
 import * as S from "../src/schema.ts";
 import type { IssueId } from "../src/round.ts";
 import { dispositionWith, issueWith } from "./correctionScopeFixtures.ts";
@@ -63,6 +63,27 @@ test("amendableAfter partitions the collected ids, withdrawing exactly where an 
       const a: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null };
       const got = amendableAfter([a], logOf(specs), 1);
       assert.deepEqual(got, state === "accepted" ? { amend: [a], withdrawn: [] } : { amend: [], withdrawn: [a] });
+    }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #269, S34: reopenedAfterLoop against a reference model.
+test("S34: reopenedAfterLoop removes every made id an applying answer targets and appends each once, at its first targeting's round", () => {
+  const pool = ["A", "B", "C", "D", "E"];
+  const split = fc.shuffledSubarray(pool).chain((ids) => fc.integer({ min: 0, max: ids.length }).map((cut) => [ids.slice(0, cut), ids.slice(cut)] as const));
+  const entry = (ids: readonly string[]) => fc.tuple(...ids.map((id) => fc.integer({ min: 1, max: 9 }).map((round) => ({ id, round }))));
+  const answer = fc.record({ targets: fc.array(fc.constantFrom(...pool, "N"), { maxLength: 2 }), applies: fc.boolean(), round: fc.integer({ min: 1, max: 9 }) });
+  fc.assert(
+    fc.property(split.chain(([m, p]) => fc.tuple(m.length === 0 ? fc.constant([]) : entry(m), p.length === 0 ? fc.constant([]) : entry(p))), fc.array(answer, { maxLength: 4 }), ([made, pending], answers) => {
+      const madeIds = new Set(made.map((m) => m.id));
+      const first = new Map<string, number>();
+      for (const a of answers) if (a.applies) for (const t of a.targets) if (madeIds.has(t) && !first.has(t)) first.set(t, a.round);
+      const result = reopenedAfterLoop(made, pending, answers);
+      assert.deepEqual(result.made, made.filter((m) => !first.has(m.id)));
+      assert.deepEqual(result.pending, [...pending, ...[...first].map(([id, round]) => ({ id, round }))]);
+      const both = result.made.filter((m) => result.pending.some((p) => p.id === m.id));
+      assert.deepEqual(both, []);
     }),
     { numRuns: 300 },
   );

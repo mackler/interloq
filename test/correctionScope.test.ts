@@ -1,7 +1,7 @@
 // Issue #267: the one statement of when an accepted correction of the code review changes only the run's records.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agreedScope, inPlaceProblems } from "../src/correctionScope.ts";
+import { agreedScope, inPlaceProblems, reopenedAfterLoop } from "../src/correctionScope.ts";
 import { dispositionWith, issueWith } from "./correctionScopeFixtures.ts";
 
 test("an accepted or partly accepted correction both agents state records is records-only", () => {
@@ -87,4 +87,20 @@ test("inPlaceProblems reports each kind, by kind and then by id", () => {
   assert.deepEqual(got, [{ kind: "missing", id: "D" }, { kind: "unknown", id: "E" }, { kind: "duplicate", id: "C" }, { kind: "wrongKind", id: "A" }, { kind: "blank", id: "B" }]);
   assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: false, result: "" } }]), [{ kind: "blank", id: "A" }]);
   assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: true, result: "ok" } }]), []);
+});
+
+// Issue #269, S34: an answer for Codex's position taken after the loop ends a made correction's exemption.
+test("S34: reopenedAfterLoop moves a targeted made id to pending with the answer's round", () => {
+  const made = [{ id: "A", round: 2 }, { id: "B", round: 2 }];
+  assert.deepEqual(reopenedAfterLoop(made, [], [{ targets: ["A"], applies: true, round: 4 }]), { made: [{ id: "B", round: 2 }], pending: [{ id: "A", round: 4 }] });
+  assert.deepEqual(reopenedAfterLoop(made, [], [{ targets: ["N", "A"], applies: true, round: 5 }]), { made: [{ id: "B", round: 2 }], pending: [{ id: "A", round: 5 }] }, "the repeated id");
+});
+
+test("S34: reopenedAfterLoop changes nothing for a non-applying answer, a target not made, or an id already pending", () => {
+  const made = [{ id: "A", round: 2 }];
+  const pending = [{ id: "W", round: 3 }];
+  assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["A"], applies: false, round: 4 }]), { made, pending });
+  assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["C"], applies: true, round: 4 }]), { made, pending });
+  assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["W"], applies: true, round: 4 }]), { made, pending });
+  assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["A"], applies: true, round: 4 }, { targets: ["A"], applies: true, round: 5 }]), { made: [], pending: [...pending, { id: "A", round: 4 }] }, "added once");
 });

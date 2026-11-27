@@ -8,7 +8,7 @@ import * as S from "../src/schema.ts";
 import type { Action, LogEntry, PlannerResponse, Review } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
 import { type CollectedIssue, pendingOf } from "../src/correctionScope.ts";
-import { issue, respond } from "./helpers.ts";
+import { issue, questionOf, respond } from "./helpers.ts";
 
 // Issue #252, S3 (requirements Q1): a collecting review does not leave at the first cycle with a correction due; it runs
 // cycles until one raises no counted issue and then leaves with every accepted finding, or converges where none was
@@ -109,7 +109,9 @@ test("S3 (property): a collecting loop ends only at a review with no counted iss
 });
 
 // Issue #267: a collecting review whose every collected correction both agents stated records-only amends the
-// execution's report and converges; any correction stated work, a disagreement or a self-correction re-plans.
+// execution's report; any correction stated work, a disagreement or a self-correction re-plans. Since issue #269 an
+// amendment, like every batch made in place, resumes review, and the loop converges only at a later review with no
+// counted issue.
 const scopedReview = (...issues: readonly (readonly [string, S.CorrectionScope])[]): TestEvent => ({ kind: "ReviewDecoded", review: { issues: issues.map(([id, scope]) => ({ ...issue(id), [S.CORRECTION_SCOPE_FIELD]: scope })) } });
 const scopedAnswer = (pairs: readonly (readonly [string, Action, S.CorrectionScope])[], selfCorrections: PlannerResponse["self_corrections"] = []): TestEvent => ({
   kind: "ResponseDecoded",
@@ -139,6 +141,11 @@ test("issue #267 (1), issue #269: a correction both agents state records amends 
 
 // Issue #269: checks and trivial edits are made in place too, and reviewed in the next cycle; a work correction leaves with all.
 const scoped = (id: string, round: number, scope: S.CorrectionScope, made: number | null = null) => ({ id: id as IssueId, round, scope, made });
+/** S33: a response event carrying one question of Claude Code's own for the developer. */
+const withQuestion = (e: TestEvent): TestEvent => {
+  const r = e as Extract<TestEvent, { kind: "ResponseDecoded" }>;
+  return { ...r, response: { ...r.response, questions_for_user: [questionOf({ context: "c", question: "Which?", terms: [], options: [] })] } };
+};
 const corrected = (...outcomes: readonly (readonly [string, boolean])[]): TestEvent => ({ kind: "CorrectedInPlace", outcomes: outcomes.map(([id, made]) => ({ id, made })) });
 
 test("issue #269 (1): check and trivial corrections, then a review with no counted issue, are made in place with the line", () => {
@@ -432,7 +439,10 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
 test("issue #269 (property): leave with all where a pending correction is work; else amend or correct in place and review again", () => {
   const kind = fc.constantFrom<S.CorrectionScope>(...S.CorrectionScope.literals);
   const finding = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected"), issueScope: kind, dispositionScope: kind });
-  const cycle = fc.oneof(fc.constant(null), fc.uniqueArray(finding, { selector: (f) => f.id, minLength: 1, maxLength: 3 }));
+  // S33 (W4-R2-1): a cycle whose response accepts its findings and asks the developer a question, answered non-empty.
+  const accepting = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>("accepted", "partially_accepted"), issueScope: kind, dispositionScope: kind });
+  const asking = fc.uniqueArray(accepting, { selector: (f) => f.id, minLength: 1, maxLength: 3 }).map((ask) => ({ ask }));
+  const cycle = fc.oneof(fc.constant(null), fc.uniqueArray(finding, { selector: (f) => f.id, minLength: 1, maxLength: 3 }), asking);
   fc.assert(
     fc.property(fc.array(cycle, { minLength: 1, maxLength: 7 }), fc.array(fc.boolean(), { minLength: 9, maxLength: 9 }), (cycles, madeFlags) => {
       // The reference model: every entry, pending (made null) or made, in the order first collected.
@@ -460,6 +470,7 @@ test("issue #269 (property): leave with all where a pending correction is work; 
             case "Finish":
             case "AmendRecords":
             case "CorrectInPlace":
+            case "AskDecision":
               return t;
             case "CallPlanner":
               t = runAll(t, response!);
@@ -507,10 +518,12 @@ test("issue #269 (property): leave with all where a pending correction is work; 
           for (const [id, m] of outcomes) if (!m) history.get(id)!.push("work");
           t = drive(batched(t, allRecords ? amended : corrected(...outcomes)));
         } else {
-          response = scopedAnswer(c.map((f) => [f.id, f.action, f.dispositionScope] as const));
+          const findings = Array.isArray(c) ? c : c.ask;
+          const answered = scopedAnswer(findings.map((f) => [f.id, f.action, f.dispositionScope] as const));
+          response = Array.isArray(c) ? answered : withQuestion(answered);
           const round = t.state.round;
-          t = drive(run(t, scopedReview(...c.map((f) => [f.id, f.issueScope] as const))));
-          for (const f of c) {
+          t = drive(run(t, scopedReview(...findings.map((f) => [f.id, f.issueScope] as const))));
+          for (const f of findings) {
             if (f.action === "rejected") continue;
             const kinds = [...(history.get(f.id) ?? []), f.issueScope === f.dispositionScope ? f.issueScope : "work"];
             history.set(f.id, kinds);
@@ -518,6 +531,15 @@ test("issue #269 (property): leave with all where a pending correction is work; 
             const scope = uniform(kinds);
             if (at < 0) entries = [...entries, { id: f.id as IssueId, round, scope, made: null }];
             else entries = entries.map((e, k) => (k === at ? { ...e, scope } : e));
+          }
+          if (!Array.isArray(c)) {
+            // The developer answers the response's own question: the loop leaves on the decision, the round collected.
+            assert.equal(last(t).kind, "AskDecision", JSON.stringify(last(t)));
+            t = drive(advance(t.state, { kind: "DecisionGiven", text: "do it" }));
+            assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
+            assert.deepEqual(exemptOfState(t.state.collected), exemptModel());
+            assert.deepEqual(pendingListOf(t.state.collected), pending().map((e) => ({ id: e.id, round: e.round })));
+            return;
           }
         }
         assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
@@ -901,8 +923,10 @@ for (const scope of ["trivial", "records"] as const) {
     assert.equal(finishing.state.step.name, "finishingAtBoundary");
     const ended = advance(finishing.state, { kind: "BoundaryReached", answers: [{ key: disputeKey(finishing.state), text: prompts.REVIEWER_POSITION }] });
     assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+    assert.ok(ended.state.log.some((e) => e.source === "user" && e.id === "A"));
     assert.deepEqual(exemptOf(ended.state), []);
     assert.deepEqual(pendingOf(ended.state.collected).map((c) => [c.id, c.scope]), [["A", "work"]]);
+    assert.deepEqual(ended.state.kinds.at(-1), { id: "A", scope: "work" });
   });
 }
 
@@ -947,4 +971,51 @@ test("S27: reopenedByDecision against its invariants", () => {
     }),
     { numRuns: 300 },
   );
+});
+
+// Issue #269, S33 (W4-R2-1): a collecting code review that leaves on a decision collects that round's accepted
+// corrections first, so a correction made in place and accepted again is pending and planned, not named as made.
+const countOf = (t: Transition, kind: ReviewCommand["kind"]): number => t.commands.filter((c) => c.kind === kind).length;
+for (const scope of ["records", "trivial"] as const) {
+  const batch: TestEvent = scope === "records" ? amended : corrected(["A", true]);
+  test(`S33: ${scope === "records" ? "AmendRecords" : "CorrectInPlace"}: A made, accepted again by a response that asks a question answered non-empty, is pending`, () => {
+    let t = run(begin(), scopedReview(["A", scope]), scopedAnswer([["A", "accepted", scope]]), observed, reviewOf());
+    t = batched(t, batch);
+    assert.deepEqual(exemptOfState(t.state.collected), [{ id: "A", round: 2 }]);
+    const asked = run(t, scopedReview(["A", scope]), withQuestion(scopedAnswer([["A", "accepted", scope]])));
+    assert.equal(last(asked).kind, "AskDecision");
+    const ended = advance(asked.state, { kind: "DecisionGiven", text: "do it" });
+    assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+    assert.deepEqual(exemptOfState(ended.state.collected), []);
+    assert.deepEqual(pendingListOf(ended.state.collected), [{ id: "A", round: 3 }]);
+    assert.deepEqual(ended.state.kinds.at(-1), { id: "A", scope });
+    assert.equal(countOf(ended, "SaveLog"), 1, "the round's log saved once");
+    assert.equal(countOf(ended, "RecordDecision"), 1, "the decision recorded once");
+  });
+}
+
+test("S33: an effective accepted self-correction of a response that asks a question answered non-empty is pending", () => {
+  const self = [{ id: "B", new_action: "accepted" as const, explanation: "B is valid", concern: "c", remedy: "r", resolution: null }];
+  const asked = run(begin(), scopedReview(["A", "work"]), withQuestion(scopedAnswer([["A", "rejected", "work"]], self)));
+  let t = asked;
+  if (last(t).kind === "CallInvestigation") t = runAll(t, { ...(withQuestion(scopedAnswer([["A", "rejected", "work"]], self)) as object), kind: "InvestigationDecoded" } as never);
+  assert.equal(last(t).kind, "AskDecision");
+  const ended = advance(t.state, { kind: "DecisionGiven", text: "do it" });
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(pendingListOf(ended.state.collected).some((p) => p.id === "B"), JSON.stringify(ended.state.collected));
+});
+
+// Issue #269, S34: a revising end defers a dispute answer read at its finishing boundary to the run's registry
+// (issue #243), where the next planning phase takes it after the loop; the loop records and acknowledges nothing of it.
+test("S34: at a finishing boundary whose held result is revise, a dispute answer is left in the registry", () => {
+  let t = drained(madeThenDisputed("trivial", "same"));
+  const key = disputeKey(t.state);
+  t = drained(run(t, scopedReview(["W", "work"]), scopedAnswer([["W", "accepted", "work"]]), observed));
+  const finishing = advance(t.state, reviewOf());
+  assert.equal(finishing.state.step.name, "finishingAtBoundary");
+  const ended = advance(finishing.state, { kind: "BoundaryReached", answers: [{ key, text: prompts.REVIEWER_POSITION }] });
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(!ended.commands.some((c) => c.kind === "AcknowledgeDisputes"), JSON.stringify(ended.commands.map((c) => c.kind)));
+  assert.ok(!ended.commands.some((c) => c.kind === "RecordDecision"));
+  assert.deepEqual(exemptOf(ended.state), [{ id: "A", round: 2 }]);
 });

@@ -18,7 +18,7 @@ import { correctiveValidation, investigationValidation, partCollisionValidation,
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
 import type { OpenDispute } from "./openDisputes.ts";
 import { parseUnchangedAnswer } from "./input.ts";
-import { advance, exemptOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
+import { advance, type DisputeAsk, exemptOf, targetsOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
@@ -435,6 +435,25 @@ export type LoopEnd = Readonly<{ result: LoopResult; round: number; made: readon
  * limits and unchanged files) live in the loop's own scope and are cancelled when it ends; a dispute's question lives in
  * the run's scope (OpenQuestions), since its answer applies after the loop too.
  */
+/**
+ * Issue #243: the registry's entry of a dispute the interpreter opens beside the run. Issue #269, S34: its targets are
+ * the ids its decision concerns.
+ */
+export const openDisputeOf = (key: BesideKey, heading: string, subject: SubjectId, phase: number, round: number, d: DisputeAsk, within: number | null): OpenDispute => ({
+  key,
+  heading,
+  subject,
+  phase,
+  round,
+  id: d.id,
+  recordSubject: subjectOf(heading, d.asks),
+  reviewer: d.options.find((o) => o.label === prompts.REVIEWER_POSITION)?.description ?? "",
+  planner: d.options.find((o) => o.label === prompts.PLANNER_POSITION)?.description ?? "",
+  options: d.options,
+  owner: within === null ? { _tag: "Run" } : { _tag: "Decision", decision: within },
+  targets: targetsOf(d),
+});
+
 /** Issue #269, S14: a repair turn's prompt with the cycle's note after it, once; unchanged where the cycle has none. */
 export const withCycleNote = (prompt: string, note: string | null): string => (note === null ? prompt : `${prompt}\n\n${note}`);
 
@@ -627,19 +646,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           }
           case "dispute": {
             const d = q.dispute;
-            const dispute: OpenDispute = {
-              key: beside.key,
-              heading,
-              subject: id,
-              phase,
-              round: q.round,
-              id: d.id,
-              recordSubject: subjectOf(heading, d.asks),
-              reviewer: d.options.find((o) => o.label === prompts.REVIEWER_POSITION)?.description ?? "",
-              planner: d.options.find((o) => o.label === prompts.PLANNER_POSITION)?.description ?? "",
-              options: d.options,
-              owner: within === null ? { _tag: "Run" } : { _tag: "Decision", decision: within },
-            };
+            const dispute = openDisputeOf(beside.key, heading, id, phase, q.round, d, within);
             yield* openQuestions.opened(dispute);
             yield* Ref.update(disputeKeys, (keys) => [...keys, beside.key]);
             // W1-R1-1: the registry decides in one step between this answer and a withdrawal; one it refuses is not taken.

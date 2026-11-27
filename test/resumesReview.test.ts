@@ -1,5 +1,6 @@
 // Issue #267, W2-R2-S9-1: after a final boundary the review loop reopens its own questions to answers only where a next
-// command leads to another review or response of the loop; an amendment of the records, a finish and a halt do not.
+// command leads to another review or response of the loop; a finish and a halt do not. Since issue #269 an amendment of
+// the records, like every batch made in place, resumes review, since the next cycle reviews it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";

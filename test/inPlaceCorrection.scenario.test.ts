@@ -11,7 +11,8 @@ import { program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { SuiteResult } from "../src/suite.ts";
-import { fakeTrackerOf, finished, issue, respond, scriptedItem, scriptedStart, type PlanningStep, type TestOptions, tempRepo, testWiring } from "./helpers.ts";
+import type { OpenDispute } from "../src/openDisputes.ts";
+import { fakeTrackerOf, finished, issue, questionOf, respond, type ReviewStep, scriptedItem, scriptedStart, type PlanningStep, type TestOptions, tempRepo, testWiring } from "./helpers.ts";
 
 const noQuestions = { questions_for_user: [] };
 const passed: SuiteResult = { _tag: "Passed", output: "all passed\n", ms: 1 };
@@ -497,3 +498,123 @@ for (const codex of [true, false]) {
     } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
   });
 }
+
+// Issue #269, S33 (W4-R2-1): a collecting code review that leaves on a decision collects that round's accepted
+// corrections first, so a correction made in place and accepted again is planned, not named as made.
+test("(20) S33: A trivial made at cycle 2's end, accepted again in cycle 3 by a response whose own question the developer answers: the revision makes A", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1";
+  const asking: PlanningStep = { output: respond([], { dispositions: [disposition(A, "trivial")], questions_for_user: [questionOf({ context: "c", question: "Which way should the edit go?", terms: [], options: [] })] }) };
+  const { probe, code } = runProgram({
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+      asking,
+      { output: noQuestions },
+    ],
+    reviews: reviews(10),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    answers: ["the other way"],
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  const revision = revisionPrompt(probe);
+  assert.ok(revision !== undefined, read(probe.dir, "conversation.md").slice(-3000));
+  assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`), revision);
+  assert.ok(revision.includes(`The accepted corrections ${A} (first accepted in cycle 3) are to be made in this revision.`), revision);
+});
+
+// Issue #269, S34 (W3-R1-1, code review 4): an answer for Codex's position on a correction made in place, taken after
+// the code review's loop (one its revising finishing boundary deferred, or one given after it left for planning), ends
+// the correction's exemption in the revision cause; an answer for Claude Code's position keeps it.
+type Timing = "afterLoop" | "finishingBoundary";
+type IdForm = "own" | "newId";
+type Batch = "CorrectInPlace" | "AmendRecords";
+const deferred = () => {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+};
+const s34 = async (timing: Timing, form: IdForm, batch: Batch, codex: boolean) => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1", W = "W1-R3-S1-1", N = "W1-R4-S1-1";
+  const scope: S.CorrectionScope = batch === "CorrectInPlace" ? "trivial" : "records";
+  const inPlace: PlanningStep = batch === "CorrectInPlace"
+    ? { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) }
+    : { output: { amendments: [{ id: A, text: "the report omitted it" }] } };
+  const dup = (): never => ({ id: N, action: "rejected", rationale: `it repeats ${A}`, duplicate_of: A, reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
+  const reject = form === "own" ? response(disposition(A, scope, "rejected")) : response(dup());
+  const raised = form === "own" ? A : N;
+  // Cycles 1 to 3 alike: A accepted, made in place at cycle 2's end, raised again with W in cycle 3; then the disputed id
+  // raised and rejected (with its investigation) until its dispute opens, and an empty cycle that leaves with revise.
+  const disputed = 3;
+  const parts = [{ issues: [scoped(A, scope)] }, empty(), { issues: [scoped(A, scope), scoped(W, "work")] }, ...Array.from({ length: disputed }, () => ({ issues: [scoped(raised, scope)] }))];
+  const taken = deferred();
+  const asked = deferred();
+  const peeks: (readonly string[])[] = [];
+  const opened: OpenDispute[] = [];
+  const finalCycle = parts.length + 1;
+  const reviewsOf: ReviewStep[] = reviews(16);
+  if (timing === "finishingBoundary") reviewsOf[finalCycle] = { issues: [], gate: () => taken.promise };
+  const stepParts: ReviewStep[] = [...parts, { issues: [], ...(timing === "finishingBoundary" ? { onCall: () => asked.resolve() } : {}) }, empty(), empty(), empty()];
+  const { probe, code } = runProgram({
+    config: { ...config, maxRounds: 12 },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, scope)),
+      inPlace,
+      response(disposition(A, scope, "rejected"), disposition(W, "work")),
+      ...Array.from({ length: 2 * disputed }, () => reject),
+      { output: noQuestions },
+    ],
+    reviews: reviewsOf,
+    partReviews: { "step-S1": stepParts },
+    answers: [{ beside: codex ? "1" : "2", when: () => asked.promise }],
+    openQuestions: (q) => ({
+      ...q,
+      opened: (d) => Effect.sync(() => opened.push(d)).pipe(Effect.andThen(q.opened(d))),
+      answered: (key, text) => q.answered(key, text).pipe(Effect.tap(() => Effect.sync(() => taken.resolve()))),
+      peek: (keys) => q.peek(keys).pipe(Effect.tap((a) => Effect.sync(() => peeks.push(a.map((x) => x.dispute.key))))),
+    }),
+    wrapUi: (ui) =>
+      new Proxy(ui, {
+        get(target, prop) {
+          if (prop === "say" && timing === "afterLoop")
+            return (text: string) => (text.includes("Planning 2") && text.includes("revises the plan") ? Effect.sync(() => asked.resolve()).pipe(Effect.andThen(Effect.promise(() => taken.promise)), Effect.andThen(target.say(text))) : target.say(text));
+          const value = Reflect.get(target, prop);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+  });
+  ref.project = probe.project;
+  const conversation = () => read(probe.dir, "conversation.md");
+  assert.equal(await code, 0, conversation().slice(-4000));
+  const dispute = opened.find((d) => d.id === raised);
+  assert.ok(dispute !== undefined, `a dispute on ${raised} opened: ${JSON.stringify(opened.map((d) => d.id))}`);
+  assert.deepEqual(dispute.targets, form === "own" ? [A] : [N, A]);
+  if (timing === "finishingBoundary") assert.ok(peeks.some((keys) => keys.includes(dispute.key)), "the finishing boundary read the answer");
+  // The answer was taken after the loop: the leave line first, then recordTaken's line, and no in-loop record before it.
+  const text = conversation();
+  const leaveAt = text.indexOf("Interloq returns to planning to carry");
+  const answeredAt = text.indexOf(`${dispute.heading}: your answer "`);
+  assert.ok(leaveAt >= 0 && answeredAt > leaveAt, `leave at ${leaveAt}, answer at ${answeredAt}: ${text.slice(-4000)}`);
+  const revision = revisionPrompt(probe);
+  assert.ok(revision !== undefined, text.slice(-4000));
+  return { probe, revision, A, text };
+};
+
+for (const timing of ["afterLoop", "finishingBoundary"] as const)
+  for (const form of ["own", "newId"] as const)
+    for (const batch of ["CorrectInPlace", "AmendRecords"] as const)
+      test(`(21) S34: ${timing}, ${form}, ${batch}: an answer for Codex's position ends A's exemption in the revision`, async () => {
+        const { probe, revision, A } = await s34(timing, form, batch, true);
+        assert.ok(read(probe.dir, "user-decisions.md").includes(prompts.REVIEWER_POSITION), read(probe.dir, "user-decisions.md"));
+        assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`), revision);
+        assert.ok(new RegExp(`${A} \\(first accepted in cycle \\d+\\)[^.]* are to be made in this revision`).test(revision), revision);
+      });
+
+test("(21) S34: afterLoop, own, CorrectInPlace: an answer for Claude Code's position keeps A named as made", async () => {
+  const { revision, A } = await s34("afterLoop", "own", "CorrectInPlace", false);
+  assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+});

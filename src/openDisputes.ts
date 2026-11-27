@@ -16,6 +16,11 @@ export type OpenDispute = Readonly<{
   planner: string;
   options: readonly Option[];
   owner: DisputeOwner;
+  /**
+   * Issue #269, S34: the ids the dispute's decision concerns (its own id, and the earlier id a repetition under a new id
+   * repeats), compared with the corrections made in place when its answer is taken after its loop.
+   */
+  targets: readonly string[];
 }>;
 type EntryState = Readonly<{ _tag: "Open" }> | Readonly<{ _tag: "Answered"; text: string }>;
 export type Entry = Readonly<{ dispute: OpenDispute; inLoop: boolean; state: EntryState }>;

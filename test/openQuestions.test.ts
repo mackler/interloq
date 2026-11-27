@@ -19,7 +19,7 @@ const options = [
   { label: prompts.PLANNER_POSITION, description: "keep it" },
 ];
 const draft: QuestionDraft = { origin: { kind: "relayed" }, context: { blocks: para("c"), by: "agent" }, history: [], explanations: [], question: plain("Which outcome?"), options: numberedOptions(options), decision: null };
-const dispute = (key: string, owner: OpenDispute["owner"] = { _tag: "Run" }): OpenDispute => ({ key: key as BesideKey, heading: "Planning phase 1", subject: { plan: 1 }, phase: 1, round: 1, id: null, recordSubject: "s", reviewer: "do the change", planner: "keep it", options, owner });
+const dispute = (key: string, owner: OpenDispute["owner"] = { _tag: "Run" }): OpenDispute => ({ key: key as BesideKey, heading: "Planning phase 1", subject: { plan: 1 }, phase: 1, round: 1, id: null, recordSubject: "s", reviewer: "do the change", planner: "keep it", options, owner, targets: [] });
 const setUp = async (opts: TestOptions) => {
   const t = testLayer(tempRepo(), opts);
   await Effect.runPromise(Effect.gen(function* () {

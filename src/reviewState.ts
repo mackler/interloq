@@ -15,7 +15,7 @@ import type { Config, CorrectionScope, FileChange, Investigation, LogEntry, Plan
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { agreedScope, amendableAfter, type CollectedIssue, type MadeInPlace, madeOf, type PendingCorrection, pendingOf } from "./correctionScope.ts";
+import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -478,15 +478,14 @@ const retryDecision = (s: ReviewState, q: Extract<BesideQuestion, { kind: "uncha
  * named as pending and never made in place again in this review; every other id is left as it is.
  */
 export const reopenedByDecision = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], ids: readonly string[], round: number): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
-  const exempt = new Set(exemptOf(collected).map((m) => m.id));
-  const reopened = [...new Set(ids)].filter((id) => exempt.has(id));
+  const reopened = [...new Set(ids)].filter((id) => isMadeNotPending(madeOf(collected), pendingOf(collected), id));
   return {
     collected: [...collected, ...reopened.map((id): CollectedIssue => ({ id: id as IssueId, round, scope: "work", made: null }))],
     kinds: [...kinds, ...reopened.map((id): IdKind => ({ id, scope: "work" }))],
   };
 };
 /** Issue #269, S27: the ids a dispute's decision concerns: its own id, and the earlier id a repetition under a new id repeats. */
-const targetsOf = (d: DisputeAsk): readonly string[] => [...(d.id === null ? [] : [d.id]), ...(d.asks.facts.pause === "repeatedUnderNewId" ? [d.asks.facts.repeats] : [])];
+export const targetsOf = (d: DisputeAsk): readonly string[] => [...(d.id === null ? [] : [d.id]), ...(d.asks.facts.pause === "repeatedUnderNewId" ? [d.asks.facts.repeats] : [])];
 /**
  * A dispute answered: recorded, logged on its id; whether it applies anything (an answer for Claude Code's position does
  * not). An answer that applies ends the exemption of a correction made in place it concerns (issue #269, S27).
@@ -1175,6 +1174,17 @@ const collectedAfter = (collected: readonly CollectedIssue[], kinds: readonly Id
   }, { collected, kinds });
 };
 
+/**
+ * Issue #269, S33: the state with the current round's corrections collected where the loop collects (collectedAfter),
+ * unchanged otherwise. A collecting loop collects the round before it leaves on a decision, as before it observes, so a
+ * correction accepted again after it was made in place is pending and planned, never named as made.
+ */
+const collectedFor = (s: ReviewState): ReviewState => {
+  if (s.setup.onAcceptance !== "collect") return s;
+  const { collected, kinds } = collectedAfter(s.collected, s.kinds, s.current.round!, s.current.validatedReview);
+  return { ...s, collected, kinds };
+};
+
 /** The loop leaves for a planning phase (a work review, plan 2.4). */
 const leave = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ending(s, "revise", before, finished(s, "revise"));
 
@@ -1188,8 +1198,7 @@ const logStep = (s: ReviewState, before: readonly ReviewCommand[] = []): Transit
   const { state, logged } = logRound(s, null, before);
   const due = log.correctionsDue(s.current.round!);
   if (s.setup.onAcceptance === "leave" && due) return leave(state, logged);
-  const after = s.setup.onAcceptance === "collect" ? collectedAfter(state.collected, state.kinds, s.current.round!, s.current.validatedReview) : { collected: state.collected, kinds: state.kinds };
-  return { state: { ...state, collected: after.collected, kinds: after.kinds, step: { name: "observingResponse" } }, commands: [...logged, { kind: "ObserveFile", stage: "response" }] };
+  return { state: { ...collectedFor(state), step: { name: "observingResponse" } }, commands: [...logged, { kind: "ObserveFile", stage: "response" }] };
 };
 const logRound = (s: ReviewState, change: FileChange | null, before: readonly ReviewCommand[]): { state: ReviewState; logged: readonly ReviewCommand[] } => {
   const updated = roundLog(s, s.current.decisions, change);
@@ -1300,7 +1309,7 @@ const leaveOnDecision = (s: ReviewState, asking: Ask, text: string): Transition 
   if (!s.setup.leaveOnDecision) return null;
   const decision = decisionOf(s, asking, text);
   const updated = roundLog(s, asking.id === null ? s.current.decisions : [...s.current.decisions, decision], null);
-  return leave({ ...s, log: updated }, [...record(s, decision), { kind: "SaveLog", log: updated }, checkpoint(s, "logged")]);
+  return leave(collectedFor({ ...s, log: updated }), [...record(s, decision), { kind: "SaveLog", log: updated }, checkpoint(s, "logged")]);
 };
 
 

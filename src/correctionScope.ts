@@ -99,3 +99,24 @@ export const amendableAfter = (collected: readonly CollectedIssue[], log: readon
   };
   return { amend: collected.filter((c) => !withdrawnId(c.id)), withdrawn: collected.filter((c) => withdrawnId(c.id)) };
 };
+
+/** Issue #269, S34: an answer to a dispute taken after its loop, as the revision cause's reconciliation reads it. */
+export type AnswerAfterLoop = Readonly<{ targets: readonly string[]; applies: boolean; round: number }>;
+/**
+ * Issue #269, S34: the corrections made in place and pending at a code review's end, after the answers taken after its
+ * loop. An answer for Codex's position (one that applies) taken after the loop ends the exemption of each correction made
+ * in place it targets, as reopenedByDecision does within the loop: the id leaves `made` and is appended to `pending`
+ * once, with the round of the first answer that targets it; an answer for Claude Code's position changes nothing.
+ */
+export const reopenedAfterLoop = (made: readonly MadeInPlace[], pending: readonly PendingCorrection[], answers: readonly AnswerAfterLoop[]): Readonly<{ made: readonly MadeInPlace[]; pending: readonly PendingCorrection[] }> => {
+  const reopened = answers
+    .filter((a) => a.applies)
+    .flatMap((a) => a.targets.map((id) => ({ id, round: a.round })))
+    .filter((r, k, all) => isMadeNotPending(made, pending, r.id) && all.findIndex((x) => x.id === r.id) === k);
+  const ids = new Set(reopened.map((r) => r.id));
+  return { made: made.filter((m) => !ids.has(m.id)), pending: [...pending, ...reopened] };
+};
+
+/** Issue #269, S34: whether an id is a correction made in place and not pending again, the exemption an applying answer ends. */
+export const isMadeNotPending = (made: readonly Readonly<{ id: string }>[], pending: readonly Readonly<{ id: string }>[], id: string): boolean =>
+  made.some((m) => m.id === id) && !pending.some((p) => p.id === id);

@@ -24,6 +24,7 @@ const dispute = (n: number, owner: R.DisputeOwner = { _tag: "Run" }): R.OpenDisp
   planner: "keep it",
   options,
   owner,
+  targets: [],
 });
 const keyOf = (n: number) => `d/1/R1/k${n}` as BesideKey;
 const TEXTS = [prompts.REVIEWER_POSITION, prompts.PLANNER_POSITION, "something else"];
