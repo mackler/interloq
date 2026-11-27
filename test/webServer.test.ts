@@ -740,10 +740,11 @@ test("tabs of one run agree that a rail phase is closed, live and from the repla
   });
 });
 
-// Issue #39 (S10, decision Q2): the Full test suite row's open state is the run's shared state. Tab A opens and then
-// closes the row; tab B folds the frames it receives with the page's reducer, and the rail it computes over a suite entry
-// with counted commands shows the row open and then closed.
-test("tabs of one run agree that the Full test suite row is open, then closed", async () => {
+// Issue #39 (S10): the Full test suite row's open state is the run's shared state. Under the developer's decision P1-R2-2
+// of 9 Nov 2026 (issue #261, S14) an untouched row whose suite ended with a counted command opens itself. Tab A closes and
+// then opens the row; tab B folds the frames it receives with the page's reducer, and the rail it computes over a suite
+// entry with counted commands shows the row open, then closed, then open.
+test("tabs of one run agree that the Full test suite row is closed, then open", async () => {
   const repo = tempRepo();
   await serve(await managerOf(repo, [{ steps: [{ hang: true }] }]), dist(), async (port) => {
     const a = await connect(port);
@@ -764,14 +765,14 @@ test("tabs of one run agree that the Full test suite row is open, then closed", 
       const node = railView({ ...view(c)!, timeline: [suite] }, false, false).phases[0].node;
       return node._tag === "Disclosure" && node.open;
     };
-    assert.equal(rowOpen(b), false, "the row starts closed");
+    assert.equal(rowOpen(b), true, "the untouched row opens itself (P1-R2-2)");
     const scope = { _tag: "RailPhase" as const, phase: "suite-1" };
-    a.send({ type: "ui", incarnation, run: 1, flag: { scope, open: true } });
-    await until("the opened state in tab B", () => view(b)?.ui.version === 1);
-    assert.equal(rowOpen(b), true);
     a.send({ type: "ui", incarnation, run: 1, flag: { scope, open: false } });
-    await until("the closed state in tab B", () => view(b)?.ui.version === 2);
+    await until("the closed state in tab B", () => view(b)?.ui.version === 1);
     assert.equal(rowOpen(b), false);
+    a.send({ type: "ui", incarnation, run: 1, flag: { scope, open: true } });
+    await until("the opened state in tab B", () => view(b)?.ui.version === 2);
+    assert.equal(rowOpen(b), true);
     a.send({ type: "stop", incarnation, run: 1 });
     await until("the end of run 1", () => hasEnded(a, 1));
     for (const x of [a, b]) x.close();

@@ -115,9 +115,11 @@ export const until = async (test: () => boolean, what: string, ms = 2000, clock:
  * The run-level bound: it bounds only the wait for suite run n's start (`suiteStarted`) and for the run's end (`exit`),
  * which cover the scripted run's planning, reviews, execution and git and tracker work, never a suite event; a 2 s bound
  * there would fail under `npm test`'s parallel load when nothing is wrong. Every suite event is waited for 2 s after the
- * suite run it concerns started.
+ * suite run it concerns started. It is 60 s, about four times the slowest scripted run observed beside `npm test`'s other
+ * stages (comparable runs took 4 to 15 s): a 10 s bound failed scenarios (6c), (9) and (19) in the first suite run of
+ * issue #261's run of 26 Nov 2026 with runs that were slow, not stuck.
  */
-export const RUN_LEVEL_MS = 10_000;
+export const RUN_LEVEL_MS = 60_000;
 
 export type SuiteParts = Extract<UiEvent, { _tag: "SuiteParts" }>;
 export const partsEvents = (notified: readonly UiEvent[], n?: number): readonly SuiteParts[] =>
