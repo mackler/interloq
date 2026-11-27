@@ -35,6 +35,9 @@ const runProgram = (options: TestOptions, stop?: AbortSignal) => {
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fakeTrackerOf([scriptedItem]), config, suite: [passed, passed, passed, passed], execs: [report, finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}], ...options });
   return { probe, code: Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)), stop === undefined ? undefined : { signal: stop }) };
 };
+/** The end of a run's records, for an exit-code assertion's message: the last 3,000 characters of its conversation.md, which end with a halt's or a defect's record, then the last ten lines it said (suite run 1 of issue #269). */
+const endedWith = (probe: ReturnType<typeof runProgram>["probe"]): string =>
+  `${exists(probe.dir, "conversation.md") ? read(probe.dir, "conversation.md").slice(-3000) : "(no conversation.md)"}\n--- last lines said ---\n${probe.ui.said.slice(-10).join("\n")}`;
 const rootOf = (dir: string): RunRoot => `${RUNS_DIR}/${path.basename(dir)}` as RunRoot;
 /** S23 (W2-R2-S16-1): what the step part's follow-up review found written: the report's amendment and the batch's record. */
 type AtReview = { amendment: unknown; record: S.InPlaceCorrectionFile | null };
@@ -97,7 +100,7 @@ test("case 2, a mixed review: a second correction stated work re-plans with both
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
     partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped("W1-R1-S1-2", "work")] }, { issues: [] }, { issues: [] }] },
   });
-  assert.equal(await code, 0);
+  assert.equal(await code, 0, endedWith(probe));
   replans(probe);
   assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [collected(ID, 1), collected("W1-R1-S1-2", 1, "work")])));
 });
@@ -108,7 +111,7 @@ test("case 3, a scope disagreement: Codex states records and Claude Code work, a
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
     partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
   });
-  assert.equal(await code, 0);
+  assert.equal(await code, 0, endedWith(probe));
   replans(probe);
 });
 
@@ -118,7 +121,7 @@ test("case 4, a promoted id: accepted records in cycle 1 and work in cycle 2, th
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
     partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "work")] }, { issues: [] }, { issues: [] }] },
   });
-  assert.equal(await code, 0);
+  assert.equal(await code, 0, endedWith(probe));
   replans(probe);
 });
 
