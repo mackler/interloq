@@ -428,10 +428,10 @@ test("(12) a review of the same subject continued in one phase continues its rou
       return yield* reviewLoop(subject);
     }).pipe(Effect.provide(layer as Layer.Layer<Services>)),
   );
-  assert.deepEqual(first, { result: "converged", round: 3, made: [] });
+  assert.deepEqual(first, { result: "converged", round: 3, made: [], pending: [] });
   const before = bytes();
-  const second = await Effect.runPromise(reviewLoop(subject, { result: "converged", round: 3, made: [] }).pipe(Effect.provide(layer as Layer.Layer<Services>)));
-  assert.deepEqual(second, { result: "converged", round: 4, made: [] });
+  const second = await Effect.runPromise(reviewLoop(subject, { result: "converged", round: 3, made: [], pending: [] }).pipe(Effect.provide(layer as Layer.Layer<Services>)));
+  assert.deepEqual(second, { result: "converged", round: 4, made: [], pending: [] });
   for (const f of files(4)) assert.ok(fs.existsSync(f), f);
   assert.deepEqual(bytes(), before);
 });

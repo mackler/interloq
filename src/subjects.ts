@@ -467,7 +467,9 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     // Issue #269: every part of a cycle is told of the batch made at the previous cycle's end, where one was made, and
     // (S13) of the corrections made in place and not pending again, which it may raise again under their ids.
     reviewNote: (round, exempt) => cycleNote(round, exempt),
-    // Issue #267: one read-only call in this code review's own session writes the amendment, with no Codex turn over it.
+    // Issue #267: one read-only call in this code review's own session writes the amendment. Since issue #269 the batch is
+    // recorded in work-review-<k>/in-place-<n>.json, appended to execution-<k>/report-amendment.json, and reviewed by Codex
+    // in the next cycle.
     amendRecords: (round, issues) =>
       Effect.gen(function* () {
         const store = yield* Store;

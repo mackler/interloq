@@ -15,7 +15,7 @@ import type { Config, CorrectionScope, FileChange, Investigation, LogEntry, Plan
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { agreedScope, amendableAfter, type CollectedIssue, type MadeInPlace, madeOf, pendingOf } from "./correctionScope.ts";
+import { agreedScope, amendableAfter, type CollectedIssue, type MadeInPlace, madeOf, type PendingCorrection, pendingOf } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -413,13 +413,20 @@ const roundOrLimit = (s: ReviewState, before: readonly ReviewCommand[] = []): Tr
 };
 /**
  * Issue #269, S13: the corrections made in place whose id has no pending entry, each with the latest cycle at whose end
- * it was made; an id accepted again is pending and not exempt until its next batch is made.
+ * it was made; an id accepted again is pending and not exempt until its next batch is made, and a user decision for
+ * Codex's position on it ends its exemption (S27).
  */
 export const exemptOf = (collected: readonly CollectedIssue[]): readonly MadeInPlace[] => {
   const pending = new Set<string>(pendingOf(collected).map((c) => c.id));
   const latest = new Map<string, number>();
   for (const c of madeOf(collected)) if (!pending.has(c.id)) latest.set(c.id, Math.max(latest.get(c.id) ?? 0, c.made!));
   return [...latest].map(([id, round]) => ({ id, round }));
+};
+/** Issue #269, S26: the corrections pending at a review's end, each id once with its least pending cycle, in first-pending order. */
+export const pendingListOf = (collected: readonly CollectedIssue[]): readonly PendingCorrection[] => {
+  const least = new Map<string, number>();
+  for (const c of pendingOf(collected)) least.set(c.id, Math.min(least.get(c.id) ?? c.round, c.round));
+  return [...least].map(([id, round]) => ({ id, round }));
 };
 const beginRound = (s: ReviewState): Transition => {
   const n = s.round + 1;
@@ -465,11 +472,31 @@ const retryDecision = (s: ReviewState, q: Extract<BesideQuestion, { kind: "uncha
   phase: s.setup.phase,
   round: s.round,
 });
-/** A dispute answered: recorded, logged on its id; whether it applies anything (an answer for Claude Code's position does not). */
+/**
+ * Issue #269, S27: a user decision for Codex's position on a correction made in place ends its exemption: each target id
+ * that has a made entry and no pending entry gets a pending `work` entry in `collected` and a `work` kind, so it is
+ * named as pending and never made in place again in this review; every other id is left as it is.
+ */
+export const reopenedByDecision = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], ids: readonly string[], round: number): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
+  const exempt = new Set(exemptOf(collected).map((m) => m.id));
+  const reopened = [...new Set(ids)].filter((id) => exempt.has(id));
+  return {
+    collected: [...collected, ...reopened.map((id): CollectedIssue => ({ id: id as IssueId, round, scope: "work", made: null }))],
+    kinds: [...kinds, ...reopened.map((id): IdKind => ({ id, scope: "work" }))],
+  };
+};
+/** Issue #269, S27: the ids a dispute's decision concerns: its own id, and the earlier id a repetition under a new id repeats. */
+const targetsOf = (d: DisputeAsk): readonly string[] => [...(d.id === null ? [] : [d.id]), ...(d.asks.facts.pause === "repeatedUnderNewId" ? [d.asks.facts.repeats] : [])];
+/**
+ * A dispute answered: recorded, logged on its id; whether it applies anything (an answer for Claude Code's position does
+ * not). An answer that applies ends the exemption of a correction made in place it concerns (issue #269, S27).
+ */
 const recordDispute = (s: ReviewState, d: DisputeAsk, text: string): Readonly<{ state: ReviewState; commands: readonly ReviewCommand[]; applies: boolean }> => {
   const decision = besideDecision(s, d.asks, d.id, text);
   const updated = d.id === null ? s.log : log.appendUserDecision(s.log, d.id, text, s.setup.phase, s.round);
-  return { state: { ...s, log: updated }, commands: [...record(s, decision), { kind: "SaveLog", log: updated }], applies: !keepsPlannerPosition(d.options, text) };
+  const applies = !keepsPlannerPosition(d.options, text);
+  const reopened = applies ? reopenedByDecision(s.collected, s.kinds, targetsOf(d), s.round) : { collected: s.collected, kinds: s.kinds };
+  return { state: { ...s, log: updated, collected: reopened.collected, kinds: reopened.kinds }, commands: [...record(s, decision), { kind: "SaveLog", log: updated }], applies };
 };
 /** Decisions answered beside the review applied, then the file observed, then the next round. */
 const applyBeside = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ({ state: { ...s, step: { name: "applyingBeside" } }, commands: [...before, { kind: "ApplyDecisions" }] });

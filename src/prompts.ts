@@ -16,7 +16,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
-import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, type MadeInPlace, overriddenSelfCorrection } from "./correctionScope.ts";
+import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, type MadeInPlace, overriddenSelfCorrection, type PendingCorrection } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -1316,8 +1316,9 @@ export const completenessDemand = (kind: CompletenessKind): string => {
  * review ends, so an accepted defect is still in the diff in the review's later cycles.
  */
 export const WORK_ACCEPTED_NOT_REPEATED = "An issue accepted earlier in this code review whose correction has not been made in place is not corrected yet: the planner's response cannot modify files, and the plan is revised only after this review ends, so the diff still shows the defect. Do not raise it again; in this review this overrides the rule not to repeat an accepted issue unless the file still contains the defect. The corrections made in place are named in a note below, where any were.";
-/** Issue #269: the corrections made in place, each with the cycle at whose end it was made. */
-const madeList = (made: readonly MadeInPlace[]): string => made.map((m) => `${m.id} (made at the end of cycle ${m.round})`).join(", ");
+/** Issue #269: corrections by id, each with its cycle as the phrase states it (made in place, or first accepted, S26). */
+const cycleList = (items: readonly Readonly<{ id: string; round: number }>[], phrase: string): string => items.map((m) => `${m.id} (${phrase} ${m.round})`).join(", ");
+const madeList = (made: readonly MadeInPlace[]): string => cycleList(made, "made at the end of cycle");
 /** Issue #269, S13: the corrections made in place that Codex may raise again under their ids where their defect is still present. */
 export function madeInPlaceExemption(made: readonly MadeInPlace[]): string {
   const list = madeList(made);
@@ -2116,7 +2117,7 @@ export function cycleInvalidText(parts: readonly string[]): string {
 // ---- work review ----------------------------------------------------------------------------------
 
 /** What the work review of phase k ended with: convergence, or leaving for a planning phase in a round. */
-export type WorkReviewEnd = "converged" | Readonly<{ revisedInRound: number; made: readonly MadeInPlace[] }>;
+export type WorkReviewEnd = "converged" | Readonly<{ revisedInRound: number; made: readonly MadeInPlace[]; pending: readonly PendingCorrection[] }>;
 
 /**
  * Issue #162 (requirements Q4, P1-R1-1) and issue #245 (the developer's instruction of 3 Nov 2026): the work review's
@@ -2368,10 +2369,10 @@ export function execStopRevisionLine(label: string, status: string): string {
  * of it and asked to correct every issue accepted in them, and to reconsider those not accepted (a review that left at
  * its limit may have accepted none).
  */
-const workReviewRevisedText = (root: RunRoot, phase: number, n: number, made: readonly MadeInPlace[]): string => {
+const workReviewRevisedText = (root: RunRoot, phase: number, n: number, made: readonly MadeInPlace[], pending: readonly PendingCorrection[]): string => {
   const round = (k: number): string => `${runDir(root)}/${pathOf({ kind: "round", subject: { work: phase }, round: k })}`;
   const rounds = n === 1 ? round(1) : `${round(1)} … ${round(n)}`;
-  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken.${made.length === 0 ? "" : ` The corrections ${madeList(made)} were made in place in this review and not accepted again since, as ${runDir(root)}/${subjectDir({ work: phase })}/in-place-*.json and ${recordPath(root, { kind: "reportAmendment", phase })} record; do not make them again. Every other issue accepted in those cycles, one accepted again after an earlier correction in place included, is corrected in this revision.`}`;
+  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken.${made.length === 0 ? "" : ` The corrections ${madeList(made)} were made in place in this review and not accepted again since, as ${runDir(root)}/${subjectDir({ work: phase })}/in-place-*.json and ${recordPath(root, { kind: "reportAmendment", phase })} record; do not make them again. Every other issue accepted in those cycles, one accepted again after an earlier correction in place included, is corrected in this revision.`}${pending.length === 0 ? "" : ` The accepted corrections ${cycleList(pending, "first accepted in cycle")} are to be made in this revision.`}`;
 };
 const revisionCauseText = (root: RunRoot, phase: number, cause: RevisionCause): string => {
   switch (cause._tag) {
@@ -2380,7 +2381,7 @@ const revisionCauseText = (root: RunRoot, phase: number, cause: RevisionCause): 
       const review =
         cause.workReview === "converged"
           ? `\nWork review ${phase} found no issue in the work so far.`
-          : `\n${workReviewRevisedText(root, phase, cause.workReview.revisedInRound, cause.workReview.made)}`;
+          : `\n${workReviewRevisedText(root, phase, cause.workReview.revisedInRound, cause.workReview.made, cause.workReview.pending)}`;
       return `${stop}${review}`;
     }
     case "SuiteFailed":

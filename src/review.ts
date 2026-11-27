@@ -18,11 +18,11 @@ import { correctiveValidation, investigationValidation, partCollisionValidation,
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
 import type { OpenDispute } from "./openDisputes.ts";
 import { parseUnchangedAnswer } from "./input.ts";
-import { advance, exemptOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
+import { advance, exemptOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isWorkIssue } from "./workEffect.ts";
-import type { CollectedIssue, MadeInPlace } from "./correctionScope.ts";
+import type { CollectedIssue, MadeInPlace, PendingCorrection } from "./correctionScope.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
 import { compareJournaled, compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
@@ -63,9 +63,9 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
   /** The call that applies the user's decisions; its prompt does not depend on the round. */
   applyDecisions: Readonly<{ prompt: (root: RunRoot) => string; schema: Schema.Decoder<D>; after: ((output: D) => Effect.Effect<void, RunError, Store | Ui>) | null; validate: ValidationSource<D> }>;
   /**
-   * Issue #267: at the end of a collecting review whose every collected correction both agents stated `records`, the
-   * amendment of the execution's report that applies them, with the cycle the review ended in; null for every subject
-   * but the work (a subject that never collects).
+   * Issue #267: at a review with no counted issue of a collecting review whose every pending correction both agents
+   * stated `records`, the amendment of the execution's report that applies them, with the cycle at whose end the batch is
+   * made; the next cycle reviews it (issue #269). Null for every subject but the work (a subject that never collects).
    */
   amendRecords: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<void, RunError, Services>) | null;
   /**
@@ -427,7 +427,7 @@ type LoopAnswers = Readonly<{ accepting: boolean; answers: ReadonlyMap<BesideKey
 
 /** How a review loop ended, and in which round. */
 /** Issue #269, S20: `made`, the corrections made in place and not accepted again since, `[]` for a loop that made none. */
-export type LoopEnd = Readonly<{ result: LoopResult; round: number; made: readonly MadeInPlace[] }>;
+export type LoopEnd = Readonly<{ result: LoopResult; round: number; made: readonly MadeInPlace[]; pending: readonly PendingCorrection[] }>;
 
 /**
  * Issue #243: `continueFrom`, the end of a loop of the same subject that ran before in this phase, whose round numbers
@@ -831,7 +831,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         for (const command of transition.commands) {
           const outcome = yield* execute(command, transition.state);
           if (outcome === null) continue;
-          if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round, made: exemptOf(transition.state.collected) };
+          if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round, made: exemptOf(transition.state.collected), pending: pendingListOf(transition.state.collected) };
           const next = advance(transition.state, outcome);
           // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow, a batch
           // of corrections made in place included, since the next cycle reviews it (issue #269); one that finishes or halts

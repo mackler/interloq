@@ -1006,6 +1006,6 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         continue;
       }
       yield* foresee(k + 1);
-      previous = { _tag: "ExecutionEnded", stop: execution.stop, workReview: work.result === "converged" ? "converged" : { revisedInRound: work.round, made: work.made } };
+      previous = { _tag: "ExecutionEnded", stop: execution.stop, workReview: work.result === "converged" ? "converged" : { revisedInRound: work.round, made: work.made, pending: work.pending } };
     }
   });

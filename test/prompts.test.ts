@@ -3,6 +3,7 @@ import { COMPLETED, ENDINGS, HALTED, SENT_BACK_PARKED } from "./endingFixtures.t
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
+import fc from "fast-check";
 import { Result, Schema } from "effect";
 import { planReviewPrompt, questionReviewPrompt } from "../src/prompts.ts";
 import * as prompts from "../src/prompts.ts";
@@ -94,7 +95,7 @@ test("the revision prompt after an execution phase names the stop and the work r
   assert.match(stopOnly, /^Execution phase 1 has ended\./);
   assert.match(stopOnly, /last entry of plan-review\/runs\/[^/\s]+\/user-decisions\.md/);
   assert.match(stopOnly, /Work review 1 found no issue in the work so far/);
-  const revise = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [] } }, NO_STEP_CHECKS);
+  const revise = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [], pending: [] } }, NO_STEP_CHECKS);
   assert.doesNotMatch(revise, /last entry of plan-review\/runs\/[^/\s]+\/user-decisions\.md contains the user's input for this stop/);
   assert.match(revise, /Work review 2 ended after cycle 3/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/round-3\.json/);
@@ -105,7 +106,7 @@ test("the revision prompt after an execution phase names the stop and the work r
   assert.doesNotMatch(revise, /made in place/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-log\.json/);
   // S20 (W2-R1-1): the corrections still made at the review's end are named by id with their cycles, and no other.
-  const made = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [{ id: "W1-R1-1", round: 2 }] } }, NO_STEP_CHECKS);
+  const made = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [{ id: "W1-R1-1", round: 2 }], pending: [] } }, NO_STEP_CHECKS);
   assert.ok(made.includes("W1-R1-1 (made at the end of cycle 2)"), made);
   assert.match(made, /were made in place in this review and not accepted again since/);
   assert.match(made, /plan-review\/runs\/[^/\s]+\/work-review-2\/in-place-\*\.json/);
@@ -113,9 +114,26 @@ test("the revision prompt after an execution phase names the stop and the work r
   assert.match(made, /do not make them again/);
   assert.match(made, /Every other issue accepted in those cycles, one accepted again after an earlier correction in place included, is corrected in this revision/);
   assert.ok(revise.includes(prompts.planIdRule(TEST_ROOT)));
-  const both = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 1, { _tag: "ExecutionEnded", stop: { _tag: "Answered" }, workReview: { revisedInRound: 1, made: [] } }, NO_STEP_CHECKS);
+  const both = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 1, { _tag: "ExecutionEnded", stop: { _tag: "Answered" }, workReview: { revisedInRound: 1, made: [], pending: [] } }, NO_STEP_CHECKS);
   assert.match(both, /user's input for this stop/);
   assert.match(both, /Work review 1 ended after cycle 1/);
+  // Issue #269, S26 (W3-R1-S19-4): the corrections pending at the review's end are named by id with their cycles.
+  const pending = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made: [], pending: [{ id: "W1-R3-1", round: 3 }] } }, NO_STEP_CHECKS);
+  assert.ok(pending.includes("The accepted corrections W1-R3-1 (first accepted in cycle 3) are to be made in this revision."), pending);
+  assert.doesNotMatch(revise, /are to be made in this revision/, "S26: no sentence where nothing is pending");
+});
+
+test("S26: every pending id and its cycle appear in the revision, and no made id in its pending sentence", () => {
+  const ids = fc.uniqueArray(fc.integer({ min: 1, max: 40 }), { maxLength: 6 });
+  fc.assert(fc.property(ids, ids, fc.integer({ min: 1, max: 9 }), (pendingNs, madeNs, cycle) => {
+    const pending = pendingNs.map((n) => ({ id: `W2-R1-P${n}`, round: cycle }));
+    const made = madeNs.map((n) => ({ id: `W2-R1-M${n}`, round: cycle }));
+    const text = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 2, { _tag: "ExecutionEnded", stop: null, workReview: { revisedInRound: 3, made, pending } }, NO_STEP_CHECKS);
+    for (const p of pending) assert.ok(text.includes(`${p.id} (first accepted in cycle ${p.round})`), text);
+    const sentence = /The accepted corrections [^.]*? are to be made in this revision\./.exec(text)?.[0] ?? "";
+    assert.equal(sentence !== "", pending.length > 0);
+    for (const m of made) assert.ok(!sentence.includes(m.id));
+  }), { numRuns: 100 });
 });
 
 // W2-R1-4: the page's help and notice texts live here, with the other texts the user reads.

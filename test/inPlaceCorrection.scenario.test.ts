@@ -372,7 +372,9 @@ test("(15) S19: A check withdrawn, B records amended, A raised again trivial: wo
   assert.ok(exists(probe.dir, "planning-2"));
   const revision = [...probe.planner.history.values()].flat().find((p) => p.includes("Correct every issue accepted in those cycles"));
   assert.ok(revision !== undefined, "planning phase 2 revises from the code review");
-  // The revision prompt names the code review's rounds, not ids: the leave line names A as pending work.
+  // S26 (W3-R1-S19-4): the revision prompt names A, pending at the review's end, as to be corrected in this revision.
+  assert.ok(revision.includes(`${A} (first accepted in cycle 4)`) && revision.includes("are to be made in this revision"), revision);
+  // The leave line names A as pending work.
   assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null }], [{ id: B as never, round: 1, scope: "records", made: 3 }])), conversation.slice(-3000));
 });
 
@@ -400,6 +402,8 @@ for (const again of [true, false]) {
     if (again) {
       assert.ok(!revision.includes("made in place"), revision);
       assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`));
+      // S26: A and W, pending at the review's end, are named as to be corrected.
+      assert.ok(revision.includes(`The accepted corrections ${A} (first accepted in cycle 3), ${W} (first accepted in cycle 3) are to be made in this revision.`), revision);
     } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
   });
 }
@@ -459,3 +463,37 @@ test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input 
   assert.equal(count(cycles[2]!), 1, "the whole-work prompt of cycle 3");
   assert.equal(count(probe.reviewer.partPrompts[2]!), 1, "the step part's prompt of cycle 3");
 });
+
+// Issue #269, S27 (W3-R1-1): a user decision for Codex's position on a correction made in place makes it pending again
+// as work, so the revision makes it; an answer for Claude Code's position keeps it named as made.
+for (const codex of [true, false]) {
+  test(`(19${codex ? "a" : "b"}) S27: A trivial made at cycle 2's end, raised again and rejected until its dispute opens, answered for ${codex ? "Codex's" : "Claude Code's"} position`, async () => {
+    const ref: { project: string } = { project: "" };
+    const A = "W1-R1-S1-1", W = "W1-R3-S1-1";
+    const reject = response(disposition(A, "trivial", "rejected"));
+    const { probe, code } = runProgram({
+      steps: [
+        { output: noQuestions, plan: "v1" },
+        response(disposition(A, "trivial")),
+        { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+        response(disposition(A, "trivial", "rejected"), disposition(W, "work")),
+        reject,
+        reject,
+        reject,
+        { output: noQuestions },
+      ],
+      reviews: reviews(14),
+      partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial"), scoped(W, "work")] }, { issues: [scoped(A, "trivial")] }, { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+      answers: [{ beside: codex ? "1" : "2" }],
+    });
+    ref.project = probe.project;
+    assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+    const revision = revisionPrompt(probe);
+    assert.ok(revision !== undefined, read(probe.dir, "conversation.md").slice(-3000));
+    if (codex) {
+      assert.ok(!revision.includes(`${A} (made at the end of cycle 2)`), revision);
+      assert.ok(revision.includes(`${A} (first accepted in cycle`) && revision.includes("are to be made in this revision"), revision);
+      assert.ok(read(probe.dir, "user-decisions.md").includes(prompts.REVIEWER_POSITION), read(probe.dir, "user-decisions.md"));
+    } else assert.ok(revision.includes(`${A} (made at the end of cycle 2)`), revision);
+  });
+}
