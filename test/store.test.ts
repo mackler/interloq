@@ -992,3 +992,63 @@ test("appendSuiteCounts appends exactly its text, and writeSuiteCounts whose ren
   assert.ok(exit._tag === "Failure");
   assert.equal(fs.readFileSync(file, "utf8"), "first\nsecond\n");
 });
+
+// Issue #269 (W7-R3-S33-1): the work review's tree leaves plan-review/ and ignorePaths out when it stages, so a
+// record git lists and cannot read (as one renamed while a code review's parts build their trees) never aborts it.
+const asRoot = process.getuid?.() === 0;
+
+test("S43: an unreadable file under plan-review/ or an ignorePaths entry aborts neither the baseline nor the change record", { skip: asRoot ? "root reads a file of mode 000" : false }, async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo, ["scratch/"]);
+  await run(store.init("task"));
+  const held = [path.join(repo, "plan-review", TEST_ROOT, "work-review-1", "review-1-whole.json.tmp-1"), path.join(repo, "scratch", "held.tmp")];
+  for (const file of held) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{}");
+    fs.chmodSync(file, 0o000);
+  }
+  try {
+    await run(store.writeBaseline());
+    write(repo, "a.txt", "x\nedited for S43\n");
+    await run(store.changeRecord(1, null));
+    const diff = changes(repo);
+    assert.match(diff, /\+edited for S43/);
+    assert.doesNotMatch(diff, /plan-review\//);
+    assert.doesNotMatch(diff, /scratch\//);
+  } finally {
+    for (const file of held) fs.chmodSync(file, 0o644);
+  }
+});
+
+test("S43: a tracked excluded file staged and edited again is removed from the tree, the real index and the file untouched", async () => {
+  const repo = tempRepo();
+  write(repo, "scratch/t.txt", "A\n");
+  git(repo, "add", "scratch/t.txt");
+  commit(repo, "t");
+  write(repo, "scratch/t.txt", "B\n");
+  git(repo, "add", "scratch/t.txt");
+  write(repo, "scratch/t.txt", "C\n");
+  const store = await storeOf(repo, ["scratch/"]);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  write(repo, "a.txt", "x\nedited for S43\n");
+  await run(store.changeRecord(1, null));
+  const diff = changes(repo);
+  assert.match(diff, /\+edited for S43/);
+  assert.doesNotMatch(diff, /scratch\//);
+  assert.equal(git(repo, "show", ":scratch/t.txt"), "B\n");
+  assert.equal(fs.readFileSync(path.join(repo, "scratch", "t.txt"), "utf8"), "C\n");
+});
+
+test("S43: non-canonical ignorePaths entries hide no change of the project", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo, ["", "."]);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  write(repo, "a.txt", "x\nedited for S43\n");
+  write(repo, "b.txt", "brand new for S43\n");
+  await run(store.changeRecord(1, null));
+  const diff = changes(repo);
+  assert.match(diff, /\+edited for S43/);
+  assert.match(diff, /\+brand new for S43/);
+});

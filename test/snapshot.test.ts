@@ -120,3 +120,67 @@ test("compareJournaled: an edit after the last program write, or of a path the p
   assert.deepEqual(compareJournaled(baseline, writes, new Map([["conversation.md", "file:b"]])), [{ kind: "removed", path: "plan.md" }]);
   assert.deepEqual(compareJournaled(baseline, [], new Map([...baseline, ["notes.md", "file:n"]])), [{ kind: "added", path: "notes.md" }]);
 });
+
+// Issue #269 (W7-R3-S33-1): the pathspecs a work-review tree stages with leave out what `excluded` selects.
+import fc from "fast-check";
+import { stagingPathspecs } from "../src/snapshot.ts";
+
+const RECORDS = ":(exclude,literal)plan-review/";
+const NON_CANONICAL = ["", ".", "./a", "/a", "a//b", "../a", "a/./b"];
+
+test("S43: stagingPathspecs gives the records directory's exclusion and one per canonical ignorePaths entry, in order", () => {
+  assert.deepEqual(stagingPathspecs([]), [".", RECORDS]);
+  assert.deepEqual(stagingPathspecs(["scratch/", ".devcontainer/claude.json", "a*b"]), [
+    ".",
+    RECORDS,
+    ":(exclude,literal)scratch",
+    ":(exclude,literal).devcontainer/claude.json",
+    ":(exclude,literal)a*b",
+  ]);
+  assert.deepEqual(stagingPathspecs(NON_CANONICAL), [".", RECORDS]);
+  assert.deepEqual(stagingPathspecs(["unused\u0000:(exclude,literal)."]), [".", RECORDS]);
+});
+
+const segment = fc.stringMatching(/^[A-Za-z0-9_*?[\]-][A-Za-z0-9_.*?[\]-]{0,5}$/).filter((s) => s !== "." && s !== "..");
+const canonical = fc.array(segment, { minLength: 1, maxLength: 3 }).map((xs) => xs.join("/"));
+const configured = fc.tuple(canonical, fc.boolean()).map(([p, slash]) => (slash ? `${p}/` : p));
+const suffix = fc.array(segment, { minLength: 1, maxLength: 3 }).map((xs) => xs.join("/"));
+const nonCanonical = fc.oneof(
+  fc.constantFrom(...NON_CANONICAL),
+  canonical.map((p) => `/${p}`),
+  canonical.map((p) => `./${p}`),
+  canonical.map((p) => `${p}//x`),
+  canonical.map((p) => `${p}/./x`),
+  canonical.map((p) => `../${p}`),
+  canonical.map((p) => `${p}\u0000x`),
+);
+
+test("S43: every exclusion stagingPathspecs gives covers what excluded selects, the records directory's descendants alone", () => {
+  fc.assert(
+    fc.property(fc.array(configured, { maxLength: 4 }), suffix, (ignorePaths, x) => {
+      const specs = stagingPathspecs(ignorePaths);
+      assert.equal(specs[0], ".");
+      assert.equal(specs.length, 2 + ignorePaths.length);
+      specs.slice(1).forEach((spec, i) => {
+        assert.ok(spec.startsWith(":(exclude,literal)"), spec);
+        const p = spec.slice(":(exclude,literal)".length);
+        if (i === 0) assert.equal(p, "plan-review/");
+        else assert.equal(excluded(p, ignorePaths), true, p);
+        const prefix = p.endsWith("/") ? p.slice(0, -1) : p;
+        assert.equal(excluded(`${prefix}/${x}`, ignorePaths), true, `${prefix}/${x}`);
+      });
+      if (!ignorePaths.some((p) => p.replace(/\/$/, "") === "plan-review")) assert.equal(excluded("plan-review", ignorePaths), false);
+    }),
+    { numRuns: 300 },
+  );
+});
+
+test("S43: stagingPathspecs gives an exclusion for exactly the canonical entries, in order", () => {
+  fc.assert(
+    fc.property(fc.array(fc.oneof(configured.map((p) => ({ p, ok: true })), nonCanonical.map((p) => ({ p, ok: false }))), { maxLength: 6 }), (entries) => {
+      const expected = entries.filter((e) => e.ok).map((e) => `:(exclude,literal)${e.p.replace(/\/$/, "")}`);
+      assert.deepEqual(stagingPathspecs(entries.map((e) => e.p)), [".", RECORDS, ...expected]);
+    }),
+    { numRuns: 300 },
+  );
+});

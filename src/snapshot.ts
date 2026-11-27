@@ -71,13 +71,32 @@ export const compareSnapshots = (before: Snapshot, after: Snapshot): readonly Ch
 export const renderChange = (change: Change): string =>
   `${change.kind.replace("_", " ")}: ${change.path}${change.from !== undefined || change.to !== undefined ? ` (${change.from ?? "?"} -> ${change.to ?? "?"})` : ""}`;
 
+/** An ignorePaths entry as the path it names, its trailing slash dropped: the one reading `excluded` and `stagingPathspecs` share. */
+const prefixOf = (p: string): string => (p.endsWith("/") ? p.slice(0, -1) : p);
+
 /** Paths the change detection does not observe: the program's own records and the configured ignorePaths. */
 export const excluded = (path: string, ignorePaths: readonly string[]): boolean =>
   path.startsWith("plan-review/") ||
   ignorePaths.some((p) => {
-    const prefix = p.endsWith("/") ? p.slice(0, -1) : p;
+    const prefix = prefixOf(p);
     return path === prefix || path.startsWith(`${prefix}/`);
   });
+
+/** An ignorePaths entry is canonical where it can name a path git lists: no NUL, and every segment non-empty and neither . nor .. */
+const canonicalPrefix = (prefix: string): boolean => prefix !== "" && !prefix.includes("\0") && prefix.split("/").every((s) => s !== "" && s !== "." && s !== "..");
+
+/**
+ * Issue #269 (W7-R3-S33-1): the pathspecs a work-review tree stages with, so that git never reads a path `excluded`
+ * selects: `.`, the records directory's contents (`plan-review/`, its trailing slash keeping a root file of that name),
+ * and each canonical ignorePaths entry, its trailing slash dropped, so the path and everything below it. `literal` keeps
+ * a glob character from being read as a pattern. An entry that is not canonical matches no path git lists, so it gets no
+ * exclusion, which git would otherwise normalize (`.`, `./a`), refuse (`../a`) or, with a NUL, split into pathspecs.
+ */
+export const stagingPathspecs = (ignorePaths: readonly string[]): readonly string[] => [
+  ".",
+  ":(exclude,literal)plan-review/",
+  ...ignorePaths.map(prefixOf).filter(canonicalPrefix).map((p) => `:(exclude,literal)${p}`),
+];
 
 /** The paths of an index listing that a work-review tree leaves out: those `excluded` selects, taken literally (plan 2.3). */
 export const excludedIndexPaths = (paths: readonly string[], ignorePaths: readonly string[]): readonly string[] => paths.filter((p) => excluded(p, ignorePaths));

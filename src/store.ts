@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, excludedIndexPaths, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, excludedIndexPaths, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -230,8 +230,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      * The tree of the working tree as the work review sees it (decision Q7): a temporary index in the git
      * directory (outside the working tree, so it can never be staged itself; P1-R2-1), started as a copy of
      * the repository's index so that tracked files matching .gitignore stay in it (P1-R1-5), then
-     * `git add -A`, then the removal of exactly the paths `excluded` selects, as literal pathspecs (P4-R1-1),
-     * then `git write-tree`. The temporary files are removed on every exit.
+     * `git add -A` with the exclusion pathspecs of `stagingPathspecs`, then the removal of exactly the paths `excluded`
+     * selects, as literal pathspecs (P4-R1-1), then `git write-tree`. The temporary files are removed on every exit.
+     *
+     * Issue #269 (W7-R3-S33-1): the excluded paths are left out when staging, so a record written or renamed under
+     * plan-review/ while the tree is built (a code review's parts build theirs at once) cannot abort `git add`; an
+     * ignorePaths entry that is not a canonical path (a NUL character included) gets no exclusion, since it matches no
+     * path. The excluded paths the copied index tracks are removed afterward, with `--force`, since their entries are the
+     * copied index's and may differ from both HEAD and the working file; only the temporary index changes.
      *
      * The hazard of two runs (issue #120): the temporary index is in the git directory, which every run in the project
      * shares, and `git add -A` there reads the whole working tree. Two runs building a tree at once could collide. With one
@@ -245,16 +251,18 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const index = yield* gitPath("index");
         const temporary = yield* gitPath(`plan-review-index-${stamp}`);
         const pathspecs = yield* gitPath(`plan-review-pathspecs-${stamp}`);
-        const cleanup = Effect.all([fs.remove(temporary, { force: true }), fs.remove(pathspecs, { force: true })]).pipe(Effect.ignore);
+        const staging = yield* gitPath(`plan-review-staging-${stamp}`);
+        const cleanup = Effect.all([fs.remove(temporary, { force: true }), fs.remove(pathspecs, { force: true }), fs.remove(staging, { force: true })]).pipe(Effect.ignore);
         const build = Effect.gen(function* () {
           if (yield* exists(index)) yield* io("copy", index, fs.copyFile(index, temporary));
           const env = { GIT_INDEX_FILE: temporary };
-          yield* git(["add", "-A", "--", "."], env);
+          yield* writeText(staging, stagingPathspecs(ignorePaths).map((p) => p + "\0").join(""));
+          yield* git(["add", "-A", `--pathspec-from-file=${staging}`, "--pathspec-file-nul"], env);
           const listed = (yield* git(["ls-files", "-z"], env)).split("\0").filter((p) => p !== "");
           const removed = excludedIndexPaths(listed, ignorePaths);
           if (removed.length > 0) {
             yield* writeText(pathspecs, removed.map((p) => p + "\0").join(""));
-            yield* git(["rm", "--cached", "-q", `--pathspec-from-file=${pathspecs}`, "--pathspec-file-nul"], { ...env, GIT_LITERAL_PATHSPECS: "1" });
+            yield* git(["rm", "--cached", "--force", "-q", `--pathspec-from-file=${pathspecs}`, "--pathspec-file-nul"], { ...env, GIT_LITERAL_PATHSPECS: "1" });
           }
           return (yield* git(["write-tree"], env)).trim();
         });
