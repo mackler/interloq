@@ -602,6 +602,28 @@ test("each call carries its own capability: a read-only call and then a records 
   assert.equal(decision(await runHook(fake.sdk.calls[1].options, "Write", { file_path: path.join(fake.dir, "notes.md") })), undefined);
 });
 
+// Issue #269: the in-place call of a code review edits the project, runs commands and commits; it may not edit the run's
+// records or ask.
+test("an inPlace planning call runs in the execution's permission mode, denies an edit of the run's records, and allows one of the project", async () => {
+  const fake = await planner([messages(init(), success({}))], [], { execPermissionMode: "acceptEdits" });
+  await run(fake.planner.planning("make the corrections", schema, "planning", "inPlace"));
+  const options = fake.sdk.calls[0].options;
+  assert.equal(options.permissionMode, "acceptEdits");
+  for (const target of [path.join(fake.dir, "plan.json"), path.join(fake.dir, "work-review-1", "in-place-2.json")]) assert.equal(decision(await runHook(options, "Write", { file_path: target })), "deny", target);
+  assert.equal(decision(await runHook(options, "Edit", { file_path: path.join(fake.project, "a.txt") })), undefined);
+});
+
+test("an inPlace planning call's permission callback denies a question and a permission request, relaying nothing", async () => {
+  const fake = await planner([messages(init(), success({}))]);
+  await run(fake.planner.planning("make the corrections", schema, "planning", "inPlace"));
+  const options = fake.sdk.calls[0].options;
+  const questions = [{ question: "A or B?", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] }];
+  assert.equal((await permission(options)("AskUserQuestion", { questions }, callContext()))?.behavior, "deny");
+  assert.equal((await permission(options)("Bash", { command: "git commit -m x" }, callContext()))?.behavior, "deny");
+  assert.deepEqual(fake.ui.asked, [], "nothing reached the user");
+  assert.equal(fake.ui.notified.filter((e) => e._tag === "QuestionPresented").length, 0);
+});
+
 // Decision support, plan step 3.5: a relayed question with options and a permission request carry the offer.
 const recordingDecider = (): { decider: DeciderShape; requests: unknown[]; explained: ContextRequest[] } => {
   const requests: unknown[] = [];

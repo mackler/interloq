@@ -2,13 +2,13 @@
 
 import type { PreparationCause } from "./preparedComments.ts";
 import type { PreparationStatus } from "./preparationSwitch.ts";
-import { pathOf, RECORDS_DIR, recordPath, type RunRoot, type SubjectId } from "./artifacts.ts";
+import { pathOf, RECORDS_DIR, recordPath, type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
 import { type GitState, type MergeRefusal, PARK_NO_VERIFY, type ParkedRecord, parkTrailerOf, rootName } from "./park.ts";
 import type { AbandonLabel, ChainEndReason, ChainEntry, ChainState, ParkNote, SkipReason } from "./chain.ts";
 import type { ChainSource } from "./chainQueue.ts";
 import type { ParkedEnding } from "./runEnding.ts";
 import type { CompletedWork, Ending, ItemReturn } from "./ending.ts";
-import { CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
+import { CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, CorrectionScope, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type InPlaceCorrectionFile, type InPlaceOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
 import type { ShownBlock } from "./pieces.ts";
 import type { ClarificationStage } from "./uiEvents.ts";
 import type { AttachedKind, PassNoun, PauseOrigin, QuestionOrigin } from "./question.ts";
@@ -16,7 +16,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
-import { type AmendmentProblem, type CollectedIssue, overriddenSelfCorrection } from "./correctionScope.ts";
+import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, overriddenSelfCorrection } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -1329,16 +1329,27 @@ const byCycle = (issues: readonly CollectedIssue[], group: (ids: string, cycle: 
     .map((r) => group(issues.filter((i) => i.round === r).map((i) => i.id).join(", "), r))
     .join("; ");
 const cycleGroups = (issues: readonly CollectedIssue[]): string => byCycle(issues, (ids, r) => `${ids} (cycle ${r})`);
+/** Issue #269: the corrections a collecting code review made in place, each with the cycle it was first accepted in. */
+const madeText = (made: readonly CollectedIssue[]): string => `The correction${made.length === 1 ? "" : "s"} of ${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}`;
 const acceptedText = (issues: readonly CollectedIssue[]): string => `accepted ${issues.length} issue${issues.length === 1 ? "" : "s"} (${byCycle(issues, (ids, r) => `${ids}, cycle ${r}`)})`;
 /**
  * Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted;
  * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing.
  */
-export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} and raised none in cycle ${round}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.`;
-/** Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended without a new plan. */
+export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[], made: readonly CollectedIssue[] = []): string =>
+  `${heading} ${acceptedText(issues)} and raised none in cycle ${round}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${made.length === 0 ? "" : ` ${madeText(made)} ${made.length === 1 ? "was" : "were"} already made in place and reviewed.`}`;
+/**
+ * Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended
+ * without a new plan; issue #269: the next cycle reviews the amendment.
+ */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and raised none in cycle ${round}; Interloq recorded the amendment and goes on without a new plan.`;
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and raised none in cycle ${round}; Claude Code amends the report, and cycle ${round + 1} reviews it.`;
+/** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session. */
+export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
+  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and raised none in cycle ${round}; Claude Code makes them in this review's session, and cycle ${round + 1} reviews them.`;
+/** Issue #269: a collecting code review whose corrections were all made in place converges without a new plan. */
+export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[]): string =>
+  `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and raised none in cycle ${round}; Interloq goes on without a new plan.`;
 /** Issue #267: records-only corrections whose rejected self-correction followed their acceptance, so no amendment records them. */
 export const correctionsWithdrawnLine = (heading: string, issues: readonly CollectedIssue[]): string =>
   `${heading}: the correction${issues.length === 1 ? "" : "s"} of ${cycleGroups(issues)} ${issues.length === 1 ? "was" : "were"} withdrawn before the amendment, so Interloq did not record ${issues.length === 1 ? "it" : "them"}.`;
@@ -1353,10 +1364,22 @@ export const workEffectReviewRule = (kind: "plan" | "work"): string => {
   return `Every issue has ${WORK_EFFECT_FIELD}: what would differ in ${work} if your position were adopted. Where something would differ, give { "kind": "differs", "difference": … }, naming the code, tests, files committed or delivered behavior that would differ; where nothing in ${work} would differ and the point concerns only what the review records, give { "kind": "none" }. A point you raise again, by its id or as a repetition under a new id, on which you and the planner both state that nothing in ${work} would differ, is not put to the user: the planner's disposition stands. So raise such a point again only where you name a difference.`;
 };
 /** Issue #183: Claude Code's rule on stating a disposition's effect on the work, in the plan's and the work's responses. */
-/** Issue #267: Codex's rule on stating where each issue's correction lands, in the code review. */
-export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: where its correction would land. Give "records" only where carrying out the correction would change nothing in the project, and only the execution's report (its summary, remaining work, checks or test-first record) would change. Give "work" otherwise, including a missing test, a check that was never run, or any file to change. Where in doubt, give "work". A correction you and the planner both state "records" is applied after this review by an amendment of the execution's report, without a new plan.`;
-/** Issue #267: Claude Code's rule on stating where each correction it accepts lands, in the code review's response. */
-export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: where the correction you accept would land. Give "records" only where carrying out the correction would change nothing in the project, and only the execution's report (its summary, remaining work, checks or test-first record) would change. Give "work" otherwise, including a missing test, a check that was never run, or any file to change. Where in doubt, give "work". It is ignored on a disposition that does not accept the issue. Your "records" must agree with the issue's for the correction to be applied by an amendment of the execution's report, without a new plan.`;
+/**
+ * Issue #269: the four kinds of a correction of the code review, stated once from the schema's literals, so that both
+ * agents read the same definitions and can agree.
+ */
+const CORRECTION_SCOPE_MEANINGS: Readonly<Record<CorrectionScope, string>> = {
+  records: "carrying out the correction changes nothing in the project and only the execution's report (its summary, remaining work, checks or test-first record)",
+  check: "a check command a step names, or its selection rule selects, was not run or its result was not reported; carrying it out runs the command as written and records its result, and nothing in the project changes",
+  trivial: "an edit in the project of a line or a few, mechanical, whose correct form the issue makes evident, that needs no decision and no test written first: a typo, a wrong name, path or number in documentation, a comment or a message no test pins, an import left unused, a doc line out of date",
+  work: "everything else: a change of what the program does that a test must specify under the test-first rule, a test to write or change that is more than a trivial edit, a documentation change that is more than a trivial edit, or anything else",
+};
+const CORRECTION_SCOPE_DEFINITIONS = CorrectionScope.literals.map((kind) => `"${kind}": ${CORRECTION_SCOPE_MEANINGS[kind]}.`).join(" ");
+const CORRECTION_SCOPE_CONSEQUENCES = `Where in doubt, give "work"; a non-trivial test or documentation change is "work". A kind other than "work" applies only where both you and the other agent state it; otherwise the correction is "work". A review whose accepted corrections are all "records", "check" or "trivial" has them made in place in this review's session, with no new plan, and reviewed in the next cycle; any accepted "work" correction returns the run to planning with all of the review's accepted corrections. The severity of an issue decides none of this.`;
+/** Issues #267 and #269: Codex's rule on stating what carrying out each issue's correction changes, in the code review. */
+export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: what carrying out its correction would change, one of four kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${CORRECTION_SCOPE_CONSEQUENCES}`;
+/** Issues #267 and #269: Claude Code's rule on stating what carrying out each correction it accepts changes, in the code review's response. */
+export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: what carrying out the correction you accept would change, one of four kinds. ${CORRECTION_SCOPE_DEFINITIONS} It is ignored on a disposition that does not accept the issue. ${CORRECTION_SCOPE_CONSEQUENCES}`;
 export const WORK_EFFECT_RESPONSE_RULE = `Every disposition has ${WORK_EFFECT_FIELD}. On a disposition that does not accept the issue in full, state what would differ in the work (for the plan, in the work the plan would produce) if Codex's position were adopted, naming the code, tests, files committed or delivered behavior, as { "kind": "differs", "difference": … }, or give { "kind": "none" } where nothing would differ. On an accepted disposition it is ignored. A disagreement on which both you and Codex state that nothing in the work would differ is not put to the user, and your disposition stands; where either of you names a difference, the user decides, and his options name that difference. State a difference only where one exists: a stated difference stops the run to ask the user.`;
 
 export function planRespondPrompt(root: RunRoot, phase: number, round: number, checks: StepChecks): string {
@@ -1393,6 +1416,8 @@ export const STEP_NOT_RECORDED = "The report could not be recorded; the program 
 /** The denial of an edit of plan.json or plan.md (issue #6, F1): the program writes both from the plan Claude Code returns. */
 export const planFilesDenied = (root: RunRoot): string => `${runDir(root)}/plan.json and ${runDir(root)}/plan.md are written by the program from the plan you return; do not edit them.`;
 /** The denial of an edit outside the run's records directory during a planning call (behavior 3; issue #120: the run's own). */
+/** Issue #269: the denial of an in-place call's edit of the run's records. */
+export const inPlaceRecordsDenied = (root: RunRoot): string => `This call may not write under ${runDir(root)}/: it edits the project, and Interloq writes the run's records.`;
 export const planningEditDenied = (root: RunRoot): string => `During a planning phase, only files under ${runDir(root)}/ may be written.`;
 /** The denial of any other tool during a planning call. */
 export const planningToolDenied = (root: RunRoot): string => `During a planning phase, only reading and writing under ${runDir(root)}/ are permitted.`;
@@ -2228,10 +2253,10 @@ export function workRespondPrompt(root: RunRoot, phase: number, round: number, c
   const requirements = requirementsText === null ? "" : `\n\nThe requirements (${runDir(root)}/${pathOf({ kind: "requirements" })}):\n${requirementsText}`;
   return `${runDir(root)}/${pathOf({ kind: "review", subject: { work: phase }, round })} contains a review of the work done in the project (the diff in ${runDir(root)}/${pathOf({ kind: "changes", phase })}).
 You cannot use any tool in this response: the task, the review, the earlier entries of this work review's log, the diff, ${requirementsText === null ? "" : "the requirements, "}the user's decisions, the report of execution phase ${phase} and the plan with its steps' statuses are below. This response runs in a Claude Code session of its own, which has not seen the planning or the execution: it has only what is below. Answer with the final structured output only.
-${respondRules(root, "a correction you and Codex both state \"records\" is applied after this review by an amendment of the execution's report, without a new plan, and every other correction is made in a later execution phase after the plan has been revised; do not modify any file")}
+${respondRules(root, "where every correction this review accepts is one you and Codex both state \"records\", \"check\" or \"trivial\", the corrections are made in place in this review's session after it, with no new plan; otherwise every correction is made in a later execution phase after the plan has been revised; do not modify any file")}
 ${WORK_EFFECT_RESPONSE_RULE}
 ${CORRECTION_SCOPE_RESPONSE_RULE}
-A correction you and Codex both state "records" is applied after this review by an amendment of the execution's report, without a new plan; every other correction, including one that a self-correction calls for, is made in a later execution phase after the plan has been revised. Neither modifies any file now; state in the rationale what the correction requires.
+Where every correction this review accepts is one you and Codex both state "records", "check" or "trivial", they are made in place in this review's session after the review, with no new plan, and reviewed in its next cycle; otherwise every correction, including one that a self-correction calls for, is made in a later execution phase after the plan has been revised. Neither modifies any file now; state in the rationale what the correction requires.
 Do not modify any file.
 
 The task:
@@ -2331,7 +2356,7 @@ export function execStopRevisionLine(label: string, status: string): string {
 const workReviewRevisedText = (root: RunRoot, phase: number, n: number): string => {
   const round = (k: number): string => `${runDir(root)}/${pathOf({ kind: "round", subject: { work: phase }, round: k })}`;
   const rounds = n === 1 ? round(1) : `${round(1)} … ${round(n)}`;
-  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken.`;
+  return `Work review ${phase} ended after cycle ${n}, at the first cycle that raised no new counted issue, at its limit of cycles, or at a user decision: its rounds are ${rounds}, its entries of phase ${phase} are in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}, and the user's decisions are the last entries of ${runDir(root)}/user-decisions.md. Correct every issue accepted in those cycles, and reconsider each issue not accepted whose rationale you now find mistaken. A correction already made in place in this review is recorded in ${runDir(root)}/${subjectDir({ work: phase })}/in-place-*.json and ${recordPath(root, { kind: "reportAmendment", phase })}; do not make it again.`;
 };
 const revisionCauseText = (root: RunRoot, phase: number, cause: RevisionCause): string => {
   switch (cause._tag) {
@@ -5468,22 +5493,14 @@ const amendmentEntryLine = (e: LogEntry, log: readonly LogEntry[]): string => {
       return `Cycle ${e.round}, the developer decided: ${e.rationale}`;
   }
 };
-export function recordsAmendmentPrompt(root: RunRoot, phase: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], outcome: ExecOutcome): string {
+/** Issue #269: every entry of each correction's id in this code review, superseded ones included, in the log's order (W1-R1-S3-1). */
+const logEntriesText = (issues: readonly CollectedIssue[], entries: readonly LogEntry[], head: (issue: CollectedIssue) => string): string =>
+  issues.map((issue) => [`- ${head(issue)}`, ...entries.filter((e) => e.id === issue.id).map((e) => `  ${amendmentEntryLine(e, entries)}`)].join("\n")).join("\n");
+/** Issues #267 and #269: an execution's report as the amendment and the in-place call are given it. */
+const executionReportText = (root: RunRoot, phase: number, outcome: ExecOutcome): string => {
   const steps = [...new Set(outcome.testFirst.map((r) => r.step))];
   const testFirst = steps.length === 0 ? NO_TEST_FIRST_REPORTED : steps.map((step) => `${step}:\n${testFirstText(outcome, step)}`).join("\n");
-  // Every entry of the id in this code review, superseded ones included, in the log's order (W1-R1-S3-1).
-  const issueText = (issue: CollectedIssue): string => {
-    const own = entries.filter((e) => e.id === issue.id);
-    return [`- ${issue.id} (first accepted in cycle ${issue.round})`, ...own.map((e) => `  ${amendmentEntryLine(e, entries)}`)].join("\n");
-  };
-  return `In code review ${phase} you accepted the corrections below, and you and Codex both stated that each changes only the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and nothing in the project. Interloq applies them by an amendment of that report, recorded beside it, without a new plan.
-You cannot use any tool and cannot modify any file in this call: the report and the corrections are below. Answer with the final structured output only.
-${RECORDS_AMENDMENT_RULE} Each text states only facts that the report, the review and its log already show, and nothing about the project changing.
-
-The corrections, each with every entry of its issue log in this code review, in order. The correction to record is the part you accepted, as any later entry qualifies it; a later cycle that rejects what Codex raised again does not withdraw the part already accepted, and ${OVERRIDDEN_SELF_CORRECTION_SENTENCE}
-${issues.map(issueText).join("\n")}
-
-The report of execution phase ${phase} (${recordPath(root, { kind: "execution", phase })}):
+  return `The report of execution phase ${phase} (${recordPath(root, { kind: "execution", phase })}):
 Status: ${outcome.status}
 Summary: ${outcome.summary}
 Remaining work: ${outcome.remainingWork === "" ? "(none)" : outcome.remainingWork}
@@ -5492,7 +5509,81 @@ The check commands it reported, per step:
 ${reportedChecksText({ outcome, plan: "" })}
 The test-first record it reported, per step:
 ${testFirst}`;
+};
+export function recordsAmendmentPrompt(root: RunRoot, phase: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], outcome: ExecOutcome): string {
+  return `In code review ${phase} you accepted the corrections below, and you and Codex both stated that each changes only the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and nothing in the project. Interloq applies them by an amendment of that report, recorded beside it, without a new plan.
+You cannot use any tool and cannot modify any file in this call: the report and the corrections are below. Answer with the final structured output only.
+${RECORDS_AMENDMENT_RULE} Each text states only facts that the report, the review and its log already show, and nothing about the project changing.
+
+The corrections, each with every entry of its issue log in this code review, in order. The correction to record is the part you accepted, as any later entry qualifies it; a later cycle that rejects what Codex raised again does not withdraw the part already accepted, and ${OVERRIDDEN_SELF_CORRECTION_SENTENCE}
+${logEntriesText(issues, entries, (issue) => `${issue.id} (first accepted in cycle ${issue.round})`)}
+
+${executionReportText(root, phase, outcome)}`;
 }
+export type InPlaceProblemKind = InPlaceProblem["kind"];
+/** Issue #269: one problem of a reply of the call that makes a code review's corrections in place. */
+export function inPlaceProblemText(problem: InPlaceProblem): string {
+  switch (problem.kind) {
+    case "missing":
+      return `the correction ${problem.id} has no entry in corrections`;
+    case "unknown":
+      return `corrections has an entry for ${problem.id}, which is not a correction this call is for`;
+    case "duplicate":
+      return `corrections has more than one entry for ${problem.id}`;
+    case "wrongKind":
+      return `the outcome of ${problem.id} is neither its kind nor "notMade"`;
+    case "blank":
+      return `the outcome of ${problem.id} has a blank field`;
+  }
+}
+/** Issue #269: the halt's text of an in-place reply refused twice. */
+export const inPlaceCorrectionInvalidText = (problems: readonly InPlaceProblem[]): string => `the corrections made in place are invalid: ${problems.map(inPlaceProblemText).join("; ")}`;
+/** Issue #269: what an in-place reply must hold, shared by its prompt and its repair prompt, which inPlaceValidation checks. */
+export const IN_PLACE_RULE = `Return in corrections exactly one entry for each correction listed below, with its id and its outcome: for a "records" correction { "kind": "records", "text": … }, what to add to or correct in the execution's report; for a "check" correction { "kind": "check", "command": …, "passed": …, "result": … }, the command as you ran it, whether it passed, and what it reported (its counts where its runner gave them, otherwise the failure's lines); for a "trivial" correction { "kind": "trivial", "change": …, "commit": … }, what you edited and the hash of the commit that holds it; and for a correction that turned out to need more than its kind allows, or that you could not carry out, { "kind": "notMade", "reason": … }. Give no entry for any other id, no other kind, and no blank field.`;
+/** Issue #269: the repair turn of an in-place reply refused for its problems. */
+export const inPlaceRepairPrompt = (problems: readonly InPlaceProblem[]): string => validationRepairPrompt(problems.map(inPlaceProblemText), [IN_PLACE_RULE]);
+/**
+ * Issue #269: the call that makes a code review's records, check and trivial corrections in place, in the review's own
+ * session, which may edit the project, run commands and commit, and may not ask.
+ */
+export function inPlaceCorrectionPrompt(root: RunRoot, phase: number, round: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], report: ExecOutcome, checks: StepChecks): string {
+  return `In code review ${phase} you accepted the corrections below, and you and Codex both stated the kind of each. None needs a new plan: make them now, in this session, and cycle ${round + 1} of the review reviews what you did.
+- "records": give the text to add to or correct in the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and edit no file; Interloq records it beside the report.
+- "check": run the command as written, in the foreground (one command runs for at most ${COMMAND_CEILING_MS / 60_000} minutes), and report whether it passed and its result. Change nothing in the project, and never fix a failure: the next cycle reviews it.
+- "trivial": make the edit; run the checks its changed files touch, under the rule below; commit it as the project's own instructions direct; report the change and the commit's hash.
+- A correction that turns out to need more than its kind allows, or that you cannot carry out: report "notMade" with the reason, and change nothing for it.
+Ask no question: this call may not ask. Before making a correction, look at git status and git log, so that a correction already made, by an earlier attempt of this call, is not made twice. Edit nothing under ${runDir(root)}, and neither ${recordPath(root, { kind: "planFile" })} nor ${recordPath(root, { kind: "plan" })}.
+${planStepCheckRule(checks)}
+${IN_PLACE_RULE}
+
+The corrections, each with its kind and every entry of its issue log in this code review, in order; ${OVERRIDDEN_SELF_CORRECTION_SENTENCE}
+${logEntriesText(issues, entries, (issue) => `${issue.id} (${issue.scope}, first accepted in cycle ${issue.round})`)}
+
+${executionReportText(root, phase, report)}`;
+}
+/** Issue #269: one outcome of a batch, as the next cycle's review is told it. */
+const inPlaceOutcomeText = (outcome: InPlaceOutcome): string => {
+  switch (outcome.kind) {
+    case "records":
+      return `the report amended: ${outcome.text}`;
+    case "check":
+      return `${codeSpan(outcome.command)} ${outcome.passed ? "passed" : "failed"}: ${outcome.result}`;
+    case "trivial":
+      return `edited in commit ${outcome.commit}: ${outcome.change}`;
+    case "notMade":
+      return `not made: ${outcome.reason}`;
+  }
+};
+/** Issue #269: the heading of a batch of corrections made in place in conversation.md. */
+export const IN_PLACE_HEADING = "Corrections made in place";
+/** Issue #269: a batch in conversation.md, each correction's id with its cycle, its kind and its outcome. */
+export const inPlaceCorrectionsMarkdown = (corrections: readonly Readonly<{ id: string; round: number; outcome: InPlaceOutcome }>[]): string =>
+  `**${IN_PLACE_HEADING}:**\n\n${corrections.map((c) => `- **[${c.id}]** (cycle ${c.round}, ${c.outcome.kind}) ${inPlaceOutcomeText(c.outcome)}`).join("\n")}\n\n`;
+/** Issue #269: the batch made at the previous cycle's end, given to every part of the next cycle's review. */
+export const inPlaceReviewText = (record: InPlaceCorrectionFile, root: RunRoot): string =>
+  `At the end of cycle ${record.round}, Claude Code made these accepted corrections in place, recorded in ${runDir(root)}/${subjectDir({ work: record.phase })}/in-place-${record.round}.json:
+${record.corrections.map((c) => `- ${c.id} (first accepted in cycle ${c.round}): ${inPlaceOutcomeText(c.outcome)}`).join("\n")}
+The trivial edits are in changes.diff: review them as any change. The amendments of the report are in ${recordPath(root, { kind: "reportAmendment", phase: record.phase })}. Raise a check that failed, a correction reported not made, or an amendment that does not correct what its issue asked, as an issue under these rules.`;
 export const findingsRepairPrompt = (problems: readonly FindingProblem[]): string => validationRepairPrompt(problems.map(findingProblemText), [FINDINGS_RULES]);
 /** Issue #47: what became of one accepted finding of the requirements review, said and written. */
 export function requirementsFindingLine(finding: ClarificationFinding | WrittenFinding): string {

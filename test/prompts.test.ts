@@ -100,6 +100,9 @@ test("the revision prompt after an execution phase names the stop and the work r
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/round-3\.json/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/round-1\.json/, "issue #252: every round of the collecting review");
   assert.match(revise, /Correct every issue accepted in those cycles/);
+  // Issue #269: a correction made in place is not made again.
+  assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-2\/in-place-\*\.json/);
+  assert.match(revise, /plan-review\/runs\/[^/\s]+\/execution-2\/report-amendment\.json/);
   assert.match(revise, /plan-review\/runs\/[^/\s]+\/work-review-log\.json/);
   assert.ok(revise.includes(prompts.planIdRule(TEST_ROOT)));
   const both = prompts.revisePlanAfterExecutionPrompt(TEST_ROOT, "t", false, 1, { _tag: "ExecutionEnded", stop: { _tag: "Answered" }, workReview: { revisedInRound: 1 } }, NO_STEP_CHECKS);

@@ -7,7 +7,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createHash } from "node:crypto";
 import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
 import { describe, FileSystemError, GitError } from "./errors.ts";
-import { ExecOutcome, WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
+import { ExecOutcome, InPlaceCorrectionFile, ReportAmendmentFile, WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
 import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
@@ -157,6 +157,12 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
               : { kind: "reviewPart", subject, round, part: kind.reviewPart };
     /** One record of the catalog, as JSON. */
     const saveRecord = (artifact: Artifact, value: unknown) => writeJson(at(artifact), value);
+    /** Issue #269: a record decoded by its schema, none where the file does not exist; an undecodable one is a StoreError. */
+    const loadRecord = <A>(file: string, schema: Schema.Codec<A, unknown>) =>
+      Effect.gen(function* () {
+        if (!(yield* exists(file))) return Option.none<A>();
+        return Option.some(yield* Effect.fromResult(decodeText(file, schema, yield* readText(file))));
+      });
     /** The entries of a log file; none when it does not exist. */
     const readLogFile = (subject: SubjectId): Effect.Effect<readonly LogEntry[], StoreError> => {
       const file = at({ kind: "log", subject });
@@ -502,7 +508,15 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const file = at({ kind: "execution", phase });
         return readText(file).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(file, ExecOutcome, text))));
       },
-      saveReportAmendment: (phase, file) => saveRecord({ kind: "reportAmendment", phase }, file),
+      appendReportAmendment: (phase, amendments) =>
+        Effect.gen(function* () {
+          const before = yield* loadRecord(at({ kind: "reportAmendment", phase }), ReportAmendmentFile);
+          const kept = Option.isSome(before) ? before.value.amendments : [];
+          yield* saveRecord({ kind: "reportAmendment", phase }, { version: VERSION, phase, review: phase, amendments: [...kept, ...amendments] });
+        }),
+      loadReportAmendment: (phase) => loadRecord(at({ kind: "reportAmendment", phase }), ReportAmendmentFile),
+      saveInPlaceCorrection: (phase, file) => saveRecord({ kind: "inPlaceCorrection", phase, round: file.round }, file),
+      loadInPlaceCorrection: (phase, round) => loadRecord(at({ kind: "inPlaceCorrection", phase, round }), InPlaceCorrectionFile),
       saveQuestions: (task, list) => saveRecord({ kind: "questions" }, questionsFile(task, list)),
       // The readers accept the version-1 files of earlier runs as well (Q5's follow-up).
       loadQuestions: () => readText(questions).pipe(Effect.flatMap((text) => Effect.fromResult(readQuestions(questions, text)))),

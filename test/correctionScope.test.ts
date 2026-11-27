@@ -1,21 +1,21 @@
 // Issue #267: the one statement of when an accepted correction of the code review changes only the run's records.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { recordsOnly } from "../src/correctionScope.ts";
+import { agreedScope, inPlaceProblems } from "../src/correctionScope.ts";
 import { dispositionWith, issueWith } from "./correctionScopeFixtures.ts";
 
 test("an accepted or partly accepted correction both agents state records is records-only", () => {
-  assert.equal(recordsOnly(issueWith("records"), dispositionWith("accepted", "records")), true);
-  assert.equal(recordsOnly(issueWith("records"), dispositionWith("partially_accepted", "records")), true);
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("accepted", "records")) === "records", true);
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("partially_accepted", "records")) === "records", true);
 });
 
 test("a disagreement, an omitted scope, a missing issue or a rejection is not records-only", () => {
-  assert.equal(recordsOnly(issueWith("records"), dispositionWith("accepted", "work")), false);
-  assert.equal(recordsOnly(issueWith("work"), dispositionWith("accepted", "records")), false);
-  assert.equal(recordsOnly(issueWith(null), dispositionWith("accepted", "records")), false);
-  assert.equal(recordsOnly(issueWith("records"), dispositionWith("accepted", null)), false);
-  assert.equal(recordsOnly(undefined, dispositionWith("accepted", "records")), false);
-  assert.equal(recordsOnly(issueWith("records"), dispositionWith("rejected", "records")), false);
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("accepted", "work")) === "records", false);
+  assert.equal(agreedScope(issueWith("work"), dispositionWith("accepted", "records")) === "records", false);
+  assert.equal(agreedScope(issueWith(null), dispositionWith("accepted", "records")) === "records", false);
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("accepted", null)) === "records", false);
+  assert.equal(agreedScope(undefined, dispositionWith("accepted", "records")) === "records", false);
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("rejected", "records")) === "records", false);
 });
 
 // Issue #267, S9 (W1-R1-1): which collected records-only corrections are amended, over logs appendRound wrote.
@@ -24,8 +24,8 @@ import type { CollectedIssue } from "../src/correctionScope.ts";
 import type { IssueId } from "../src/round.ts";
 import { logOf } from "./correctionScopeFixtures.ts";
 
-const A: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records" };
-const B: CollectedIssue = { id: "B" as IssueId, round: 1, scope: "records" };
+const A: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null };
+const B: CollectedIssue = { id: "B" as IssueId, round: 1, scope: "records", made: null };
 
 test("amendableAfter keeps an id accepted and then raised again and rejected", () => {
   assert.deepEqual(amendableAfter([A], logOf([{ issues: [["A", "partially_accepted"]] }, { issues: [["A", "rejected"]] }]), 1), { amend: [A], withdrawn: [] });
@@ -45,4 +45,46 @@ test("amendableAfter keeps an id accepted again after a withdrawal, and a user d
 test("amendableAfter ignores a rejected self-correction in a round that also reviews the id", () => {
   const log = logOf([{ issues: [["A", "partially_accepted"]] }, { issues: [["A", "rejected"]], selfs: [["A", "rejected"]] }]);
   assert.deepEqual(amendableAfter([A], log, 1), { amend: [A], withdrawn: [] });
+});
+
+// Issue #269: the code review's correction_scope has four kinds.
+import { Exit, Schema } from "effect";
+import * as Sch from "../src/schema.ts";
+import { issue } from "./helpers.ts";
+
+for (const scope of ["check", "trivial"] as const) {
+  test(`a code review's issue and disposition stating ${scope} decode`, () => {
+    const decodedIssue = Schema.decodeUnknownExit(Sch.WorkIssue)({ ...issue("A"), [Sch.CORRECTION_SCOPE_FIELD]: scope });
+    assert.ok(Exit.isSuccess(decodedIssue), String(decodedIssue));
+    const disposition = { id: "A", action: "accepted", rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "m", resolution: null, task_dispute: false, work_effect: { kind: "none" }, [Sch.CORRECTION_SCOPE_FIELD]: scope };
+    const decoded = Schema.decodeUnknownExit(Sch.WorkDisposition)(disposition);
+    assert.ok(Exit.isSuccess(decoded), String(decoded));
+  });
+}
+
+// Issue #269: agreedScope for every kind, and the problems of an in-place reply.
+test("both agents stating check on an accepted issue agree on check; differing kinds or a rejection are work", () => {
+  assert.equal(agreedScope(issueWith("check"), dispositionWith("accepted", "check")), "check");
+  assert.equal(agreedScope(issueWith("trivial"), dispositionWith("partially_accepted", "trivial")), "trivial");
+  assert.equal(agreedScope(issueWith("trivial"), dispositionWith("accepted", "check")), "work");
+  assert.equal(agreedScope(issueWith("records"), dispositionWith("rejected", "records")), "work");
+});
+
+test("inPlaceProblems reports each kind, by kind and then by id", () => {
+  const issues: CollectedIssue[] = [
+    { id: "A" as IssueId, round: 1, scope: "check", made: null },
+    { id: "B" as IssueId, round: 1, scope: "trivial", made: null },
+    { id: "C" as IssueId, round: 1, scope: "records", made: null },
+    { id: "D" as IssueId, round: 1, scope: "records", made: null },
+  ];
+  const got = inPlaceProblems(issues, [
+    { id: "A", outcome: { kind: "trivial", change: "x", commit: "abc" } },
+    { id: "B", outcome: { kind: "trivial", change: " ", commit: "abc" } },
+    { id: "C", outcome: { kind: "notMade", reason: "r" } },
+    { id: "C", outcome: { kind: "records", text: "t" } },
+    { id: "E", outcome: { kind: "records", text: "t" } },
+  ]);
+  assert.deepEqual(got, [{ kind: "missing", id: "D" }, { kind: "unknown", id: "E" }, { kind: "duplicate", id: "C" }, { kind: "wrongKind", id: "A" }, { kind: "blank", id: "B" }]);
+  assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: false, result: "" } }]), [{ kind: "blank", id: "A" }]);
+  assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: true, result: "ok" } }]), []);
 });

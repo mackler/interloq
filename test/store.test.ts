@@ -891,7 +891,7 @@ const recordingPlatform = (calls: { op: "write" | "rename"; from: string; to: st
   return Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(recording, NodePath.layer));
 };
 
-test("saveReportAmendment, issue #267: writes execution-<k>/report-amendment.json through a temporary name and leaves result.json byte for byte", async () => {
+test("appendReportAmendment, issue #267: writes execution-<k>/report-amendment.json through a temporary name and leaves result.json byte for byte", async () => {
   const repo = tempRepo();
   const calls: { op: "write" | "rename"; from: string; to: string }[] = [];
   const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(recordingPlatform(calls))));
@@ -901,7 +901,7 @@ test("saveReportAmendment, issue #267: writes execution-<k>/report-amendment.jso
   const before = fs.readFileSync(result);
   const file = { version: 2 as const, phase: 1, review: 1, amendments: [{ id: "W1-R1-S1-1", round: 1, text: "The name after selection was not recorded." }] };
   const mark = await run(store.journalMark);
-  await run(store.saveReportAmendment(1, file));
+  await run(store.appendReportAmendment(1, file.amendments));
   const written = path.join(repo, "plan-review", TEST_ROOT, "execution-1/report-amendment.json");
   assert.ok(fs.existsSync(written), "execution-1/report-amendment.json exists");
   assert.deepEqual(Schema.decodeUnknownSync(S.ReportAmendmentFile)(json(repo, "execution-1/report-amendment.json")), file);
@@ -915,6 +915,28 @@ test("saveReportAmendment, issue #267: writes execution-<k>/report-amendment.jso
   assert.equal(renamed.length, 1, "one rename onto report-amendment.json");
   assert.notEqual(renamed[0]!.from, written);
   assert.ok(calls.some((c) => c.op === "write" && c.to === renamed[0]!.from), "the content is written to the temporary name first");
+});
+
+// Issue #269: every batch of a code review has its record by the cycle it was made at, and the report's amendments are appended.
+test("in-place records read back by their cycle; successive amendments append to one file; both journaled", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  const record = (round: number): S.InPlaceCorrectionFile => ({ version: 2, phase: 1, round, corrections: [{ id: `W1-R1-${round}`, round: 1, outcome: { kind: "check", command: "npm test", passed: true, result: "ok" } }] });
+  const mark = await run(store.journalMark);
+  await run(store.saveInPlaceCorrection(1, record(2)));
+  await run(store.saveInPlaceCorrection(1, record(4)));
+  assert.deepEqual(await run(store.loadInPlaceCorrection(1, 2)), Option.some(record(2)));
+  assert.deepEqual(await run(store.loadInPlaceCorrection(1, 4)), Option.some(record(4)));
+  assert.deepEqual(await run(store.loadInPlaceCorrection(1, 3)), Option.none());
+  assert.deepEqual(await run(store.loadReportAmendment(1)), Option.none());
+  const first = [{ id: "A", round: 1, text: "first" }];
+  const second = [{ id: "B", round: 3, text: "second" }];
+  await run(store.appendReportAmendment(1, first));
+  await run(store.appendReportAmendment(1, second));
+  assert.deepEqual(await run(store.loadReportAmendment(1)), Option.some({ version: 2 as const, phase: 1, review: 1, amendments: [...first, ...second] }));
+  const own = (await run(store.ownWritesSince(mark))).map((w) => w.path);
+  for (const file of ["work-review-1/in-place-2.json", "work-review-1/in-place-4.json", "execution-1/report-amendment.json"]) assert.ok(own.includes(file), `${file} journaled: ${own.join(", ")}`);
 });
 
 // Issue #267, S10 (W1-R1-S3-2): the amendment call reads the report as execution-<k>/result.json holds it.

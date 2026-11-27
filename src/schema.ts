@@ -104,11 +104,13 @@ export const EffectDisposition = Schema.Struct({ ...Disposition.fields, [WORK_EF
  */
 export const CORRECTION_SCOPE_FIELD = "correction_scope";
 /**
- * Where a correction of the code review lands (issue #267): `work`, the project (code, tests, documentation, the commit),
- * or `records`, only the run's records of the execution (its report's summary, remaining work, checks or test-first
- * record). recordsOnly of src/correctionScope.ts requires both agents to state `records`.
+ * What carrying out an accepted correction of the code review changes (issues #267 and #269): `records`, only the
+ * execution's report; `check`, a check command a step names, or its selection rule selects, was not run or its result
+ * was not reported, so carrying it out runs the command and records the result, and nothing in the project changes;
+ * `trivial`, an edit in the project of a line or a few, mechanical, that needs no test written first; `work`, everything
+ * else. A kind other than `work` stands only where both agents state it (agreedScope of src/correctionScope.ts).
  */
-export const CorrectionScope = Schema.Literals(["work", "records"]);
+export const CorrectionScope = Schema.Literals(["work", "records", "check", "trivial"]);
 export type CorrectionScope = typeof CorrectionScope.Type;
 /** An issue of the code review (issue #267): the effect issue with Codex's statement of where its correction lands. */
 export const WorkIssue = Schema.Struct({ ...EffectIssue.fields, [CORRECTION_SCOPE_FIELD]: CorrectionScope });
@@ -126,6 +128,28 @@ export type RecordsAmendment = typeof RecordsAmendment.Type;
 /** Issue #267: execution-<k>/report-amendment.json, the amendment of execution k's report by code review k, each with its cycle. */
 export const ReportAmendmentFile = Schema.Struct({ version: Schema.Literal(2), phase: Schema.Int, review: Schema.Int, amendments: Schema.Array(Schema.Struct({ id: Schema.String, round: Schema.Int, text: Schema.String })) });
 export type ReportAmendmentFile = typeof ReportAmendmentFile.Type;
+/**
+ * Issue #269: what Claude Code did with one correction of a code review made in place: the report's text (`records`), a
+ * check command run with whether it passed and what it reported (`check`), a trivial edit with its commit (`trivial`), or
+ * `notMade`, a correction not what its kind said or that could not be carried out. Plain strings and booleans, as
+ * Codex's strict mode wants; inPlaceValidation of src/subjects.ts refuses a blank field.
+ */
+export const InPlaceOutcome = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("records"), text: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("check"), command: Schema.String, passed: Schema.Boolean, result: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("trivial"), change: Schema.String, commit: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("notMade"), reason: Schema.String }),
+]);
+export type InPlaceOutcome = typeof InPlaceOutcome.Type;
+/** Issue #269: the reply of the call that makes a code review's corrections in place, one outcome per correction. */
+export const InPlaceCorrection = Schema.Struct({ corrections: Schema.Array(Schema.Struct({ id: Schema.String, outcome: InPlaceOutcome })) });
+export type InPlaceCorrection = typeof InPlaceCorrection.Type;
+/**
+ * Issue #269: work-review-<k>/in-place-<n>.json, the batch of corrections code review k made in place at the end of cycle
+ * n (`round`), each with the cycle of its first acceptance.
+ */
+export const InPlaceCorrectionFile = Schema.Struct({ version: Schema.Literal(2), phase: Schema.Int, round: Schema.Int, corrections: Schema.Array(Schema.Struct({ id: Schema.String, round: Schema.Int, outcome: InPlaceOutcome })) });
+export type InPlaceCorrectionFile = typeof InPlaceCorrectionFile.Type;
 /** A text with a character other than whitespace: the difference of a stated effect (issue #183). */
 export const EffectText = Schema.String.check(Schema.isPattern(/\S/u)).pipe(Schema.brand("EffectText"));
 export type EffectText = typeof EffectText.Type;

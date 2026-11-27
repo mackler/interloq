@@ -27,7 +27,7 @@ const WorkEffect = Schema.Union([Schema.Struct({ kind: Schema.Literal("none") })
 const EffectIssue = Schema.Struct({ ...Issue.fields, work_effect: WorkEffect });
 const EffectDisposition = Schema.Struct({ ...Disposition.fields, work_effect: WorkEffect });
 // Issue #267: the code review's issues and dispositions state where an accepted correction lands.
-const CorrectionScope = Schema.Literals(["work", "records"]);
+const CorrectionScope = Schema.Literals(["work", "records", "check", "trivial"]);
 const WorkIssue = Schema.Struct({ ...EffectIssue.fields, correction_scope: CorrectionScope });
 const WorkDisposition = Schema.Struct({ ...EffectDisposition.fields, correction_scope: CorrectionScope });
 const SelfCorrection = Schema.Struct({ id: Str, new_action: Schema.Literals(["accepted", "rejected", "plan_error"]), explanation: Str, concern: Str, remedy: Str, resolution: Resolution });
@@ -103,6 +103,18 @@ export const protoSchemas: Record<string, Schema.Top> = {
   workResponse: Schema.Struct({ ...effectFields, dispositions: Schema.Array(WorkDisposition) }),
   // Issue #267: the amendment of an execution's report by a records-only correction of the code review.
   recordsAmendment: Schema.Struct({ amendments: Schema.Array(Schema.Struct({ id: Str, text: Str })) }),
+  // Issue #269: the corrections of a code review made in place, one outcome per correction.
+  inPlaceCorrection: Schema.Struct({
+    corrections: Schema.Array(Schema.Struct({
+      id: Str,
+      outcome: Schema.Union([
+        Schema.Struct({ kind: Schema.Literal("records"), text: Str }),
+        Schema.Struct({ kind: Schema.Literal("check"), command: Str, passed: Schema.Boolean, result: Str }),
+        Schema.Struct({ kind: Schema.Literal("trivial"), change: Str, commit: Str }),
+        Schema.Struct({ kind: Schema.Literal("notMade"), reason: Str }),
+      ]),
+    })),
+  }),
   plannerResponse: Schema.Struct(plannerFields),
   planWrite: Schema.Struct({ questions_for_user: Schema.Array(UserQuestion) }),
   execReport: Schema.Struct({ status: Schema.Literals(["finished", "continuing", "needs_input", "blocked", "not_refined"]), summary: Str, question: Str, remaining_work: Str, checks: Schema.Array(Schema.Struct({ step: Str, command: Str, seconds: Schema.Finite, selection: Schema.Boolean, counts: Schema.NullOr(Schema.Struct({ passed: Schema.Int, failed: Schema.Int, skipped: Schema.Int })) })), test_first: Schema.Array(Schema.Struct({ step: Str, tests: Schema.Array(Schema.Struct({ test: Str, observed: Str })), refactor: Str })), missing: Str }),

@@ -11,7 +11,7 @@ import * as S from "../src/schema.ts";
 import { Decider, REVIEW_PURPOSE, RunConfig, RunKind, Store, type StoreShape, Ui } from "../src/services.ts";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
-import { tempRepo } from "./helpers.ts";
+import { type PlanningStep, tempRepo } from "./helpers.ts";
 
 const store = async (): Promise<StoreShape> => {
   const s = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
@@ -346,4 +346,24 @@ test("a work-review dispute answered with the context call's own planner label s
   const { piecesText } = await import("../src/pieces.ts");
   const asked = probe.ui.notified.flatMap((e) => (e._tag === "QuestionPresented" && e.question.origin.kind === "pause" ? [e.question] : []));
   assert.equal(piecesText(asked[0].options[1].label), leave);
+});
+
+// Issue #269: the in-place call of a code review is meant to change the project, so it takes no project snapshot; the
+// records guard stays, and a records call still halts on a change of the project.
+const guardedCall = async (capability: "inPlace" | "records", step: PlanningStep) => {
+  const repo = tempRepo();
+  const s = await Effect.runPromise(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
+  await Effect.runPromise(s.init("task"));
+  const planner = new ScriptedPlanner(pathsOf(repo), [{ ...step, output: { questions_for_user: [] } }], []);
+  const layer = Layer.mergeAll(Layer.succeed(Store, s), Layer.succeed(Planner, planner), Layer.succeed(Decider, noDecider), Layer.succeed(Ui, new ScriptedUi([])), Layer.succeed(RunConfig, S.defaultConfig), Layer.succeed(RunKind, { mode: "implementation" }));
+  return Effect.runPromise(Effect.result(planningCall("make the corrections", S.PlanWriteResult, "planning", capability).pipe(Effect.provide(layer))));
+};
+
+test("an inPlace planning call that changes the project does not halt; one that edits a guarded record halts with RecordsChanged; a records call that changes the project halts with ProjectChanged", async () => {
+  const touched = await guardedCall("inPlace", { touchProject: true });
+  assert.ok(Result.isSuccess(touched), String(Result.isFailure(touched) ? touched.failure._tag : ""));
+  const recorded = await guardedCall("inPlace", { editRecord: { file: "plan.json", content: "{}" } });
+  assert.ok(Result.isFailure(recorded) && recorded.failure._tag === "RecordsChanged", JSON.stringify(recorded));
+  const records = await guardedCall("records", { touchProject: true });
+  assert.ok(Result.isFailure(records) && records.failure._tag === "ProjectChanged", JSON.stringify(records));
 });

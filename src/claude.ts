@@ -108,6 +108,9 @@ const denyAllButReading: HookCallback = async (input) => {
 const readProjectPermission: CanUseTool = async () => deny(READ_PROJECT_REASON);
 /** The permission callback of a read-only call: nothing is permitted, and a question is not relayed. */
 const readOnlyPermission: CanUseTool = async () => deny(READ_ONLY_REASON);
+/** Issue #269: an in-place call may not ask; what reaches its permission callback, a question included, is denied. */
+const IN_PLACE_REASON = "This call may not ask; report a correction you cannot make as notMade.";
+const inPlacePermission: CanUseTool = async () => deny(IN_PLACE_REASON);
 
 /** The Planner service over the SDK, Ui, Store and RunConfig services. */
 /**
@@ -225,6 +228,27 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
         permissionDecisionReason: prompts.planningEditDenied(store.root),
       },
     };
+  };
+
+  /** Issue #269: an in-place call edits the project, never the run's own records, plan.json and plan.md among them. */
+  const denyRecordsEdits: HookCallback = async (input) => {
+    const pre = input as PreToolUseHookInput;
+    const named = decodeToolTarget(pre.tool_input);
+    if (named === null || !(await underRecords(named))) return {};
+    return { hookSpecificOutput: { hookEventName: pre.hook_event_name, permissionDecision: "deny", permissionDecisionReason: prompts.inPlaceRecordsDenied(store.root) } };
+  };
+  /** The permission mode, hooks and permission callback of a planning call, by its capability (an exhaustive switch). */
+  const planningGuards = (capability: PlanningCapability, decider: DeciderShape): Readonly<{ permissionMode: Options["permissionMode"]; hooks: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]>; permission: (inCallback: InCallback) => CanUseTool }> => {
+    switch (capability) {
+      case "readOnly":
+        return { permissionMode: "default", hooks: [{ hooks: [denyAllButOutput] }], permission: () => readOnlyPermission };
+      case "readProject":
+        return { permissionMode: "default", hooks: [{ hooks: [denyAllButReading] }], permission: () => readProjectPermission };
+      case "records":
+        return { permissionMode: "default", hooks: [{ matcher: EDIT_TOOLS.join("|"), hooks: [restrictEdits] }], permission: planningPermission(decider) };
+      case "inPlace":
+        return { permissionMode: config.execPermissionMode, hooks: [{ matcher: EDIT_TOOLS.join("|"), hooks: [denyRecordsEdits] }], permission: () => inPlacePermission };
+    }
   };
 
   // Execution: after Claude Code has asked the user a question, deny every further tool call, so
@@ -540,18 +564,14 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
   const plannerOver = (session: Ref.Ref<string | null>): PlannerShape => ({
     planning: (prompt, schema, purpose = "planning", capability: PlanningCapability = "records") =>
       Effect.gen(function* () {
-        const decider = yield* Decider;
+        const guards = planningGuards(capability, yield* Decider);
         const outcome = yield* call(
           session,
           prompt,
           purpose,
           purpose === "clarification" ? "tools" : "none",
-          {
-            permissionMode: "default",
-            outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) },
-            hooks: { PreToolUse: capability === "readOnly" ? [{ hooks: [denyAllButOutput] }] : capability === "readProject" ? [{ hooks: [denyAllButReading] }] : [{ matcher: EDIT_TOOLS.join("|"), hooks: [restrictEdits] }] },
-          },
-          capability === "readOnly" ? () => readOnlyPermission : capability === "readProject" ? () => readProjectPermission : planningPermission(decider),
+          { permissionMode: guards.permissionMode, outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) }, hooks: { PreToolUse: guards.hooks } },
+          guards.permission,
         );
         if (outcome.error !== null) return yield* Effect.fail(callFailure(outcome.error, outcome.failure));
         return { output: outcome.structured, costUsd: outcome.costUsd };

@@ -68,6 +68,17 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    * but the work (a subject that never collects).
    */
   amendRecords: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<void, RunError, Services>) | null;
+  /**
+   * Issue #269: at the end of a collecting review whose pending corrections are all records, checks or trivial edits and
+   * not all records, the call that makes them in place in the review's own session, with the cycle the batch is made
+   * at; each correction made or not made. Null for every subject but the work.
+   */
+  correctInPlace: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<readonly Readonly<{ id: string; made: boolean }>[], RunError, Services>) | null;
+  /**
+   * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: the batch
+   * of corrections made in place at the previous cycle's end; null where there is none, and for every subject but the work.
+   */
+  reviewNote: ((round: number) => Effect.Effect<string | null, RunError, Services>) | null;
   /** After the response of a round, an amendment that requires the user (the requirements); null otherwise. */
   amend: ((review: Review, response: R, round: number) => Effect.Effect<void, RunError, Services>) | null;
   /** Text of the "p" choice at the round limit; null: no such choice (the work review, Q13). */
@@ -125,11 +136,11 @@ const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], numbe
  * appended. New ids are unique across the parts by then (the collision repair turn).
  */
 /**
- * Issue #267: the scope of a logged id raised by two parts, `records` only where both state it; nothing where the issues
- * carry no scope (every review but the code review's).
+ * Issues #267 and #269: the kind of a logged id raised by two parts, their common kind, and `work` where they differ;
+ * nothing where the issues carry no kind (every review but the code review's).
  */
 const mergedScope = (kept: Review["issues"][number], next: Review["issues"][number]): Partial<S.WorkIssue> =>
-  isWorkIssue(kept) && isWorkIssue(next) ? { [S.CORRECTION_SCOPE_FIELD]: kept[S.CORRECTION_SCOPE_FIELD] === "records" && next[S.CORRECTION_SCOPE_FIELD] === "records" ? "records" : "work" } : {};
+  isWorkIssue(kept) && isWorkIssue(next) ? { [S.CORRECTION_SCOPE_FIELD]: kept[S.CORRECTION_SCOPE_FIELD] === next[S.CORRECTION_SCOPE_FIELD] ? kept[S.CORRECTION_SCOPE_FIELD] : "work" } : {};
 export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, parts: readonly Readonly<{ key: string; review: T }>[]): T => {
   const issues: T["issues"][number][] = [];
   for (const { key, review } of parts) {
@@ -293,7 +304,9 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
     // Issue #120 (the developer's decision of 8 Oct 2026): a refinement run takes no project snapshot around Claude Code's
     // planning calls, whose hook still denies a write outside the run's records before it happens (behavior 3), so that an
     // implementation run beside it may commit. The records guard of a read-only call stays; Codex's turns keep their own.
-    const projectGuarded = guardsPlanningProject((yield* RunKind).mode);
+    // Issue #269: the in-place call of a code review is meant to change the project, as an execution call is, so it takes
+    // no project snapshot either; its records guard stays.
+    const projectGuarded = capability !== "inPlace" && guardsPlanningProject((yield* RunKind).mode);
     /**
      * One call, retried after a transport fault (issue #26). The baselines are taken once, before the first attempt, and
      * every attempt, failed ones included, and every retry is checked against them; the records guard of a read-only
@@ -473,9 +486,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     // halted a refinement mid-review.
     const reviewProjectGuarded = guardsReviewProject((yield* RunKind).mode);
     /** A round's review prompt for a part in a thread, with the previous response's unexplained change after it (issue #208). */
-    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null): string => {
+    /** Issue #269: and the cycle's note after it, the corrections made in place at the previous cycle's end. */
+    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null, note: string | null): string => {
       const base = part.prompt(store.root, round, thread);
-      return unexplained === null ? base : `${base}\n\n${prompts.unexplainedChangeReviewNote(unexplained)}`;
+      const withUnexplained = unexplained === null ? base : `${base}\n\n${prompts.unexplainedChangeReviewNote(unexplained)}`;
+      return note === null ? withUnexplained : `${withUnexplained}\n\n${note}`;
     };
     /** A line said on the page and written to conversation.md, asking nothing. */
     const sayAndWrite = (line: string) => Effect.andThen(ui.say(line), store.converse(line));
@@ -488,7 +503,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      * and its recovery span every replacement, and its next attempt sends the new-thread prompt on the replacement. A new
      * thread's first turn resumes nothing, so its failure is classified as any first turn's, which bounds the replacements.
      */
-    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null) =>
+    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null) =>
       Effect.gen(function* () {
         const projectBefore = yield* store.projectSnapshot();
         const fileBefore = yield* store.fileHash(id);
@@ -519,7 +534,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               yield* Ref.set(thread.session, yield* reviewer.startPhase);
               yield* Ref.set(thread.inputs, []);
               yield* sayAndWrite(prompts.threadResumeFailedLine(heading, round, failure.thread, failure.message, single ? null : thread.part));
-              yield* Ref.set(current, promptFor(thread, round, "new", unexplained));
+              yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
               return yield* turn;
             }
             const accepted = reply.success;
@@ -696,6 +711,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             // Before the turn's guard takes its snapshot, so that it is not counted as a change during the turn.
             if (subject.prepare !== null) yield* subject.prepare;
             yield* publishDocument;
+            // Issue #269: one note for every turn of the cycle, its repair turns and a new thread's prompt included.
+            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round);
             // Issue #252: every part at once, each in its own thread with its own guard and transport retry; a failure of
             // one interrupts the others.
             const replies = yield* Effect.forEach(
@@ -703,8 +720,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               (part, i) =>
                 Effect.gen(function* () {
                   // Issue #208: the previous response's unexplained change, which this review examines, follows the prompt.
-                  const prompt = promptFor(part, command.round, threads[i]!, command.unexplained);
-                  const call = (text: string) => reviewCall(part, text, command.round, command.unexplained).pipe(Effect.map((reply) => reply.text));
+                  const prompt = promptFor(part, command.round, threads[i]!, command.unexplained, note);
+                  const call = (text: string) => reviewCall(part, text, command.round, command.unexplained, note).pipe(Effect.map((reply) => reply.text));
                   // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first.
                   const { value } = yield* decodeValidating("codex", reviewText, yield* call(prompt), (r) => call(r.prompt), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
                   return { part, call, review: value };
@@ -781,6 +798,13 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             if (subject.amendRecords === null) return yield* Effect.die(new Error(`${subject.heading} cannot amend the run's records`));
             yield* subject.amendRecords(command.round, command.issues);
             return { kind: "RecordsAmended" };
+          case "CorrectInPlace": {
+            // Issue #269: only the work subject makes its corrections in place.
+            if (subject.correctInPlace === null) return yield* Effect.die(new Error(`${subject.heading} cannot make corrections in place`));
+            const outcomes = yield* subject.correctInPlace(command.round, command.issues);
+            yield* publishDocument;
+            return { kind: "CorrectedInPlace", outcomes };
+          }
           case "ObserveFile":
             return { kind: "FileObserved", ...(yield* store.observeFile(id)) };
         }
@@ -793,9 +817,9 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           if (outcome === null) continue;
           if ("finished" in outcome) return { result: outcome.finished, round: transition.state.round };
           const next = advance(transition.state, outcome);
-          // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow; one that
-          // amends the records, finishes or halts keeps it closed, so a late answer to the loop's own questions is refused
-          // as one after the loop's end is (W2-R2-S9-1).
+          // P3-R1-1: a final boundary whose answers resume the loop reopens acceptance for the rounds that follow, a batch
+          // of corrections made in place included, since the next cycle reviews it (issue #269); one that finishes or halts
+          // keeps it closed, so a late answer to the loop's own questions is refused as one after the loop's end is (W2-R2-S9-1).
           if (transition.state.step.name === "finishingAtBoundary" && next.commands.some(resumesReview))
             yield* Ref.update(loopAnswers, (l) => ({ ...l, accepting: true }));
           return yield* interpret(next);

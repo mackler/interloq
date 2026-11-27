@@ -28,7 +28,7 @@ const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition
   ({ id, action, rationale: `the report omits it (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]) => ({ output: respond([], { dispositions }) });
 const amendment = (...ids: readonly string[]) => ({ output: { amendments: ids.map((id) => ({ id, text: AMENDED })) } });
-const collected = (id: string, round: number, scope: S.CorrectionScope = "records"): CollectedIssue => ({ id: id as IssueId, round, scope });
+const collected = (id: string, round: number, scope: S.CorrectionScope = "records"): CollectedIssue => ({ id: id as IssueId, round, scope, made: null });
 /** The program over the scripted wiring; aborting `stop` interrupts it, so a case that ends or times out leaves nothing running (W2-R1-S9-3). */
 const runProgram = (options: TestOptions, stop?: AbortSignal) => {
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fakeTrackerOf([scriptedItem]), config, suite: [passed, passed, passed, passed], execs: [report, finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}], ...options });
@@ -41,8 +41,9 @@ test("case 1, the run of item #139: a report-only correction is amended, the fin
   const saved: { text: string | null } = { text: null };
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
-    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+    // Issue #269: cycle 3 reviews the amendment.
+    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
     store: (store) => ({ ...store, saveExecution: (phase, outcome) => Effect.tap(store.saveExecution(phase, outcome), () => Effect.sync(() => (saved.text ??= read(probe.dir, "execution-1/result.json")))) }),
   });
   assert.equal(await code, 0);
@@ -66,6 +67,11 @@ test("case 1, the run of item #139: a report-only correction is amended, the fin
   assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 2, [collected(ID, 1)])), conversation.slice(-2000));
   assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
   assert.ok(!conversation.includes("returns to planning"));
+  // Issue #269: cycle 3 reviewed the amendment, after it was written, and the loop converged there.
+  assert.equal(probe.reviewer.partPrompts.length, 3, "three cycles of the step's part");
+  assert.ok(exists(probe.dir, "work-review-1/in-place-2.json"), "the amendment's batch has its record");
+  assert.ok(probe.reviewer.partPrompts[2]!.includes("in-place-2.json") && !probe.reviewer.partPrompts[1]!.includes("in-place-2.json"), "cycle 3's prompts carry the batch's note");
+  assert.ok(conversation.indexOf(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])) < conversation.indexOf(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...collected(ID, 1), made: 2 }])), conversation.slice(-2000));
   assert.deepEqual(probe.suite.runs.map((r) => r.command), [config.suiteCommand, config.endToEndCommand]);
   assert.ok(exists(probe.dir, "suite-1.log") && exists(probe.dir, "suite-2.log"));
   assert.equal((await Effect.runPromise(probe.tracker!.items)).find((i) => i.id === scriptedItem.id)?.state, "implemented");
@@ -111,11 +117,12 @@ test("case 4, a promoted id: accepted records in cycle 1 and work in cycle 2, th
 test("case 5, the amendment's validation: a reply missing the id is repaired; a second failure halts with RecordsAmendmentInvalid", async () => {
   const repaired = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), { output: { amendments: [] } }, amendment(ID)],
-    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
   });
   assert.equal(await repaired.code, 0);
   assert.ok(exists(repaired.probe.dir, "execution-1/report-amendment.json"));
+  assert.equal(repaired.probe.reviewer.partPrompts.length, 3, "cycle 3 reviews the amendment");
   const halted = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), { output: { amendments: [] } }, { output: { amendments: [] } }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
@@ -265,13 +272,14 @@ test("case 9, the amendment call reads the report the Store loads, not the one t
     const MARKER = "MARKER-OF-THE-SAVED-REPORT";
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
-      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
       store: (store) => ({ ...store, loadExecution: (phase: number) => Effect.map(store.loadExecution(phase), (o) => ({ ...o, summary: `${o.summary} ${MARKER}` })) }),
     }, stop.signal);
     assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
     assert.ok(prompt?.includes(MARKER), "the prompt carries the report as the Store loads it");
+    assert.equal(probe.reviewer.partPrompts.length, 3, "cycle 3 reviews the amendment");
   } finally {
     stop.abort();
   }
@@ -289,8 +297,8 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
         response({ ...(disposition(ID, "records", "rejected") as object), rationale: CYCLE_2 } as never),
         amendment(ID),
       ],
-      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }] },
+      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
     }, stop.signal);
     assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
@@ -300,6 +308,7 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
     const conversation = read(probe.dir, "conversation.md");
     assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
     assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 3, [collected(ID, 1)])), conversation.slice(-1500));
+    assert.equal(probe.reviewer.partPrompts.length, 4, "cycle 4 reviews the amendment");
   } finally {
     stop.abort();
   }
@@ -333,8 +342,8 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
       // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
-      reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log = dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
+      reviews: Array.from({ length: 6 }, () => ({ issues: [] })),
+      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [] }] },
       answers: [{ beside: "2", when }],
     }, stop.signal);
     ref.dir = () => probe.dir;
@@ -370,39 +379,73 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
   }
 });
 
-// Issue #267, S20 (W2-R2-S9-1): while the amendment is written, the loop's own questions take no answer; a dispute in the
-// run's registry keeps its acceptance after the loop.
-test("case 11, an answer to the review's idle question given while the amendment is written is refused, and the run ends 0 with one planning and one execution phase", async () => {
-  const stop = new AbortController();
-  const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
-  const failures: unknown[] = [];
-  let inFlight: () => void = () => {};
-  const amending = new Promise<void>((r) => (inFlight = r));
-  try {
-    const gate = async (): Promise<void> => {
+// Issue #267, S20 (W2-R2-S9-1), and issue #269: an answer to the loop's own idle question given while the amendment is
+// written is accepted, since the next cycle reviews the amendment, and read at that cycle's boundary; one given after the
+// loop has converged is not kept, as an answer after the loop's end is not.
+test("case 11, an answer to the review's idle question given while the amendment is written is accepted and leaves for planning; one given after the loop converged is not kept", async () => {
+  {
+    const stop = new AbortController();
+    const failures: unknown[] = [];
+    let inFlight: () => void = () => {};
+    const amending = new Promise<void>((r) => (inFlight = r));
+    const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+    try {
+      const gate = async (): Promise<void> => {
+        inFlight();
+        try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+      };
+      const { probe, code } = runProgram({
+        config: { ...config, maxIdleRounds: 1 },
+        steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }, { output: noQuestions }],
+        reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
+        partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+        answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
+      }, stop.signal);
+      ref.probe = probe;
+      const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+      assert.deepEqual(failures.map(String), []);
+      assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["kept"], "the answer is accepted");
+      assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+      assert.ok(read(probe.dir, "conversation.md").includes("**User decision**"), "the decision is recorded");
+      assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
+      assert.ok(exists(probe.dir, "planning-2"), "the next cycle's boundary applies the decision, which leaves for planning");
+    } finally {
+      stop.abort();
       inFlight();
-      try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
-    };
-    const { probe, code } = runProgram({
-      config: { ...config, maxIdleRounds: 1 },
-      steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }],
-      reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }] },
-      answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
-    }, stop.signal);
-    ref.probe = probe;
-    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
-    assert.deepEqual(failures.map(String), []);
-    assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["refused"], "the late answer is refused");
-    assert.equal(ended, 0);
-    const conversation = read(probe.dir, "conversation.md");
-    assert.ok(!conversation.includes("**User decision**"), conversation.slice(-2000));
-    assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: ID, round: 1, text: AMENDED }]);
-    assert.ok(!exists(probe.dir, "planning-2"));
-    assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
-  } finally {
-    stop.abort();
-    inFlight();
+    }
+  }
+  {
+    const stop = new AbortController();
+    const failures: unknown[] = [];
+    const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
+    let answered: () => void = () => {};
+    const given = new Promise<void>((r) => (answered = r));
+    try {
+      const gate = async (): Promise<void> => {
+        try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+        await new Promise((r) => setTimeout(r, 200));
+      };
+      const { probe, code } = runProgram({
+        config: { ...config, maxIdleRounds: 1 },
+        steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), amendment(ID)],
+        reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
+        partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
+        answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
+        suite: [{ gate, result: passed }, passed, passed, passed],
+      }, stop.signal);
+      ref.probe = probe;
+      const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+      assert.deepEqual(failures.map(String), []);
+      assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
+      // The idle question is withdrawn when the loop ends, so the late answer is refused or never taken; never kept.
+      assert.ok(probe.ui.takes.filter((t) => t.text === "1").every((t) => t.taken === "refused"), "the answer after the loop is not kept");
+      assert.ok(!read(probe.dir, "conversation.md").includes("**User decision**"), "no decision recorded");
+      assert.ok(!exists(probe.dir, "planning-2"));
+      assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
+    } finally {
+      stop.abort();
+      answered();
+    }
   }
 });
 

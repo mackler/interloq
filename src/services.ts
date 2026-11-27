@@ -16,7 +16,7 @@ import type { SuiteResult } from "./suite.ts";
 import type { SuiteRecord } from "./testCounts.ts";
 import type { CommitCheck } from "./commitCheck.ts";
 import type { BranchName, GitState, LeftoverCommit, MergeOutcome, ParkRecord } from "./park.ts";
-import type { CommandLine, Config, DecisionAnalysis, IssueFile, ExecCallOutcome, ExecOutcome, LogEntry, PlannerResponse, ReportAmendmentFile, PlanWriteResult, QuestionOption, QuestionsFile, RecordedPlan, Review, TermsWrite } from "./schema.ts";
+import type { CommandLine, Config, DecisionAnalysis, IssueFile, ExecCallOutcome, ExecOutcome, LogEntry, PlannerResponse, ReportAmendmentFile, InPlaceCorrectionFile, PlanWriteResult, QuestionOption, QuestionsFile, RecordedPlan, Review, TermsWrite } from "./schema.ts";
 import type * as SchemaModule from "./schema.ts";
 import type { LoopResult, Phase, UiEvent } from "./uiEvents.ts";
 import type { ContextRequest } from "./prompts.ts";
@@ -139,9 +139,11 @@ export type PlanningResult = Readonly<{ output: unknown; costUsd: number | null 
 /**
  * What a planning call may do (finding 1 of docs/gui-review.md): "records" may edit only under plan-review/ (behaviour 3);
  * "readOnly" may call no tool but the structured output (a work response, behaviour 12), its repair turn included;
- * "readProject" may read the project with Read, Grep and Glob and change nothing (the context call of a question, S33).
+ * "readProject" may read the project with Read, Grep and Glob and change nothing (the context call of a question, S33);
+ * "inPlace" may edit the project, run commands and commit, under the execution's permission mode, and may neither edit
+ * the run's records nor ask (the code review's corrections made in place, issue #269).
  */
-export type PlanningCapability = "records" | "readOnly" | "readProject";
+export type PlanningCapability = "records" | "readOnly" | "readProject" | "inPlace";
 export interface PlannerShape {
   /**
    * A call in which Claude Code may write only under plan-review/ ("records", the default), or call no tool but the
@@ -337,8 +339,17 @@ export interface StoreShape {
   saveExecution(phase: number, outcome: ExecOutcome): Effect.Effect<void, StoreError>;
   /** Issue #267: the outcome of execution phase k as `execution-<k>/result.json` holds it; a missing or undecodable file is a StoreError. */
   loadExecution(phase: number): Effect.Effect<ExecOutcome, StoreError>;
-  /** Issue #267: the amendment of execution k's report by its code review (`execution-<k>/report-amendment.json`), beside result.json. */
-  saveReportAmendment(phase: number, file: ReportAmendmentFile): Effect.Effect<void, StoreError>;
+  /**
+   * Issues #267 and #269: the amendments of execution k's report by its code review (`execution-<k>/report-amendment.json`),
+   * beside result.json, appended after those already there, so every batch of the review is kept in the order made.
+   */
+  appendReportAmendment(phase: number, amendments: ReportAmendmentFile["amendments"]): Effect.Effect<void, StoreError>;
+  /** Issue #269: the amendments of execution k's report, none where there is no file. */
+  loadReportAmendment(phase: number): Effect.Effect<Option.Option<ReportAmendmentFile>, StoreError>;
+  /** Issue #269: the batch of corrections code review k made in place at the end of a cycle (`work-review-<k>/in-place-<n>.json`). */
+  saveInPlaceCorrection(phase: number, file: InPlaceCorrectionFile): Effect.Effect<void, StoreError>;
+  /** Issue #269: the batch code review k made at the end of cycle `round`, none where that cycle made none. */
+  loadInPlaceCorrection(phase: number, round: number): Effect.Effect<Option.Option<InPlaceCorrectionFile>, StoreError>;
   /** The agreed question list as the program records it (`questions.json`, version 2). */
   saveQuestions(task: string, questions: QuestionsFile["questions"]): Effect.Effect<void, StoreError>;
   loadQuestions(): Effect.Effect<QuestionsFile, StoreError>;

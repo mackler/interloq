@@ -102,7 +102,9 @@
             "type": "string",
             "enum": [
               "work",
-              "records"
+              "records",
+              "check",
+              "trivial"
             ]
           }
         },

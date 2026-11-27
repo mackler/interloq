@@ -1,34 +1,74 @@
 // Where an accepted correction of the code review lands (issue #267). Pure.
 
 import type { IssueId, ValidatedDisposition, ValidatedIssue } from "./round.ts";
-import type { CorrectionScope, LogEntry } from "./schema.ts";
+import type { CorrectionScope, InPlaceOutcome, LogEntry } from "./schema.ts";
 
-/** An accepted correction a collecting code review keeps: its id, the cycle of its first acceptance, and its scope. */
 /** Issue #267: what an amendment of an execution's report can do wrong, in the order recordsAmendmentValidation reports it. */
 export const AMENDMENT_PROBLEM_KINDS = ["missing", "unknown", "duplicate", "blank"] as const;
 export type AmendmentProblem = Readonly<{ kind: (typeof AMENDMENT_PROBLEM_KINDS)[number]; id: string }>;
 
-export type CollectedIssue = Readonly<{ id: IssueId; round: number; scope: CorrectionScope }>;
+/**
+ * An accepted correction a collecting code review keeps: its id, the cycle of its first acceptance, its scope, and
+ * `made`, the cycle at whose end Claude Code made it in place (issue #269), null while it is pending.
+ */
+export type CollectedIssue = Readonly<{ id: IssueId; round: number; scope: CorrectionScope; made: number | null }>;
+
+/** Issue #269: the collected corrections not yet made in place. */
+export const pendingOf = (collected: readonly CollectedIssue[]): readonly CollectedIssue[] => collected.filter((c) => c.made === null);
+/** Issue #269: the collected corrections already made in place. */
+export const madeOf = (collected: readonly CollectedIssue[]): readonly CollectedIssue[] => collected.filter((c) => c.made !== null);
+
+/** Issue #269: what a reply of the in-place call can do wrong, in the order inPlaceValidation reports it. */
+export const IN_PLACE_PROBLEM_KINDS = ["missing", "unknown", "duplicate", "wrongKind", "blank"] as const;
+export type InPlaceProblem = Readonly<{ kind: (typeof IN_PLACE_PROBLEM_KINDS)[number]; id: string }>;
 
 const ACCEPTING: ReadonlySet<string> = new Set(["accepted", "partially_accepted"]);
 /**
- * The one statement of the rule: a disposition accepting the issue in full or in part, on which both agents state
- * `records`. A disagreement, or a scope either side omits, is `work`.
+ * The one statement of the rule (issues #267 and #269): where the disposition accepts the issue in full or in part and
+ * both agents state the same kind, it is that kind; a disagreement, a kind either side omits, or a disposition that does
+ * not accept is `work`.
  */
-export const recordsOnly = (issue: ValidatedIssue | undefined, disposition: ValidatedDisposition): boolean =>
-  ACCEPTING.has(disposition.action) && issue?.correctionScope === "records" && disposition.correctionScope === "records";
+export const agreedScope = (issue: ValidatedIssue | undefined, disposition: ValidatedDisposition): CorrectionScope =>
+  ACCEPTING.has(disposition.action) && issue?.correctionScope != null && issue.correctionScope === disposition.correctionScope ? issue.correctionScope : "work";
+
+/** Issue #269: every problem of an in-place reply against the corrections it must make, by kind and then by id. */
+export const inPlaceProblems = (issues: readonly CollectedIssue[], corrections: readonly Readonly<{ id: string; outcome: InPlaceOutcome }>[]): readonly InPlaceProblem[] => {
+  const kindOf = new Map<string, CorrectionScope>(issues.map((i) => [i.id, i.scope]));
+  const known = corrections.filter((c) => kindOf.has(c.id));
+  return [
+    ...problemsOf(issues.map((i) => i.id), corrections.map((c) => c.id)),
+    ...byKind<InPlaceProblem>("wrongKind", known.filter((c) => c.outcome.kind !== "notMade" && c.outcome.kind !== kindOf.get(c.id)).map((c) => c.id)),
+    ...byKind<InPlaceProblem>("blank", known.filter((c) => outcomeTexts(c.outcome).some((t) => t.trim() === "")).map((c) => c.id)),
+  ];
+};
+
+/** The required strings of an in-place outcome. */
+const outcomeTexts = (outcome: InPlaceOutcome): readonly string[] => {
+  switch (outcome.kind) {
+    case "records": return [outcome.text];
+    case "check": return [outcome.command, outcome.result];
+    case "trivial": return [outcome.change, outcome.commit];
+    case "notMade": return [outcome.reason];
+  }
+};
+
+/** The problems of one kind over the given ids, each id once, sorted. */
+const byKind = <P extends Readonly<{ kind: string; id: string }>>(kind: P["kind"], of: readonly string[]): P[] => [...new Set(of)].sort().map((id) => ({ kind, id }) as P);
+
+/** The missing, unknown and duplicate ids of a reply that must name each expected id once, shared by both validations. */
+const problemsOf = (ids: readonly string[], given: readonly string[]): readonly Readonly<{ kind: "missing" | "unknown" | "duplicate"; id: string }>[] => {
+  const expected = new Set(ids);
+  return [
+    ...byKind<{ kind: "missing"; id: string }>("missing", ids.filter((id) => !given.includes(id))),
+    ...byKind<{ kind: "unknown"; id: string }>("unknown", given.filter((id) => !expected.has(id))),
+    ...byKind<{ kind: "duplicate"; id: string }>("duplicate", given.filter((id, i) => expected.has(id) && given.indexOf(id) !== i)),
+  ];
+};
 
 /** Issue #267: every problem of an amendment against the ids it must amend, by kind and then by id. */
 export const amendmentProblems = (ids: readonly string[], amendments: readonly Readonly<{ id: string; text: string }>[]): readonly AmendmentProblem[] => {
-  const given = amendments.map((a) => a.id);
   const expected = new Set(ids);
-  const byKind = (kind: AmendmentProblem["kind"], of: readonly string[]): AmendmentProblem[] => [...new Set(of)].sort().map((id) => ({ kind, id }));
-  return [
-    ...byKind("missing", ids.filter((id) => !given.includes(id))),
-    ...byKind("unknown", given.filter((id) => !expected.has(id))),
-    ...byKind("duplicate", given.filter((id, i) => expected.has(id) && given.indexOf(id) !== i)),
-    ...byKind("blank", amendments.filter((a) => expected.has(a.id) && a.text.trim() === "").map((a) => a.id)),
-  ];
+  return [...problemsOf(ids, amendments.map((a) => a.id)), ...byKind<AmendmentProblem>("blank", amendments.filter((a) => expected.has(a.id) && a.text.trim() === "").map((a) => a.id))];
 };
 
 /** Issue #267: the collected records-only corrections an amendment records, and those withdrawn before it. */
@@ -42,7 +82,7 @@ export const overriddenSelfCorrection = (entry: LogEntry, log: readonly LogEntry
   entry.source === "self_correction" && log.some((e) => e.source === "review" && e.id === entry.id && e.phase === entry.phase && e.round === entry.round);
 
 /**
- * Issue #267: which collected records-only corrections are amended. An id is withdrawn where, among its entries of the
+ * Issues #267 and #269: which pending collected corrections, of any kind but work, are made. An id is withdrawn where, among its entries of the
  * phase in the log's order, superseded ones included, a rejected self-correction (`correction_disputed`) that is not
  * overridden comes after its latest accepting review entry; a later rejection of a re-raised remainder, and a user
  * entry, withdraw nothing. Each id keeps its cycle of first acceptance.

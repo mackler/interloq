@@ -14,8 +14,8 @@ import type { ShownDocument } from "./reviewedDocument.ts";
 import { bothValidations, planningCall, questionsValidation, type Subject, userQuestionsValidation, type Validation } from "./review.ts";
 import * as S from "./schema.ts";
 import type { DecisionAnalysis, DecisionApplied, DecisionResponse, Plan, PlannerResponse, PlanResponse, PlanWrite, PlanWriteResult, QuestionList, QuestionListResponse, QuestionsFile, RecordedPlan, TermsEntry, TermsResponse, TermsWrite } from "./schema.ts";
-import { FindingsInvalid, QuestionInvalid, RecordsAmendmentInvalid, SkipConditionInvalid } from "./errors.ts";
-import { amendmentProblems } from "./correctionScope.ts";
+import { FindingsInvalid, InPlaceCorrectionInvalid, QuestionInvalid, RecordsAmendmentInvalid, SkipConditionInvalid } from "./errors.ts";
+import { amendmentProblems, type CollectedIssue, inPlaceProblems } from "./correctionScope.ts";
 import { findingsProblems, clarificationFindingsOf } from "./requirementsFindings.ts";
 import { skipConditionProblems } from "./premises.ts";
 import type { QuestionProblem, QuestionProblems } from "./prompts.ts";
@@ -74,6 +74,8 @@ const questionListLoop = (task: string, id: prompts.QuestionListSubject, reviewP
   applyDecisions: { prompt: (root) => prompts.questionApplyDecisionsPrompt(root, id), schema: S.QuestionList, after: (output) => writeQuestions(task, output), validate: questionListValidation() },
   amend: null,
   amendRecords: null,
+  correctInPlace: null,
+  reviewNote: null,
   proceed: prompts.PROCEED_TO_CLARIFICATION,
   onAcceptance: "continue",
   leaveOnDecision: false,
@@ -137,6 +139,8 @@ export function updateSubject(): Subject<S.UpdateResponse, S.UpdateWrite> {
     },
     amend: null,
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     proceed: prompts.PROCEED_WITHOUT_UPDATE,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -180,6 +184,8 @@ export function termsSubject(questions: QuestionsFile["questions"]): Subject<Ter
     applyDecisions: { prompt: prompts.termsApplyDecisionsPrompt, schema: S.TermsWrite, after: (output) => saveTerms(output.entries), validate: termsValidation<TermsWrite>(questions) },
     amend: null,
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     proceed: prompts.PROCEED_TO_CLARIFICATION_WITH_TERMS,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -212,6 +218,14 @@ export const recordsAmendmentValidation =
   (output) => {
     const problems = amendmentProblems(ids, output.amendments);
     return problems.length > 0 ? Result.fail({ error: new RecordsAmendmentInvalid({ problems }), repair: prompts.recordsAmendmentRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
+  };
+
+/** Issue #269: the in-place call's reply holds one outcome per correction, of its kind or notMade, with no blank field. */
+export const inPlaceValidation =
+  (issues: readonly CollectedIssue[]): Validation<S.InPlaceCorrection> =>
+  (output) => {
+    const problems = inPlaceProblems(issues, output.corrections);
+    return problems.length > 0 ? Result.fail({ error: new InPlaceCorrectionInvalid({ problems }), repair: prompts.inPlaceRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** Issue #47: requirements.md amended outside a clarification, the one mechanism a response and the application of decisions share. */
@@ -253,6 +267,8 @@ export function requirementsSubject(): Subject<S.RequirementsResponse, S.Require
     },
     applyDecisions: { prompt: prompts.requirementsApplyDecisionsPrompt, schema: S.RequirementsWrite, after: (output) => writeRequirements(output.requirements), validate: null },
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     amend: (_review, response, round) =>
       Effect.gen(function* () {
         const toClarify = clarificationFindingsOf(response.findings);
@@ -297,6 +313,8 @@ export function planSubject(root: RunRoot, phase: number, withRequirements: bool
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks, phase), schema: S.PlanWrite, after: (output) => savePlan(phase, output.plan, previous), validate: bothValidations(planField<PlanWrite>(validate), userQuestionsValidation<PlanWrite>()) },
     amend: null,
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     proceed: prompts.PROCEED_TO_IMPLEMENTATION,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -361,6 +379,8 @@ export function decisionSubject(k: number, phase: number, format: string, valida
     applyDecisions: { prompt: (root) => prompts.decisionApplyDecisionsPrompt(root, k), schema: S.DecisionApplied, after: (output) => save(output.analysis), validate: validatingField(validate) },
     amend: null,
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     proceed: prompts.PROCEED_TO_CHOICE,
     onAcceptance: "continue",
     leaveOnDecision: false,
@@ -389,6 +409,19 @@ const sinceOf = (since: ReviewedTree | null): prompts.SinceReview => (since === 
 export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null): Subject<S.WorkResponse, PlanWrite> {
   const id = { work: phase };
   const promptOf = (part: prompts.ReviewPart) => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, execution, thread, part, sinceOf(since));
+  /**
+   * Issues #267 and #269: what a batch made in place is given: the phase's log entries, and the report as
+   * execution-<k>/result.json holds it (W1-R1-S3-2), not the outcome this subject was built with.
+   */
+  const correctionContext = Effect.gen(function* () {
+    const store = yield* Store;
+    return { entries: (yield* store.loadLog(id)).filter((e) => e.phase === phase), report: yield* store.loadExecution(phase) };
+  });
+  /** Issue #269: the record of a batch made at the end of cycle `round`, work-review-<k>/in-place-<round>.json. */
+  const saveBatch = (round: number, corrections: S.InPlaceCorrectionFile["corrections"]) =>
+    Effect.gen(function* () {
+      yield* (yield* Store).saveInPlaceCorrection(phase, { version: 2, phase, round, corrections });
+    });
   return {
     id,
     phase: phaseOf(id),
@@ -399,17 +432,38 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     // Never issued: leaveOnDecision ends the loop instead of a planning call (G-R1-1); typed as the plan's.
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks), schema: S.PlanWrite, after: null, validate: null },
     amend: null,
-    // Issue #267: one read-only call in this code review's own session writes the amendment, with no Codex turn over it.
-    amendRecords: (_round, issues) =>
+    // Issue #269: the records, checks and trivial edits made in place, by one call in this code review's own session.
+    correctInPlace: (round, issues) =>
       Effect.gen(function* () {
         const store = yield* Store;
-        const entries = (yield* store.loadLog(id)).filter((e) => e.phase === phase);
-        // The report as execution-<k>/result.json holds it (W1-R1-S3-2), not the outcome this subject was built with.
-        const report = yield* store.loadExecution(phase);
+        const { entries, report } = yield* correctionContext;
+        const call = yield* planningCall(prompts.inPlaceCorrectionPrompt(store.root, phase, round, issues, entries, report, checks), S.InPlaceCorrection, "planning", "inPlace", inPlaceValidation(issues));
+        const outcomes = new Map(call.output.corrections.map((c) => [c.id, c.outcome] as const));
+        const corrections = issues.map((i) => ({ id: i.id, round: i.round, outcome: outcomes.get(i.id)! }));
+        yield* saveBatch(round, corrections);
+        const amended = corrections.flatMap((c) => (c.outcome.kind === "records" ? [{ id: c.id, round: c.round, text: c.outcome.text }] : []));
+        if (amended.length > 0) yield* store.appendReportAmendment(phase, amended);
+        yield* store.converse(prompts.inPlaceCorrectionsMarkdown(corrections));
+        return corrections.map((c) => ({ id: c.id, made: c.outcome.kind !== "notMade" }));
+      }),
+    // Issue #269: every part of a cycle is told of the batch made at the previous cycle's end, where one was made.
+    reviewNote: (round) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const batch = yield* store.loadInPlaceCorrection(phase, round - 1);
+        return Option.isSome(batch) ? prompts.inPlaceReviewText(batch.value, store.root) : null;
+      }),
+    // Issue #267: one read-only call in this code review's own session writes the amendment, with no Codex turn over it.
+    amendRecords: (round, issues) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const { entries, report } = yield* correctionContext;
         const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)));
         const texts = new Map(call.output.amendments.map((a) => [a.id, a.text] as const));
         const amendments = issues.map((i) => ({ id: i.id, round: i.round, text: texts.get(i.id) ?? "" }));
-        yield* store.saveReportAmendment(phase, { version: 2, phase, review: phase, amendments });
+        // Issue #269: the batch's record, so the next cycle that reviews it is told of it.
+        yield* saveBatch(round, amendments.map((a) => ({ id: a.id, round: a.round, outcome: { kind: "records" as const, text: a.text } })));
+        yield* store.appendReportAmendment(phase, amendments);
         yield* store.converse(prompts.reportAmendmentMarkdown(amendments));
       }),
     proceed: null,
@@ -464,6 +518,8 @@ export function verdictSubject(n: number, phase: number, phaseRecord: VerdictRec
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, S.NO_STEP_CHECKS), schema: S.PlanOnly, after: null, validate: null },
     amend: null,
     amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
     proceed: null,
     onAcceptance: "leave",
     leaveOnDecision: true,

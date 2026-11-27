@@ -14,11 +14,16 @@ const work = (round: number, thread: "continued" | "new", part: prompts.ReviewPa
 const context = { review: { issues: [] }, log: [], records: { changes: "", requirements: null, decisions: "" } };
 const respondText = prompts.workRespondPrompt(TEST_ROOT, 1, 1, context, workExecution, "t");
 
-test("both rules name the field and both scopes as the schema has them", () => {
-  assert.deepEqual([...SCOPES], ["work", "records"]);
+test("both rules name the field and every kind as the schema has them, that both agents must state it, and the default where in doubt", () => {
+  assert.deepEqual([...SCOPES], ["work", "records", "check", "trivial"]);
   for (const rule of [prompts.correctionScopeReviewRule, prompts.CORRECTION_SCOPE_RESPONSE_RULE]) {
     assert.ok(rule.includes(S.CORRECTION_SCOPE_FIELD), rule);
     for (const scope of SCOPES) assert.ok(rule.includes(`"${scope}"`), `${scope}: ${rule}`);
+    assert.match(rule, /both/);
+    assert.match(rule, /where in doubt/i);
+    // Issue #269: the corrections are made in place where none is work, and severity decides none of it.
+    assert.match(rule, /made in place in this review's session, with no new plan, and reviewed in the next cycle/);
+    assert.match(rule, /severity/);
   }
 });
 
@@ -31,7 +36,7 @@ test("the code review's first round and a new thread carry the review rule for e
 test("the work response carries the response rule and states both cases, no longer that every correction waits for an execution phase", () => {
   assert.ok(respondText.includes(prompts.CORRECTION_SCOPE_RESPONSE_RULE));
   assert.ok(!respondText.includes("Every correction, including one that a self-correction calls for, is made in a later execution phase"));
-  assert.match(respondText, /amendment of the execution's report, without a new plan/);
+  assert.match(respondText, /made in place in this review's session, with no new plan/);
   assert.match(respondText, /later execution phase after the plan has been revised/);
 });
 

@@ -26,6 +26,8 @@ export type Artifact =
   | Readonly<{ kind: "planWrite" | "execution"; phase: number }>
   /** Issue #267: execution-<k>/report-amendment.json, the amendment of execution k's report by its code review. */
   | Readonly<{ kind: "reportAmendment"; phase: number }>
+  /** Issue #269: work-review-<k>/in-place-<n>.json, the batch of corrections code review k made in place at the end of cycle n. */
+  | Readonly<{ kind: "inPlaceCorrection"; phase: number; round: number }>
   /** The tree of the project at the start of the run (Q7), and the change record a work review reads. */
   | Readonly<{ kind: "baseline" }>
   | Readonly<{ kind: "changes"; phase: number }>
@@ -213,6 +215,8 @@ export const pathOf = (artifact: Artifact): string => {
       return `execution-${artifact.phase}/result.json`;
     case "reportAmendment":
       return `execution-${artifact.phase}/report-amendment.json`;
+    case "inPlaceCorrection":
+      return `${subjectDir({ work: artifact.phase })}/in-place-${artifact.round}.json`;
     case "baseline":
       return "baseline.json";
     case "changes":

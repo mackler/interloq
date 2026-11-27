@@ -126,3 +126,12 @@ test("issue #267 (property): the merged scope of a logged id is records iff ever
     { numRuns: 200 },
   );
 });
+
+// Issue #269: a logged id raised by several parts keeps their common kind, and is work where they differ.
+test("issue #269: two parts stating check merge to check; check and trivial merge to work", () => {
+  const merge = (a: S.CorrectionScope, b: S.CorrectionScope) =>
+    mergePartReviews(new Set(["A"]), [{ key: "step-S1", review: { issues: [scopedIssue("A", a)] } }, { key: "whole", review: { issues: [scopedIssue("A", b)] } }]).issues[0]![S.CORRECTION_SCOPE_FIELD];
+  assert.equal(merge("check", "check"), "check");
+  assert.equal(merge("trivial", "trivial"), "trivial");
+  assert.equal(merge("check", "trivial"), "work");
+});

@@ -125,3 +125,10 @@ test("the question reading's records: its round files, its log and the question 
   assert.equal(phaseOf("questionReading"), 0);
   assert.ok(LOG_SUBJECTS.includes("questionReading"));
 });
+
+// Issue #269: the batch record of a code review's corrections made in place, and both correction records guarded.
+test("the in-place record's path, and both correction records guarded", () => {
+  assert.equal(pathOf({ kind: "inPlaceCorrection", phase: 1, round: 2 }), "work-review-1/in-place-2.json");
+  assert.equal(guardedRecord("work-review-1/in-place-2.json"), true);
+  assert.equal(guardedRecord(pathOf({ kind: "reportAmendment", phase: 1 })), true);
+});

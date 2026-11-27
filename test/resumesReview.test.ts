@@ -35,7 +35,8 @@ const RESUMES = {
   CallCorrective: true,
   ApplyDecisions: true,
   Amend: true,
-  AmendRecords: false,
+  AmendRecords: true,
+  CorrectInPlace: true,
   ObserveFile: true,
   Halt: false,
   Finish: false,
@@ -70,7 +71,8 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "CallCorrective": return { kind, round: p.round, attempt: p.attempt };
     case "ApplyDecisions": return { kind };
     case "Amend": return { kind, round: p.round };
-    case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records" })) };
+    case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records", made: null })) };
+    case "CorrectInPlace": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "check", made: null })) };
     case "ObserveFile": return { kind, stage: "response" };
     case "Halt": return { kind, error: new RoundLimitStop({ heading: p.text }) };
     case "Finish": return { kind, result: "revise" };
@@ -80,10 +82,10 @@ const payload: fc.Arbitrary<Payload> = fc.record({ round: fc.integer({ min: 1, m
 const isKind = (key: string): key is Kind => Object.hasOwn(RESUMES, key);
 const kinds = Object.keys(RESUMES).filter(isKind);
 
-test("resumesReview: an amendment of the records, a finish and a halt end the loop; a review, a response and an application of decisions resume it", () => {
+test("resumesReview: a finish and a halt end the loop; a review, a response, an application of decisions and a batch made in place (issue #269) resume it", () => {
   const p: Payload = { round: 3, attempt: 1, text: "t", ids: ["W1-R1-S1-1"] };
-  for (const kind of ["AmendRecords", "Finish", "Halt"] as const) assert.equal(resumesReview(build(kind, p)), false, kind);
-  for (const kind of ["CallReviewer", "CallPlanner", "ApplyDecisions"] as const) assert.equal(resumesReview(build(kind, p)), true, kind);
+  for (const kind of ["Finish", "Halt"] as const) assert.equal(resumesReview(build(kind, p)), false, kind);
+  for (const kind of ["CallReviewer", "CallPlanner", "ApplyDecisions", "AmendRecords", "CorrectInPlace"] as const) assert.equal(resumesReview(build(kind, p)), true, kind);
 });
 
 test("resumesReview (property): its value is the reference table's for the command's kind, whatever its payload", () => {
