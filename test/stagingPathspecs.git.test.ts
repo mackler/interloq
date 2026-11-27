@@ -63,3 +63,12 @@ test("S43: a root file named plan-review is staged, and nothing below a director
   const directory = repoWith({}, { "plan-review/r.json": "{}\n", "a.txt": "a\n" });
   assert.deepEqual([...staged(directory, [])], ["a.txt"]);
 });
+
+test("S43: a root file named exactly scratch is not staged under ignorePaths scratch/", () => {
+  const ignorePaths = ["scratch/"];
+  const dir = repoWith({ scratch: "s\n", "a.txt": "a\n" }, { scratch: "s\nedited\n", "a.txt": "a\nedited\n" });
+  const added = staged(dir, ignorePaths);
+  assert.deepEqual([...added].sort(), ["a.txt"]);
+  assert.equal(added.has("scratch"), false);
+  for (const p of ["a.txt", "scratch"]) assert.equal(added.has(p), !excluded(p, ignorePaths), p);
+});
