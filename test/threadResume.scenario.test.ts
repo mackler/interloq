@@ -30,6 +30,8 @@ const capturing = () => {
 };
 const resumeLines = (text: string): number => text.split("could not resume thread").length - 1;
 const fast = { transportRetryDelaySeconds: 0.01 };
+/** The deadline for a scripted run to reach its question under the whole suite's load: test (j) failed at a 5 s bound in suite run 2 of issue #269, while test (h), which reaches the same question, took 4.81 s in suite run 1 and 4.16 s in suite run 2. The bound RUN_LEVEL_MS of test/suitePartsHarness.ts gives a suite run's start. */
+const QUESTION_WAIT_MS = 60_000;
 
 test("(a) the plan review: a round whose thread cannot be resumed is repeated on a new thread with the new-thread prompt, and the run ends 0", async () => {
   const { captured, store } = capturing();
@@ -239,18 +241,29 @@ test("(j) Stop task while the exhaustion question is open ends the run 130, inte
     const asked = events.slice(presented).find((e): e is Asked => e._tag === "Asked");
     return asked ?? null;
   };
+  const started = performance.now();
   const presented = async (): Promise<Asked | null> => {
-    for (let k = 0; k < 200; k++) {
+    for (;;) {
       const asked = transportAsked();
       if (asked !== null) return asked;
-      if (fiber.pollUnsafe() !== undefined) return null;
+      if (fiber.pollUnsafe() !== undefined || performance.now() - started > QUESTION_WAIT_MS) return null;
       await new Promise((r) => setTimeout(r, 25));
     }
-    return null;
+  };
+  /** What the wait observed, built before the fiber is interrupted. */
+  const observed = (): string => {
+    const exit = fiber.pollUnsafe();
+    const fiberState = exit === undefined ? "the run was still running" : `the run had ended with exit code ${exitCodeOf(exit)}`;
+    const tags = events.slice(-20).map((e) => (e._tag === "Notified" ? `Notified(${e.event._tag})` : e._tag)).join(", ");
+    const notified = probe.ui.notified.slice(-20).map((e) => e._tag).join(", ");
+    const file = path.join(probe.dir, "conversation.md");
+    const tail = fs.existsSync(file) ? conversation(probe.dir).slice(-2000) : "(no conversation.md)";
+    return `the transport question was never presented: waited ${Math.round(performance.now() - started)} ms; ${fiberState}; last events: ${tags}; last notified by the scripted Ui: ${notified || "(none)"}; conversation.md ends:\n${tail}`;
   };
   const asked = await presented();
+  const seen = asked === null ? observed() : "";
   if (asked === null) await Effect.runPromise(Fiber.interrupt(fiber));
-  assert.ok(asked !== null, "the transport question was never presented");
+  assert.ok(asked !== null, seen);
   const reviewsBefore = probe.reviewer.prompts.length;
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 130);
