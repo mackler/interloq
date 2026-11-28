@@ -8,6 +8,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import { program } from "../src/program.ts";
+import { renderDecision } from "../src/render.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { SuiteResult } from "../src/suite.ts";
@@ -604,11 +605,22 @@ const s34 = async (timing: Timing, form: IdForm, batch: Batch, codex: boolean) =
   assert.ok(dispute !== undefined, `a dispute on ${raised} opened: ${JSON.stringify(opened.map((d) => d.id))}`);
   assert.deepEqual(dispute.targets, form === "own" ? [A] : [N, A]);
   if (timing === "finishingBoundary") assert.ok(peeks.some((keys) => keys.includes(dispute.key)), "the finishing boundary read the answer");
-  // The answer was taken after the loop: the leave line first, then recordTaken's line, and no in-loop record before it.
+  // W1-R1-S34-5: the answer was taken after the loop. The dispute's decision record, the text an in-loop RecordDecision
+  // and recordTaken both write through store.appendDecision (renderDecision of the dispute's subject), occurs nowhere
+  // before the code review's leave line and exactly once after it; the dispute's answered line occurs exactly once, after
+  // the leave line too. Each opening is derived from its renderer, cut where the answer's text would begin.
   const text = conversation();
   const leaveAt = text.indexOf("Interloq returns to planning to carry");
-  const answeredAt = text.indexOf(`${dispute.heading}: your answer "`);
-  assert.ok(leaveAt >= 0 && answeredAt > leaveAt, `leave at ${leaveAt}, answer at ${answeredAt}: ${text.slice(-4000)}`);
+  assert.ok(leaveAt >= 0, text.slice(-4000));
+  const cut = "\u0000";
+  const openingOf = (rendered: string): string => rendered.slice(0, rendered.indexOf(cut));
+  const recordOpening = openingOf(renderDecision({ subject: dispute.recordSubject, id: dispute.id, decision: cut, phase: dispute.phase, round: dispute.round }).conversation);
+  const answeredOpening = openingOf(prompts.disputeAnsweredLine(dispute.heading, cut));
+  const at = (opening: string): number[] => [...text.matchAll(new RegExp(opening.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))].map((m) => m.index);
+  const records = at(recordOpening);
+  assert.ok(records.length === 1 && records[0]! > leaveAt, `the decision record ${JSON.stringify(recordOpening)} at ${JSON.stringify(records)}, leave at ${leaveAt}: ${text.slice(-4000)}`);
+  const answered = at(answeredOpening);
+  assert.ok(answered.length === 1 && answered[0]! > leaveAt, `the answered line at ${JSON.stringify(answered)}, leave at ${leaveAt}: ${text.slice(-4000)}`);
   const revision = revisionPrompt(probe);
   assert.ok(revision !== undefined, text.slice(-4000));
   return { probe, revision, A, text };

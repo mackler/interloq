@@ -442,7 +442,10 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
 // reviews again, or converges where nothing is pending; every cycle's review names the made corrections not pending again.
 test("issue #269 (property): leave with all where a pending correction is work; else amend or correct in place and review again", () => {
   const kind = fc.constantFrom<S.CorrectionScope>(...S.CorrectionScope.literals);
-  const finding = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected"), issueScope: kind, dispositionScope: kind });
+  // W1-R1-S15-2: every action of the schema, the non-accepting ones included.
+  const finding = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>(...S.Action.literals), issueScope: kind, dispositionScope: kind });
+  // The actions agreedScope of src/correctionScope.ts treats as accepting; every other action collects nothing.
+  const accepts = (a: Action): boolean => a === "accepted" || a === "partially_accepted";
   // S33 (W4-R2-1): a cycle whose response accepts its findings and asks the developer a question, answered non-empty.
   const accepting = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>("accepted", "partially_accepted"), issueScope: kind, dispositionScope: kind });
   const asking = fc.uniqueArray(accepting, { selector: (f) => f.id, minLength: 1, maxLength: 3 }).map((ask) => ({ ask }));
@@ -528,7 +531,7 @@ test("issue #269 (property): leave with all where a pending correction is work; 
           const round = t.state.round;
           t = drive(run(t, scopedReview(...findings.map((f) => [f.id, f.issueScope] as const))));
           for (const f of findings) {
-            if (f.action === "rejected") continue;
+            if (!accepts(f.action)) continue;
             const kinds = [...(history.get(f.id) ?? []), f.issueScope === f.dispositionScope ? f.issueScope : "work"];
             history.set(f.id, kinds);
             const at = entries.findIndex((e) => e.id === f.id && e.made === null);
