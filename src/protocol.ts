@@ -302,7 +302,9 @@ export const UiEventSchema = Schema.Union([
   tagged("SuiteCounted", { phase: PhaseSchema, commands: Schema.Array(CommandReportSchema) }),
   tagged("SuiteParts", { phase: PhaseSchema, forecast: Schema.Boolean, parts: Schema.Array(SuitePartSchema) }),
   tagged("RoundBegan", { ...round, limit: Int }),
-  tagged("ReviewReceived", { ...round, review: Schema.Union([S.EffectReview, S.Review]), counted: Int }),
+  // Issues #267 and #269: the code review's review (S.WorkReview), whose issues carry correction_scope beside work_effect.
+  // Each member refuses excess properties, so a review decodes only as the member whose fields it has.
+  tagged("ReviewReceived", { ...round, review: Schema.Union([S.WorkReview, S.EffectReview, S.Review]), counted: Int }),
   // The question subject's response is the planner's plus `questions` (defect A of docs/page-question-phase-defects.md).
   // A decision's response carries its amended analysis (W2-R1-1), the plan's the whole plan (issue #6), Bring Up to Date's
   // the issue brought up to date (issue #216) and a verdict's what the requirements leave out (issue #186).

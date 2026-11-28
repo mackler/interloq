@@ -9,7 +9,7 @@ import { agentReconnectingLine, commandReportsText,
   suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine } from "./prompts.ts";
 import type { PresentedQuestion } from "./question.ts";
 import type { LoopResponse } from "./schema.ts";
-import type { DecisionAnalysis, ExecOutcome, RecordedPlan, Review, UserQuestion, EffectReview } from "./schema.ts";
+import type { DecisionAnalysis, ExecOutcome, RecordedPlan, Review, UserQuestion, EffectReview, WorkReview } from "./schema.ts";
 import { piecesText } from "./pieces.ts";
 import type { RunMode } from "./runMode.ts";
 import type { ShownDocument } from "./reviewedDocument.ts";
@@ -40,7 +40,7 @@ export type UiEvent =
    */
   | Readonly<{ _tag: "SuiteParts"; phase: Phase; forecast: boolean; parts: readonly SuitePart[] }>
   | Readonly<{ _tag: "RoundBegan"; subject: SubjectId; round: number; limit: number }>
-  | Readonly<{ _tag: "ReviewReceived"; subject: SubjectId; round: number; review: Review | EffectReview; counted: number }>
+  | Readonly<{ _tag: "ReviewReceived"; subject: SubjectId; round: number; review: Review | EffectReview | WorkReview; counted: number }>
   /** The question subject answers with its amended list besides (defect A of docs/page-question-phase-defects.md), a decision with its amended analysis (W2-R1-1), the plan with the whole plan (issue #6). */
   | Readonly<{ _tag: "ResponseReceived"; subject: SubjectId; round: number; response: LoopResponse }>
   | Readonly<{ _tag: "LoopFinished"; subject: SubjectId; result: LoopResult }>

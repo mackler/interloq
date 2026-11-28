@@ -1,6 +1,7 @@
 import { ENDINGS, endedEvent } from "./endingFixtures.ts";
 import { PREPARATION_VIEW_OFF } from "../src/preparationSwitch.ts";
 import { CORRECTION_SCOPE_FIELD, NO_STEP_CHECKS, WORK_EFFECT_FIELD } from "../src/schema.ts";
+import * as S from "../src/schema.ts";
 import assert from "node:assert/strict";
 import { NETWORK_CODES } from "../src/transport.ts";
 import { test } from "node:test";
@@ -34,7 +35,16 @@ const subject = fc.oneof(fc.constant("questions" as const), fc.constant("questio
 const phase = fc.oneof(fc.constant({ kind: "questions" as const }), fc.record({ kind: fc.constantFrom("planning" as const, "execution" as const, "work" as const), n: nat }));
 const agent = fc.constantFrom("claude" as const, "codex" as const);
 const reviewIssue = fc.record({ id: fc.string({ minLength: 1, maxLength: 8 }), severity: fc.constantFrom("blocking" as const, "major" as const, "minor" as const), location: text, problem: text, evidence: text, concern: fc.constant("c"), remedy: fc.constant("r") });
-const review = fc.record({ issues: fc.array(reviewIssue, { maxLength: 3 }) });
+// Issue #269: the three reviews a review loop notifies: the plain one, the plan's (with each issue's work_effect) and the
+// code review's (with its correction_scope too, every kind read from the schema).
+const workEffect = fc.oneof(fc.constant({ kind: "none" as const }), fc.record({ kind: fc.constant("differs" as const), difference: fc.string({ minLength: 1, maxLength: 8 }) }));
+const effectIssue = fc.tuple(reviewIssue, workEffect).map(([i, e]) => ({ ...i, [WORK_EFFECT_FIELD]: e }));
+const workIssue = fc.tuple(effectIssue, fc.constantFrom(...S.CorrectionScope.literals)).map(([i, scope]) => ({ ...i, [CORRECTION_SCOPE_FIELD]: scope }));
+const review = fc.oneof(
+  fc.record({ issues: fc.array(reviewIssue, { maxLength: 3 }) }),
+  fc.record({ issues: fc.array(effectIssue, { maxLength: 3 }) }),
+  fc.record({ issues: fc.array(workIssue, { maxLength: 3 }) }),
+);
 // Issue #36: a question's text as pieces and blocks, every kind of block included.
 const piece = fc.record({ text, ref: text, code: fc.boolean() });
 const pieces = fc.array(piece, { maxLength: 3 });
@@ -373,6 +383,35 @@ test("a question review's ResponseReceived survives the round trip, live and in 
   assert.deepEqual(decoded(decodeServer(JSON.stringify(event))), event);
   const replay: ServerMessage = { type: "replay", runs: [{ id: 1, events: [{ time: event.time, event: event.event }] }], ui: [] };
   assert.deepEqual(decoded(decodeServer(JSON.stringify(replay))), replay);
+});
+
+// Issue #269: the code review's review (S.WorkReview since issue #267) reaches the page, each kind of correction_scope,
+// live and in a replay; the plan's and a question list's reviews still decode, adding no property.
+const reviewEvent = (subject: SubjectId, review: unknown): ServerMessage =>
+  decoded(decodeServer(JSON.stringify({ type: "event", run: 1, seq: 3, time: T, event: { _tag: "Notified", event: { _tag: "ReviewReceived", subject, round: 1, review, counted: 1 } } })));
+const baseIssue = { id: "W1-R1-1", severity: "minor", location: "src/a.ts", problem: "p", evidence: "e", concern: "c", remedy: "r" };
+test("a code review's ReviewReceived decodes in the page for every correction_scope, live and in a replay", () => {
+  for (const scope of S.CorrectionScope.literals) {
+    const reply = { issues: [{ ...baseIssue, [WORK_EFFECT_FIELD]: { kind: "differs", difference: "a test" }, [CORRECTION_SCOPE_FIELD]: scope }] };
+    const review = Schema.decodeUnknownSync(S.WorkReview)(reply);
+    const message = reviewEvent({ work: 1 }, review);
+    assert.ok(message.type === "event" && message.event._tag === "Notified" && message.event.event._tag === "ReviewReceived");
+    const issue = message.event.event.review.issues[0] as Record<string, unknown>;
+    assert.equal(issue.id, "W1-R1-1");
+    assert.equal(issue[CORRECTION_SCOPE_FIELD], scope);
+    const replay = { type: "replay", runs: [{ id: 1, events: [{ time: T, event: message.event }] }], ui: [] };
+    assert.deepEqual(decoded(decodeServer(JSON.stringify(replay))), replay);
+  }
+});
+
+test("a plan review's and a question list's ReviewReceived still decode, with no property they lack", () => {
+  const effect = { issues: [{ ...baseIssue, [WORK_EFFECT_FIELD]: { kind: "none" } }] };
+  const plainReview = { issues: [baseIssue] };
+  for (const [subject, review] of [[{ plan: 1 }, effect], ["questions", plainReview]] as const) {
+    const message = reviewEvent(subject, review);
+    assert.ok(message.type === "event" && message.event._tag === "Notified" && message.event.event._tag === "ReviewReceived");
+    assert.deepEqual(plain(message.event.event.review), review);
+  }
 });
 
 // Issue #27: an event recorded before the change carries the serialized reply as `resultText`; it still decodes, the
