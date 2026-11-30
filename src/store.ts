@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, excludedIndexPaths, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, excludedIndexPaths, exclusionPaths, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -29,6 +29,9 @@ import { SuiteRecordSchema } from "./testCounts.ts";
  * The store of one run of one project (issue #120): its records are under <project>/plan-review/<root>/, a root that
  * allocateRunRoot created. `ignorePaths` are the paths the change detection ignores (config).
  */
+/** A git command's exit code and what it printed (issue #271). */
+type GitExit = Readonly<{ code: number; out: string; err: string }>;
+
 export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readonly string[]): Effect.Effect<StoreShape, never, Platform> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -211,18 +214,37 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         return { type: "file" as const, hash: createHash("sha256").update(bytes).digest("hex") };
       });
 
-    /** One git command in the project, with extra environment variables. A non-zero exit or a spawn failure is a GitError. */
-    const git = (args: string[], env: Readonly<Record<string, string>> = {}): Effect.Effect<string, GitError> =>
+    /**
+     * One git command in the project, with extra environment variables and, where given, a text on its standard input: its
+     * exit code with what it printed. A spawn failure is a GitError.
+     */
+    const gitExit = (args: string[], env: Readonly<Record<string, string>> = {}, input: string | null = null): Effect.Effect<GitExit, GitError> =>
       Effect.scoped(
         Effect.gen(function* () {
-          const options = Object.keys(env).length === 0 ? undefined : { env: { ...env }, extendEnv: true };
+          const stdin = input === null ? {} : { stdin: Stream.make(new TextEncoder().encode(input)) };
+          const options = Object.keys(env).length === 0 ? stdin : { env: { ...env }, extendEnv: true, ...stdin };
           const handle = yield* spawner.spawn(ChildProcess.make("git", ["-C", project, ...args], options));
           const [out, err] = yield* Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), Stream.mkString(Stream.decodeText(handle.stderr))], { concurrency: "unbounded" });
           const code = yield* handle.exitCode;
-          if (code !== 0) return yield* Effect.fail(new GitError({ args, message: err.trim() !== "" ? err.trim() : `exit code ${code}` }));
-          return out;
+          return { code, out, err };
         }),
       ).pipe(Effect.catchTag("PlatformError", (e) => Effect.fail(new GitError({ args, message: e.message }))));
+    const failedWith = (args: string[], { code, err }: GitExit): GitError => new GitError({ args, message: err.trim() !== "" ? err.trim() : `exit code ${code}` });
+    /** One git command in the project, with extra environment variables. A non-zero exit or a spawn failure is a GitError. */
+    const git = (args: string[], env: Readonly<Record<string, string>> = {}): Effect.Effect<string, GitError> =>
+      gitExit(args, env).pipe(Effect.flatMap((exit) => (exit.code === 0 ? Effect.succeed(exit.out) : Effect.fail(failedWith(args, exit)))));
+    /**
+     * Issue #271: which of the paths git ignores, by `check-ignore --no-index`, so a tracked file below an ignored directory
+     * does not hide it. Its exit code 1 means none.
+     */
+    const ignoredOf = (paths: readonly string[]): Effect.Effect<ReadonlySet<string>, GitError> => {
+      const args = ["check-ignore", "--no-index", "-z", "--stdin"];
+      return gitExit(args, {}, paths.map((p) => p + "\0").join("")).pipe(
+        Effect.flatMap((exit) =>
+          exit.code === 0 ? Effect.succeed(new Set(exit.out.split("\0").filter((p) => p !== ""))) : exit.code === 1 ? Effect.succeed(new Set<string>()) : Effect.fail(failedWith(args, exit)),
+        ),
+      );
+    };
 
     /** A path that git names relative to the project (`rev-parse --git-path`), made absolute. */
     const gitPath = (name: string) => git(["rev-parse", "--git-path", name]).pipe(Effect.map((out) => path.resolve(project, out.trim())));
@@ -238,6 +260,10 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      * ignorePaths entry that is not a canonical path (a NUL character included) gets no exclusion, since it matches no
      * path. The excluded paths the copied index tracks are removed afterward, with `--force`, since their entries are the
      * copied index's and may differ from both HEAD and the working file; only the temporary index changes.
+     *
+     * Issue #271: git refuses an add whose exclusion names a path it ignores, so the excluded paths git ignores, by
+     * `check-ignore --no-index` (`ignoredOf`), get no exclusion; `git add -A` stages no untracked file below them, and the
+     * files it tracks there are among those removed afterward.
      *
      * The hazard of two runs (issue #120): the temporary index is in the git directory, which every run in the project
      * shares, and `git add -A` there reads the whole working tree. Two runs building a tree at once could collide. With one
@@ -256,7 +282,8 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const build = Effect.gen(function* () {
           if (yield* exists(index)) yield* io("copy", index, fs.copyFile(index, temporary));
           const env = { GIT_INDEX_FILE: temporary };
-          yield* writeText(staging, stagingPathspecs(ignorePaths).map((p) => p + "\0").join(""));
+          const ignored = yield* ignoredOf(exclusionPaths(ignorePaths));
+          yield* writeText(staging, stagingPathspecs(ignorePaths, ignored).map((p) => p + "\0").join(""));
           yield* git(["add", "-A", `--pathspec-from-file=${staging}`, "--pathspec-file-nul"], env);
           const listed = (yield* git(["ls-files", "-z"], env)).split("\0").filter((p) => p !== "");
           const removed = excludedIndexPaths(listed, ignorePaths);

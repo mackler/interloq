@@ -1052,3 +1052,30 @@ test("S43: non-canonical ignorePaths entries hide no change of the project", asy
   assert.match(diff, /\+edited for S43/);
   assert.match(diff, /\+brand new for S43/);
 });
+
+// Issue #271: where .gitignore lists plan-review/ and an ignorePaths entry, building the tree must not fail, and the
+// tree still leaves both out, the files git tracks under them included.
+test("#271: the baseline and the change record are built where .gitignore lists plan-review/ and an ignorePaths entry", async () => {
+  const repo = tempRepo();
+  write(repo, ".gitignore", "plan-review/\nscratch/\n");
+  write(repo, "scratch/tracked.txt", "t\n");
+  write(repo, "plan-review/tracked.json", "{}\n");
+  git(repo, "add", "-f", ".gitignore", "scratch/tracked.txt", "plan-review/tracked.json");
+  commit(repo, "ignored directories with tracked files");
+  write(repo, "scratch/untracked.txt", "u\n");
+  const store = await storeOf(repo, ["scratch/"]);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  const baseline = JSON.parse(fs.readFileSync(path.join(repo, "plan-review", TEST_ROOT, "baseline.json"), "utf8"));
+  const files = git(repo, "ls-tree", "-r", "--name-only", baseline.tree).split("\n").filter((l) => l !== "");
+  assert.deepEqual(files.filter((f) => f.startsWith("plan-review/") || f.startsWith("scratch/")), [], "the baseline tree holds plan-review/ or scratch/");
+  assert.ok(files.includes("a.txt"));
+  write(repo, "a.txt", "x\nedited\n");
+  write(repo, "scratch/tracked.txt", "t\nedited\n");
+  write(repo, "plan-review/tracked.json", "{ \"edited\": true }\n");
+  await run(store.changeRecord(1, null));
+  const diff = changes(repo);
+  assert.match(diff, /\+edited/);
+  assert.doesNotMatch(diff, /scratch\//);
+  assert.doesNotMatch(diff, /plan-review\//);
+});

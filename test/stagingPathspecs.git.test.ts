@@ -4,7 +4,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { excluded, stagingPathspecs } from "../src/snapshot.ts";
+import { excluded, exclusionPaths, stagingPathspecs } from "../src/snapshot.ts";
+
+const NONE: ReadonlySet<string> = new Set();
 
 // Issue #269 (W7-R3-S33-1): the pathspecs stagingPathspecs gives, checked against git itself with no Store: git stages
 // exactly the paths excluded leaves in.
@@ -29,13 +31,13 @@ const repoWith = (committed: Record<string, string>, changed: Record<string, str
 };
 
 /** The paths git stages over a copy of the repository's index with stagingPathspecs, less those it already held unchanged. */
-const staged = (dir: string, ignorePaths: readonly string[]): ReadonlySet<string> => {
+const staged = (dir: string, ignorePaths: readonly string[], ignored: ReadonlySet<string> = NONE): ReadonlySet<string> => {
   const gitDir = path.resolve(dir, git(dir, ["rev-parse", "--git-dir"]).trim());
   const index = path.join(gitDir, "index");
   const temporary = path.join(gitDir, "s43-index");
   const specs = path.join(gitDir, "s43-pathspecs");
   if (fs.existsSync(index)) fs.copyFileSync(index, temporary);
-  fs.writeFileSync(specs, stagingPathspecs(ignorePaths).map((p) => p + "\0").join(""));
+  fs.writeFileSync(specs, stagingPathspecs(ignorePaths, ignored).map((p) => p + "\0").join(""));
   const env = { GIT_INDEX_FILE: temporary };
   git(dir, ["add", "-A", `--pathspec-from-file=${specs}`, "--pathspec-file-nul"], env);
   const before = fs.existsSync(index) ? git(dir, ["ls-files", "-s", "-z"]).split("\0").filter((l) => l !== "") : [];
@@ -71,4 +73,26 @@ test("S43: a root file named exactly scratch is not staged under ignorePaths scr
   assert.deepEqual([...added].sort(), ["a.txt"]);
   assert.equal(added.has("scratch"), false);
   for (const p of ["a.txt", "scratch"]) assert.equal(added.has(p), !excluded(p, ignorePaths), p);
+});
+
+// Issue #271: git refuses `git add` with an exclusion naming a path it ignores; the paths git ignores, by its own
+// `check-ignore --no-index`, get none, and git stages nothing below them but changes to files it tracks there.
+const ignoredBy = (dir: string, ignorePaths: readonly string[]): ReadonlySet<string> => {
+  const input = exclusionPaths(ignorePaths).map((p) => p + "\0").join("");
+  try {
+    return new Set(execFileSync("git", ["-C", dir, "check-ignore", "--no-index", "-z", "--stdin"], { encoding: "utf8", input }).split("\0").filter((p) => p !== ""));
+  } catch {
+    return NONE;
+  }
+};
+
+test("#271: git stages with the records directory and an ignorePaths entry both ignored by .gitignore", () => {
+  const ignorePaths = ["scratch/", "notes.md"];
+  const dir = repoWith(
+    { ".gitignore": "plan-review/\nscratch/\n", "a.txt": "a\n", "notes.md": "n\n" },
+    { "a.txt": "a\nedited\n", "notes.md": "n\nedited\n", "plan-review/runs/r/x.json": "{}\n", "scratch/s.txt": "s\n" },
+  );
+  const ignored = ignoredBy(dir, ignorePaths);
+  assert.deepEqual([...ignored].sort(), ["plan-review", "scratch"]);
+  assert.deepEqual([...staged(dir, ignorePaths, ignored)].sort(), ["a.txt"]);
 });

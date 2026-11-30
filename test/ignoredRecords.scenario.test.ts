@@ -1,0 +1,34 @@
+// Issue #271: in a project whose .gitignore lists plan-review/ and an ignorePaths entry, an implementation run halted
+// when it built its baseline, since git refuses an add whose exclusion names a path it ignores. The run writes its
+// baseline and goes on to planning.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { test } from "node:test";
+import { Effect } from "effect";
+import { program } from "../src/program.ts";
+import { finished, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
+
+const git = (repo: string, ...args: string[]): void => void execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", ...args]);
+const noQuestions = { questions_for_user: [] };
+
+test("#271: an implementation run in a project that ignores plan-review/ and scratch/ writes its baseline and ends 0", async () => {
+  const repo = tempRepo();
+  fs.writeFileSync(path.join(repo, ".gitignore"), "plan-review/\nscratch/\n");
+  fs.mkdirSync(path.join(repo, "scratch"));
+  fs.writeFileSync(path.join(repo, "scratch", "tracked.txt"), "t\n");
+  git(repo, "add", "-f", ".gitignore", "scratch/tracked.txt");
+  git(repo, "commit", "-qm", "ignored directories");
+  fs.writeFileSync(path.join(repo, "scratch", "untracked.txt"), "u\n");
+  const { wiring, probe } = testWiring(repo, {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { ignorePaths: ["scratch/"] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0, probe.ui.said.join("\n"));
+  assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
+  assert.ok(probe.planner.prompts.length > 0, "the run never reached planning");
+});

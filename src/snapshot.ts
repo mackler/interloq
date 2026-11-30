@@ -85,18 +85,30 @@ export const excluded = (path: string, ignorePaths: readonly string[]): boolean 
 /** An ignorePaths entry is canonical where it can name a path git lists: no NUL, and every segment non-empty and neither . nor .. */
 const canonicalPrefix = (prefix: string): boolean => prefix !== "" && !prefix.includes("\0") && prefix.split("/").every((s) => s !== "" && s !== "." && s !== "..");
 
+/** The records directory, and the canonical ignorePaths entries as the paths they name (issue #271). */
+const RECORDS_DIR = "plan-review";
+const configuredExclusions = (ignorePaths: readonly string[]): readonly string[] => ignorePaths.map(prefixOf).filter(canonicalPrefix);
+
 /**
  * Issue #269 (W7-R3-S33-1): the pathspecs a work-review tree stages with, so that git never reads a path `excluded`
  * selects: `.`, the records directory's contents (`plan-review/`, its trailing slash keeping a root file of that name),
  * and each canonical ignorePaths entry, its trailing slash dropped, so the path and everything below it. `literal` keeps
  * a glob character from being read as a pattern. An entry that is not canonical matches no path git lists, so it gets no
  * exclusion, which git would otherwise normalize (`.`, `./a`), refuse (`../a`) or, with a NUL, split into pathspecs.
+ * Issue #271: a path in `ignored`, one git ignores, gets no exclusion, since git refuses an add whose exclusion names it.
  */
-export const stagingPathspecs = (ignorePaths: readonly string[]): readonly string[] => [
+export const stagingPathspecs = (ignorePaths: readonly string[], ignored: ReadonlySet<string>): readonly string[] => [
   ".",
-  ":(exclude,literal)plan-review/",
-  ...ignorePaths.map(prefixOf).filter(canonicalPrefix).map((p) => `:(exclude,literal)${p}`),
+  ...(ignored.has(RECORDS_DIR) ? [] : [`:(exclude,literal)${RECORDS_DIR}/`]),
+  ...configuredExclusions(ignorePaths).filter((p) => !ignored.has(p)).map((p) => `:(exclude,literal)${p}`),
 ];
+
+/**
+ * Issue #271: the paths stagingPathspecs may exclude, the records directory first, which the Store asks git whether it
+ * ignores (`check-ignore --no-index`). Git refuses an add whose exclusion names a path it ignores, so such a path gets
+ * none: `git add -A` stages no untracked file below it anyway, and the files git tracks there are removed afterward.
+ */
+export const exclusionPaths = (ignorePaths: readonly string[]): readonly string[] => [RECORDS_DIR, ...configuredExclusions(ignorePaths)];
 
 /** The paths of an index listing that a work-review tree leaves out: those `excluded` selects, taken literally (plan 2.3). */
 export const excludedIndexPaths = (paths: readonly string[], ignorePaths: readonly string[]): readonly string[] => paths.filter((p) => excluded(p, ignorePaths));

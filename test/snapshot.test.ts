@@ -123,22 +123,23 @@ test("compareJournaled: an edit after the last program write, or of a path the p
 
 // Issue #269 (W7-R3-S33-1): the pathspecs a work-review tree stages with leave out what `excluded` selects.
 import fc from "fast-check";
-import { stagingPathspecs } from "../src/snapshot.ts";
+import { exclusionPaths, stagingPathspecs } from "../src/snapshot.ts";
 
 const RECORDS = ":(exclude,literal)plan-review/";
 const NON_CANONICAL = ["", ".", "./a", "/a", "a//b", "../a", "a/./b"];
+const NONE: ReadonlySet<string> = new Set();
 
 test("S43: stagingPathspecs gives the records directory's exclusion and one per canonical ignorePaths entry, in order", () => {
-  assert.deepEqual(stagingPathspecs([]), [".", RECORDS]);
-  assert.deepEqual(stagingPathspecs(["scratch/", ".devcontainer/claude.json", "a*b"]), [
+  assert.deepEqual(stagingPathspecs([], NONE), [".", RECORDS]);
+  assert.deepEqual(stagingPathspecs(["scratch/", ".devcontainer/claude.json", "a*b"], NONE), [
     ".",
     RECORDS,
     ":(exclude,literal)scratch",
     ":(exclude,literal).devcontainer/claude.json",
     ":(exclude,literal)a*b",
   ]);
-  assert.deepEqual(stagingPathspecs(NON_CANONICAL), [".", RECORDS]);
-  assert.deepEqual(stagingPathspecs(["unused\u0000:(exclude,literal)."]), [".", RECORDS]);
+  assert.deepEqual(stagingPathspecs(NON_CANONICAL, NONE), [".", RECORDS]);
+  assert.deepEqual(stagingPathspecs(["unused\u0000:(exclude,literal)."], NONE), [".", RECORDS]);
 });
 
 const segment = fc.stringMatching(/^[A-Za-z0-9_*?[\]-][A-Za-z0-9_.*?[\]-]{0,5}$/).filter((s) => s !== "." && s !== "..");
@@ -158,7 +159,7 @@ const nonCanonical = fc.oneof(
 test("S43: every exclusion stagingPathspecs gives covers what excluded selects, the records directory's descendants alone", () => {
   fc.assert(
     fc.property(fc.array(configured, { maxLength: 4 }), suffix, (ignorePaths, x) => {
-      const specs = stagingPathspecs(ignorePaths);
+      const specs = stagingPathspecs(ignorePaths, NONE);
       assert.equal(specs[0], ".");
       assert.equal(specs.length, 2 + ignorePaths.length);
       specs.slice(1).forEach((spec, i) => {
@@ -179,7 +180,29 @@ test("S43: stagingPathspecs gives an exclusion for exactly the canonical entries
   fc.assert(
     fc.property(fc.array(fc.oneof(configured.map((p) => ({ p, ok: true })), nonCanonical.map((p) => ({ p, ok: false }))), { maxLength: 6 }), (entries) => {
       const expected = entries.filter((e) => e.ok).map((e) => `:(exclude,literal)${e.p.replace(/\/$/, "")}`);
-      assert.deepEqual(stagingPathspecs(entries.map((e) => e.p)), [".", RECORDS, ...expected]);
+      assert.deepEqual(stagingPathspecs(entries.map((e) => e.p), NONE), [".", RECORDS, ...expected]);
+    }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #271: git refuses an add whose exclusion names a path it ignores, so a path git ignores gets no exclusion.
+test("#271: exclusionPaths names the records directory and each canonical ignorePaths entry, its trailing slash dropped", () => {
+  assert.deepEqual(exclusionPaths([]), ["plan-review"]);
+  assert.deepEqual(exclusionPaths(["scratch/", ".devcontainer/claude.json", ...NON_CANONICAL]), ["plan-review", "scratch", ".devcontainer/claude.json"]);
+});
+
+test("#271: stagingPathspecs gives no exclusion for a path git ignores", () => {
+  assert.deepEqual(stagingPathspecs(["scratch/", ".devcontainer/claude.json"], new Set(["plan-review", "scratch"])), [".", ":(exclude,literal).devcontainer/claude.json"]);
+});
+
+test("#271: stagingPathspecs excludes exactly the exclusion paths git does not ignore, in order", () => {
+  fc.assert(
+    fc.property(fc.array(fc.oneof(configured, nonCanonical), { maxLength: 6 }), fc.array(fc.boolean(), { maxLength: 8 }), (ignorePaths, picks) => {
+      const paths = exclusionPaths(ignorePaths);
+      const ignored = new Set(paths.filter((_, i) => picks[i] === true));
+      const expected = paths.flatMap((p, i) => (ignored.has(p) ? [] : [i === 0 ? RECORDS : `:(exclude,literal)${p}`]));
+      assert.deepEqual(stagingPathspecs(ignorePaths, ignored), [".", ...expected]);
     }),
     { numRuns: 300 },
   );
