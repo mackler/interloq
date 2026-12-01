@@ -362,3 +362,15 @@ test("a RecordedFailure of a 429 whose exit text names websocket 403s fails the 
 test("a RecordedFailure of a 401 with the same exit text still fails with CodexCallFailed", async () => {
   assert.equal((await failureOf(new RecordedFailure({ kind: "recorded", cause: "unexpected status 401 Unauthorized", exit: HALT_EXIT }, null)))._tag, "CodexCallFailed");
 });
+
+// Issue #270 (W1-R1-1): a recorded cause gives a transport fault's network code; the CLI's log lines never do.
+import { codexFailureMessage, exitText } from "../src/codexArgs.ts";
+test("a recorded 503 whose CLI log names ENETDOWN is a TransportFault with no network code, its message the whole text", async () => {
+  const failure = { kind: "recorded", cause: "HTTP 503 Service Unavailable", exit: exitText({ code: 1, signal: null }, "connect failed: ENETDOWN\n") ?? "" } as const;
+  const error = (await failureOf(new RecordedFailure(failure, null))) as unknown as { _tag: string; networkCode: string | null; message: string };
+  assert.deepEqual({ _tag: error._tag, networkCode: error.networkCode, message: error.message }, { _tag: "TransportFault", networkCode: null, message: codexFailureMessage(failure) });
+});
+test("a thrown plain 503 naming ENETDOWN still carries the network code", async () => {
+  const error = (await failureOf(new Error("HTTP 503 Service Unavailable: connect failed: ENETDOWN"))) as unknown as { _tag: string; networkCode: string | null };
+  assert.deepEqual({ _tag: error._tag, networkCode: error.networkCode }, { _tag: "TransportFault", networkCode: "ENETDOWN" });
+});

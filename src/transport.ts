@@ -1,6 +1,6 @@
 // The classification of the agents' failures (issue #26): the one place where an SDK's failure is inspected to decide
 // whether a retry could fix it. Pure: no I/O, no Effect.
-import type { CodexFailureText } from "./codexArgs.ts";
+import { classifiedText, type CodexFailureText } from "./codexArgs.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitRefusal, type LimitReset, timeOfDayIn } from "./limitReset.ts";
 
 /**
@@ -196,7 +196,7 @@ export const errorCode = (e: unknown): string | null => {
 export type CodexFailureKind = Readonly<{ kind: "permanent" }> | Readonly<{ kind: "transport" }> | Readonly<{ kind: "resumeFailed" }> | LimitRefusal;
 const CODEX_PERMANENT: CodexFailureKind = { kind: "permanent" };
 export const classifyCodex = (failure: string | CodexFailureText, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false): CodexFailureKind => {
-  const message = typeof failure === "string" ? failure : failure.kind === "recorded" ? failure.cause : failure.text;
+  const message = typeof failure === "string" ? failure : classifiedText(failure);
   const statuses = statusesIn(message);
   const inRange = (from: number, to: number): boolean => statuses.some((s) => s >= from && s <= to);
   const limited = (limitType: string, kept: LimitReset): CodexFailureKind => ({ kind: "limited", reset: kept, limitType });

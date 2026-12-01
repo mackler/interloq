@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Codex, type ThreadOptions } from "@openai/codex-sdk";
-import { codexArgs, codexEnv, exitText, turnEnd } from "../src/codexArgs.ts";
+import { classifiedText, codexArgs, codexEnv, exitText, plainFailure, turnEnd } from "../src/codexArgs.ts";
 
 // Issue #158: Interloq starts the Codex CLI itself; its arguments and environment are the SDK's.
 
@@ -232,4 +232,10 @@ test("property: the reset is null exactly when no window is exhausted with a fin
     }),
     { numRuns: 200 },
   );
+});
+
+// Issue #270 (W1-R1-1): the text a failure is classified by is its recorded cause, else its plain text.
+test("classifiedText: a recorded failure's cause alone, a plain failure's whole text", () => {
+  assert.equal(classifiedText({ kind: "recorded", cause: "HTTP 503 Service Unavailable", exit: "Codex Exec exited with code 1: ENETDOWN" }), "HTTP 503 Service Unavailable");
+  assert.equal(classifiedText(plainFailure("x ENETDOWN")), "x ENETDOWN");
 });

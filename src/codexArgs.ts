@@ -143,6 +143,13 @@ export const codexFailureMessage = (failure: CodexFailureText): string =>
   failure.kind === "recorded" ? recordedFailureText(failure.cause, failure.exit) : failure.text;
 
 /**
+ * The text a failure is classified by (issue #270): the recorded cause where Codex recorded one, the plain text
+ * otherwise. The one statement of which part of a failure decides how it is handled, its classification and the network
+ * code of a transport fault alike.
+ */
+export const classifiedText = (failure: CodexFailureText): string => (failure.kind === "recorded" ? failure.cause : failure.text);
+
+/**
  * The reset of a limit Codex recorded in its session file (issue #251), from the lines this invocation appended: the
  * last body with an object `rate_limits`, whose windows (`primary`, `secondary`, any other key holding an object) each
  * carry `used_percent` and `resets_at` (Unix seconds), and which may name the window reached in

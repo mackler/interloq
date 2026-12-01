@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { classifyCodex } from "../src/transport.ts";
+import { classifyCodex, NETWORK_CODES } from "../src/transport.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitReset } from "../src/limitReset.ts";
-import { exitText } from "../src/codexArgs.ts";
+import { classifiedText, codexFailureMessage, exitText, plainFailure } from "../src/codexArgs.ts";
+import { turnFailure } from "../src/codex.ts";
 
 // Issue #270 (issue #66 applies): a recorded cause decides a failed Codex turn's classification alone, whatever the
 // CLI's log lines in its exit text name.
@@ -49,6 +50,54 @@ test("a recorded credential cause stays permanent whatever the CLI's log names",
   fc.assert(
     fc.property(fc.constantFrom(...CREDENTIAL_CAUSES), logWith([...OTHER_LOG, ...CREDENTIAL_LOG]), fc.integer({ min: 1, max: 255 }), reset, (cause, log, code, r) => {
       assert.deepEqual(classifyCodex({ kind: "recorded", cause, exit: exitOf(code, log) }, null, r), { kind: "permanent" });
+    }),
+    RUNS,
+  );
+});
+
+// Issue #270 (W1-R1-1): which text is classified, and the network code of a transport fault.
+test("classifiedText is a recorded failure's cause and a plain failure's text", () => {
+  fc.assert(
+    fc.property(fc.string(), fc.string(), fc.string(), (cause, exit, text) => {
+      assert.equal(classifiedText({ kind: "recorded", cause, exit }), cause);
+      assert.equal(classifiedText(plainFailure(text)), text);
+    }),
+    RUNS,
+  );
+});
+
+const TRANSPORT_CAUSES = ["HTTP 503 Service Unavailable", "HTTP 502 Bad Gateway", "stream disconnected before completion"];
+test("the transport causes the network-code properties use classify as transport", () => {
+  for (const cause of TRANSPORT_CAUSES) assert.equal(classifyCodex(cause).kind, "transport", cause);
+});
+
+/** Arbitrary log lines with one network code inserted at an arbitrary position. */
+const logWithCode = fc
+  .tuple(fc.array(fc.string(), { maxLength: 6 }), fc.constantFrom(...NETWORK_CODES), fc.nat())
+  .map(([lines, code, at]) => [...lines.slice(0, at % (lines.length + 1)), `connect failed: ${code}`, ...lines.slice(at % (lines.length + 1))].join("\n"));
+
+test("the CLI's log never gives a recorded transport fault its network code; the thrown code still does", () => {
+  fc.assert(
+    fc.property(fc.constantFrom(...TRANSPORT_CAUSES), logWithCode, fc.integer({ min: 1, max: 255 }), fc.constantFrom(...NETWORK_CODES), (cause, log, code, thrown) => {
+      const failure = { kind: "recorded", cause, exit: exitOf(code, log) } as const;
+      const fault = turnFailure(failure, null);
+      assert.equal(fault._tag, "TransportFault");
+      assert.deepEqual({ networkCode: (fault as { networkCode: unknown }).networkCode, message: fault.message }, { networkCode: null, message: codexFailureMessage(failure) });
+      assert.equal((turnFailure(failure, thrown) as { networkCode: unknown }).networkCode, thrown);
+    }),
+    RUNS,
+  );
+});
+
+const NEUTRAL_WORDS = ["connect", "failed", "retrying", "socket", "closed", "stream", "request", "after", "while", "sending"];
+test("a plain transport text keeps the network code it names", () => {
+  fc.assert(
+    fc.property(fc.constantFrom(...TRANSPORT_CAUSES), fc.array(fc.constantFrom(...NEUTRAL_WORDS), { maxLength: 8 }), fc.constantFrom(...NETWORK_CODES), fc.nat(), (cause, words, n, at) => {
+      const i = at % (words.length + 1);
+      const log = [...words.slice(0, i), n, ...words.slice(i)].join(" ");
+      const text = `${cause} ${log}`;
+      fc.pre(classifyCodex(plainFailure(text)).kind === "transport");
+      assert.equal((turnFailure(plainFailure(text), null) as { networkCode: unknown }).networkCode, n);
     }),
     RUNS,
   );
