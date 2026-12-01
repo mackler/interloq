@@ -424,6 +424,7 @@ test("haltAll while the save of Parking is held: nothing is parked, and chain.js
   await until("the held save of Parking", () => holding);
   await run(h.manager.haltAll("write EPIPE"));
   release();
+  await until("chain.json to hold the released save of Parking", async () => (await run(loadChain(repo, OFF_SETTINGS).pipe(Effect.provide(platformLayer)))).chain.chain._tag === "Parking");
   await sleep(500);
   assert.deepEqual(haltedBranches(repo), []);
   assert.equal(git(repo, "rev-parse", "HEAD"), start);
