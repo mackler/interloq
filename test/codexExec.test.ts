@@ -352,3 +352,25 @@ test("a recorded usage limit with no rate_limits fails the turn with a RecordedF
   assert.ok(e instanceof RecordedFailure);
   assert.equal(e.reset, null);
 });
+
+// Issue #270: a RecordedFailure carries the recorded cause apart from the exit text, so the cause alone is classified;
+// with no recorded cause, one plain text.
+import { exitText, recordedFailureText } from "../src/codexArgs.ts";
+import { HALT_CAUSE, HALT_STDERR } from "./codexHalt270.ts";
+
+test("a CLI that streams turn.failed with a 429 and logs websocket 403s fails with the cause and the exit apart", async () => {
+  const exe = printing([{ type: "thread.started", thread_id: "t-270" }, { type: "turn.failed", error: { message: HALT_CAUSE } }], path.join(DIR, "halt-270.json"), 1, HALT_STDERR);
+  const e = await failure(codexThread(Result.succeed(exe), OPTIONS, { ...process.env, CODEX_HOME: codexHome() }));
+  assert.ok(e instanceof RecordedFailure);
+  const exit = exitText({ code: 1, signal: null }, HALT_STDERR) ?? "";
+  assert.deepEqual(e.failure, { kind: "recorded", cause: HALT_CAUSE, exit });
+  assert.equal(e.message, recordedFailureText(HALT_CAUSE, exit));
+});
+
+test("a CLI that exits with no recorded cause but a session-file reset fails with one plain text", async () => {
+  const home = codexHome();
+  const exe = sessionCli({ lines: [threadStarted("t-270b")], append: { file: rollout(home, "2026/11/27", "t-270b"), records: [STARTED, exhaustedAt(1793990000)] }, exit: 1 });
+  const e = await failure(codexThread(Result.succeed(exe), OPTIONS, { ...process.env, CODEX_HOME: home }));
+  assert.ok(e instanceof RecordedFailure);
+  assert.deepEqual(e.failure, { kind: "plain", text: PLAIN_EXIT + "\n" });
+});

@@ -1,5 +1,6 @@
 // The classification of the agents' failures (issue #26): the one place where an SDK's failure is inspected to decide
 // whether a retry could fix it. Pure: no I/O, no Effect.
+import type { CodexFailureText } from "./codexArgs.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitRefusal, type LimitReset, timeOfDayIn } from "./limitReset.ts";
 
 /**
@@ -186,10 +187,16 @@ export const errorCode = (e: unknown): string | null => {
  * #233 and #251), the session file's reset kept for all but capacity, since a usage window's reset says nothing of the
  * model's capacity; then any other 4xx is permanent; then a network code, a transport pattern or a 5xx is a transport
  * fault a retry could fix; anything else is permanent.
+ * Issue #270: the failure is a string (one plain text) or a `CodexFailureText`. Where Codex recorded a cause (the streamed
+ * `turn.failed`, the session file's failure, the last `error` notice), that cause alone is classified: the CLI's exit
+ * text, with its log lines, stays in the message as evidence and never changes the classification, so a websocket 403
+ * the CLI logs during a rate-limited burst does not make a 429 permanent. With no recorded cause the text is classified
+ * whole, so a 401 or 403 in the CLI's log still halts.
  */
 export type CodexFailureKind = Readonly<{ kind: "permanent" }> | Readonly<{ kind: "transport" }> | Readonly<{ kind: "resumeFailed" }> | LimitRefusal;
 const CODEX_PERMANENT: CodexFailureKind = { kind: "permanent" };
-export const classifyCodex = (message: string, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false): CodexFailureKind => {
+export const classifyCodex = (failure: string | CodexFailureText, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false): CodexFailureKind => {
+  const message = typeof failure === "string" ? failure : failure.kind === "recorded" ? failure.cause : failure.text;
   const statuses = statusesIn(message);
   const inRange = (from: number, to: number): boolean => statuses.some((s) => s >= from && s <= to);
   const limited = (limitType: string, kept: LimitReset): CodexFailureKind => ({ kind: "limited", reset: kept, limitType });

@@ -327,11 +327,11 @@ test("a 401 still fails with CodexCallFailed", async () => {
 });
 
 // Issue #251: a turn that throws a RecordedFailure with a reset fails the review with UsageLimited carrying that reset.
-import { RecordedFailure } from "../src/codexArgs.ts";
+import { plainFailure, RecordedFailure } from "../src/codexArgs.ts";
 import { CODEX_USAGE_LIMIT_TYPE } from "../src/limitReset.ts";
 test("a RecordedFailure of a usage limit with a reset fails the review with UsageLimited carrying it", async () => {
   const reset = { kind: "instant", atMs: Date.UTC(2026, 10, 3, 20) } as const;
-  const u = (await failureOf(new RecordedFailure("You've hit your usage limit. Try again later.", reset))) as unknown as { _tag: string; reset: unknown; limitType: string | null };
+  const u = (await failureOf(new RecordedFailure(plainFailure("You've hit your usage limit. Try again later."), reset))) as unknown as { _tag: string; reset: unknown; limitType: string | null };
   assert.deepEqual({ _tag: u._tag, reset: u.reset, limitType: u.limitType }, { _tag: "UsageLimited", reset, limitType: CODEX_USAGE_LIMIT_TYPE });
 });
 
@@ -350,4 +350,15 @@ test("a first turn with the resume text fails with CodexCallFailed, since it res
   const fake = await reviewer([new Error(RESUME_REFUSED)]);
   const session = await run(fake.reviewer.startPhase);
   await assert.rejects(run(session.review("review the plan", S.Review)), (e: unknown) => tag(e) === "CodexCallFailed");
+});
+
+// Issue #270: the halt of the implementation run of #261, a recorded 429 whose CLI logged websocket 403s, waits; a
+// recorded 401 with the same log still fails for good.
+import { HALT, HALT_EXIT, HALTED_TEXT } from "./codexHalt270.ts";
+test("a RecordedFailure of a 429 whose exit text names websocket 403s fails the review with UsageLimited", async () => {
+  assert.ok(rateLimitedAs(HALTED_TEXT)(await failureOf(new RecordedFailure(HALT, null))));
+});
+
+test("a RecordedFailure of a 401 with the same exit text still fails with CodexCallFailed", async () => {
+  assert.equal((await failureOf(new RecordedFailure({ kind: "recorded", cause: "unexpected status 401 Unauthorized", exit: HALT_EXIT }, null)))._tag, "CodexCallFailed");
 });

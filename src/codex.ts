@@ -4,7 +4,7 @@ import type { ThreadEvent } from "@openai/codex-sdk";
 import { Effect, Exit, Layer, Ref } from "effect";
 import { CodexCallFailed, CodexThreadNotResumable, limitRefusedBy, TransportFault, type UsageLimited } from "./errors.ts";
 import type { LimitReset } from "./limitReset.ts";
-import { RecordedFailure } from "./codexArgs.ts";
+import { type CodexFailureText, codexFailureMessage, plainFailure, RecordedFailure } from "./codexArgs.ts";
 import { classifyCodex, errorCode, networkCodeOf } from "./transport.ts";
 import { thrownText } from "./prompts.ts";
 import { agentJsonSchema } from "./jsonSchema.ts";
@@ -18,10 +18,12 @@ const failedWith = (e: unknown): CodexCallFailed => new CodexCallFailed({ messag
  * a wait can fix (a 429 or a rate limit, issue #233; a model at capacity, a usage limit or a quota, issue #251), with
  * its limit type and the reset Codex's session file recorded, waited out like a Claude Code limit;
  * CodexThreadNotResumable for a turn on the resumed thread `thread` that the CLI refused to resume (issue #262), which the
- * review loop replaces by a new thread; CodexCallFailed otherwise. Exported so that the scripted reviewer of the tests fails a turn by this mapping.
+ * review loop replaces by a new thread; CodexCallFailed otherwise. Issue #270: where Codex recorded a cause, that cause
+ * alone is classified, the CLI's exit text staying in the message as evidence. Exported so that the scripted reviewer of the tests fails a turn by this mapping.
  */
-export const turnFailure = (message: string, code: string | null = null, reset: LimitReset = { kind: "unknown" }, thread: string | null = null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable => {
-  const kind = classifyCodex(message, code, reset, thread !== null);
+export const turnFailure = (failure: CodexFailureText, code: string | null = null, reset: LimitReset = { kind: "unknown" }, thread: string | null = null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable => {
+  const message = codexFailureMessage(failure);
+  const kind = classifyCodex(failure, code, reset, thread !== null);
   switch (kind.kind) {
     case "transport":
       return new TransportFault({ agent: "codex", message, status: null, networkCode: networkCodeOf(code, [message]) });
@@ -39,7 +41,7 @@ const turnFailedWith = (e: unknown, thread: string | null): CodexCallFailed | Tr
   const code = errorCode(e);
   const message = typeof e === "object" && e !== null ? (e as { message?: unknown }).message : undefined;
   const text = typeof message === "string" ? message : typeof e === "object" && e !== null ? "" : String(e);
-  return turnFailure(thrownText(text, code), code, e instanceof RecordedFailure ? (e.reset ?? UNKNOWN_RESET) : UNKNOWN_RESET, thread);
+  return e instanceof RecordedFailure ? turnFailure(e.failure, code, e.reset ?? UNKNOWN_RESET, thread) : turnFailure(plainFailure(thrownText(text, code)), code, UNKNOWN_RESET, thread);
 };
 
 /**
@@ -91,7 +93,7 @@ const session = (store: StoreShape, ui: UiShape, thread: SdkThread, nextCallId: 
       const endOpen = Ref.get(output).pipe(Effect.flatMap((state) => Effect.forEach(codexOpenItems(state), (e) => ui.output(e), { discard: true })));
       yield* consume.pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? endOpen : Effect.andThen(endOpen, close))));
       const outcome = reduceTurn(seen);
-      if (outcome.kind === "failed") return yield* Effect.fail(turnFailure(outcome.message, null, UNKNOWN_RESET, resuming));
+      if (outcome.kind === "failed") return yield* Effect.fail(turnFailure(plainFailure(outcome.message), null, UNKNOWN_RESET, resuming));
       if (outcome.usage !== null) yield* store.recordUsage({ agent: "codex", thread: thread.id, inputTokens: outcome.usage.input_tokens, outputTokens: outcome.usage.output_tokens });
       return { text: outcome.finalResponse, inputTokens: outcome.usage?.input_tokens ?? null };
     }).pipe(Effect.onExit((exit) => ui.notify({ _tag: "AgentCallEnded", agent: "codex", ok: Exit.isSuccess(exit), callId }))))),

@@ -6,7 +6,8 @@
 // from a thread's options is reproduced here, in its order; test/codexArgs.test.ts compares the two
 // over a recording executable. Issue #233: when the CLI exits nonzero having printed nothing of its cause, the cause
 // is read from what the CLI streamed (`streamFailureOf`) or from Codex's own session file (`sessionFailureOf`), and put
-// before the exit's text (`recordedFailureText`).
+// before the exit's text (`recordedFailureText`). Issue #270: the two are kept apart (`CodexFailureText`), so the recorded
+// cause alone is classified and the exit's text, the CLI's log, is only shown.
 
 import type { ThreadEvent, ThreadOptions } from "@openai/codex-sdk";
 import type { LimitReset } from "./limitReset.ts";
@@ -125,6 +126,23 @@ export const sessionFailureOf = (lines: readonly string[]): string | null => {
 export const recordedFailureText = (recorded: string, exit: string): string => `${recorded} (${exit.trim()})`;
 
 /**
+ * What a failed Codex turn's text is made of (issue #270): the cause Codex recorded (the streamed `turn.failed`, the
+ * session file's failure, the last `error` notice) and the CLI's exit text, or one plain text where no cause was
+ * recorded. The recorded cause alone is classified (`classifyCodex`); the exit text, with the CLI's log lines in it,
+ * stays in the message as evidence and never changes the classification.
+ */
+export type CodexFailureText =
+  | Readonly<{ kind: "recorded"; cause: string; exit: string }>
+  | Readonly<{ kind: "plain"; text: string }>;
+
+/** A failure's text with no recorded cause. */
+export const plainFailure = (text: string): CodexFailureText => ({ kind: "plain", text });
+
+/** The message shown and recorded: `recordedFailureText(cause, exit)` for a recorded failure, the text itself otherwise. */
+export const codexFailureMessage = (failure: CodexFailureText): string =>
+  failure.kind === "recorded" ? recordedFailureText(failure.cause, failure.exit) : failure.text;
+
+/**
  * The reset of a limit Codex recorded in its session file (issue #251), from the lines this invocation appended: the
  * last body with an object `rate_limits`, whose windows (`primary`, `secondary`, any other key holding an object) each
  * carry `used_percent` and `resets_at` (Unix seconds), and which may name the window reached in
@@ -151,12 +169,18 @@ export const sessionLimitResetOf = (lines: readonly string[]): LimitReset | null
   return resets.length === 0 ? null : { kind: "instant", atMs: Math.max(...resets) * 1000 };
 };
 
-/** The failure of a turn whose CLI exited, with the reset Codex's session file recorded, or null (issue #251). */
+/**
+ * The failure of a turn whose CLI exited, with the reset Codex's session file recorded, or null (issue #251). Issue #270:
+ * it carries the failure's parts (`failure`), the recorded cause apart from the exit text, so the cause alone is
+ * classified; its message is `codexFailureMessage` of them.
+ */
 export class RecordedFailure extends Error {
+  readonly failure: CodexFailureText;
   readonly reset: LimitReset | null;
-  constructor(message: string, reset: LimitReset | null) {
-    super(message);
+  constructor(failure: CodexFailureText, reset: LimitReset | null) {
+    super(codexFailureMessage(failure));
     this.name = "RecordedFailure";
+    this.failure = failure;
     this.reset = reset;
   }
 }

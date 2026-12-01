@@ -14,7 +14,9 @@
 // may change, so it is read leniently, a failure to find or read it changing nothing; and only the bytes this
 // invocation appended are read (the file's size is taken before a resumed turn starts), so an earlier turn's failure is
 // never reused. Issue #251: the same lines give the reset of an exhausted limit window (`rate_limits`), and the turn
-// then fails with a `RecordedFailure` carrying it, so a usage limit or a quota waits until it.
+// then fails with a `RecordedFailure` carrying it, so a usage limit or a quota waits until it. Issue #270: the
+// `RecordedFailure` carries the recorded cause apart from the exit's text, and only the cause is classified, so a status
+// the CLI logs on stderr (a websocket 403 during a rate-limited burst) never decides what the turn's failure is.
 
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
@@ -26,7 +28,7 @@ import * as readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { ThreadEvent, ThreadOptions, TurnOptions } from "@openai/codex-sdk";
 import { Result } from "effect";
-import { type CliExit, codexArgs, codexEnv, RecordedFailure, recordedFailureText, sessionFailureOf, sessionLimitResetOf, streamFailureOf, turnEnd } from "./codexArgs.ts";
+import { type CliExit, codexArgs, codexEnv, plainFailure, RecordedFailure, sessionFailureOf, sessionLimitResetOf, streamFailureOf, turnEnd } from "./codexArgs.ts";
 import type { LimitReset } from "./limitReset.ts";
 import type { SdkThread } from "./sdk.ts";
 
@@ -260,7 +262,7 @@ export const codexThread = (
       if (!(e instanceof CliExited)) throw e;
       const { cause, reset } = await recorded(seen, mark);
       if (cause === null && reset === null) throw e;
-      throw new RecordedFailure(cause === null ? e.text : recordedFailureText(cause, e.text), reset);
+      throw new RecordedFailure(cause === null ? plainFailure(e.text) : { kind: "recorded", cause, exit: e.text }, reset);
     } finally {
       await schema.remove();
     }

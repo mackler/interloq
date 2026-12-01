@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTEXT_TOO_LONG_PATTERN, type ClaudeFailure, classifyClaude, classifyCodex, processEndOf, rejectionOf } from "../src/transport.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, timeOfDayIn } from "../src/limitReset.ts";
-import { exitText, recordedFailureText } from "../src/codexArgs.ts";
+import { codexFailureMessage, exitText, recordedFailureText } from "../src/codexArgs.ts";
+import { HALT, HALTED_TEXT } from "./codexHalt270.ts";
 
 const isRetried = (failure: ClaudeFailure | null): boolean => classifyClaude(failure).kind === "transport";
 
@@ -309,4 +310,13 @@ test("Codex: a refused credential beside the resume text stays permanent, and th
   assert.deepEqual(classifyCodex(`${RESUME_HALT} 401 Unauthorized`, null, { kind: "unknown" }, true), { kind: "permanent" });
   assert.deepEqual(classifyCodex(`${RESUME_HALT} unauthorized`, null, { kind: "unknown" }, true), { kind: "permanent" });
   assert.deepEqual(classifyCodex("Error: method not found (code -32601)", null, { kind: "unknown" }, true), { kind: "permanent" });
+});
+
+// Issue #270: a recorded cause decides alone; the CLI's log lines in the exit text never change the classification.
+test("codexFailureMessage renders the halt of #261's run as the run recorded it", () => {
+  assert.equal(codexFailureMessage(HALT), HALTED_TEXT);
+});
+
+test("classifyCodex over the halt of #261's run, given as its two parts, is a rate limit", () => {
+  assert.deepEqual(classifyCodex(HALT), { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_RATE_LIMIT_TYPE });
 });
