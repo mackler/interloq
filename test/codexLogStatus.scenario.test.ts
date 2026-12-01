@@ -24,11 +24,17 @@ const within = async (ms: number, done: () => boolean, why: () => string): Promi
   }
 };
 
+/**
+ * The bound of a whole scripted run's progress in real time: 60 s, because 10 s failed under `npm test`'s load in suite
+ * run 1 of issue #270, as `RUN_LEVEL_MS` of `test/suitePartsHarness.ts` for the same reason.
+ */
+const RUN_LEVEL_MS = 60_000;
+
 const START = Date.UTC(2026, 10, 27, 0, 13);
 const read = (dir: string, file: string) => fs.readFileSync(path.join(dir, file), "utf8");
 type Waiting = Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
 
-test("a code review whose two parts are refused with #261's halt waits for each, says the wait, and ends 0", async () => {
+test("a code review whose two parts are refused with #261's halt waits for each, says the wait, and ends 0", { timeout: 3 * RUN_LEVEL_MS }, async () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
@@ -44,12 +50,16 @@ test("a code review whose two parts are refused with #261's halt waits for each,
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
   let ended = false;
   try {
-    await within(10_000, () => sleeps().length >= 2, () => `two waits expected, sleeps: ${JSON.stringify(sleeps())}`);
+    await within(
+      RUN_LEVEL_MS,
+      () => sleeps().length >= 2,
+      () => `two waits expected, sleeps: ${JSON.stringify(sleeps())}; last lines said: ${JSON.stringify(probe.ui.said.slice(-5))}`,
+    );
     assert.deepEqual(sleeps(), [interval, interval]);
     advance(interval);
     const code = await Promise.race([
       Effect.runPromise(Fiber.join(fiber)),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`the run did not end within 10 s; sleeps: ${JSON.stringify(sleeps())}`)), 10_000).unref()),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`the run did not end within ${RUN_LEVEL_MS / 1000} s; sleeps: ${JSON.stringify(sleeps())}`)), RUN_LEVEL_MS).unref()),
     ]);
     ended = true;
     assert.equal(code, 0);
