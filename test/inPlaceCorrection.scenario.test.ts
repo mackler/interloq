@@ -640,3 +640,24 @@ test("(21) S34: afterLoop, own, CorrectInPlace: an answer for Claude Code's posi
   const { revision, A } = await s34("afterLoop", "own", "CorrectInPlace", false);
   assertKeptMade(revision, A);
 });
+
+// W2-R3-1 of work review 2 of the run of 2 Dec 2026 of issue #267: the refresh after a batch builds a tree, which a
+// colon-prefixed ignorePaths entry aborted through check-ignore; case (2)'s script with such an entry.
+test("W2-R3-1: a batch made in place is reviewed with colon-prefixed ignorePaths", async () => {
+  const ref: { project: string } = { project: "" };
+  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", C = "W1-R1-S1-3";
+  const { probe, code } = runProgram({
+    config: { ...config, ignorePaths: [":(glob)foo"] },
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "records"), disposition(B, "check"), disposition(C, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "records", text: "the report omitted it" } }, { id: B, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "12 passed" } }, { id: C, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
+    ],
+    reviews: reviews(4),
+    partReviews: { "step-S1": [{ issues: [scoped(A, "records"), scoped(B, "check"), scoped(C, "trivial")] }, empty(), empty()] },
+  });
+  ref.project = probe.project;
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.equal(inPlaceCalls(probe), 1, "one in-place call");
+  assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the change record was rewritten after the batch");
+});

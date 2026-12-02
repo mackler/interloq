@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -239,13 +239,15 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       gitExit(args, env).pipe(Effect.flatMap((exit) => (exit.code === 0 ? Effect.succeed(exit.out) : Effect.fail(failedWith(args, exit)))));
     /**
      * Issue #271: which of the paths git ignores, by `check-ignore --no-index`, so a tracked file below an ignored directory
-     * does not hide it. Its exit code 1 means none.
+     * does not hide it. Its exit code 1 means none. W2-R3-1: each path is named as `ignoreQueryOf` writes it, which git
+     * reads literally, and the names git prints are mapped back by `ignoredFrom`.
      */
     const ignoredOf = (paths: readonly string[]): Effect.Effect<ReadonlySet<string>, GitError> => {
       const args = ["check-ignore", "--no-index", "-z", "--stdin"];
-      return gitExit(args, {}, paths.map((p) => p + "\0").join("")).pipe(
+      const query = ignoreQueryOf(paths);
+      return gitExit(args, {}, query.names.map((n) => n + "\0").join("")).pipe(
         Effect.flatMap((exit) =>
-          exit.code === 0 ? Effect.succeed(new Set(exit.out.split("\0").filter((p) => p !== ""))) : exit.code === 1 ? Effect.succeed(new Set<string>()) : Effect.fail(failedWith(args, exit)),
+          exit.code === 0 ? Effect.succeed(ignoredFrom(query, exit.out.split("\0").filter((p) => p !== ""))) : exit.code === 1 ? Effect.succeed(new Set<string>()) : Effect.fail(failedWith(args, exit)),
         ),
       );
     };

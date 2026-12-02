@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import fc from "fast-check";
-import { ancestorsOf, compareSnapshots, decodeStatusV2, excluded, excludedIndexPaths, reachableExclusions, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
+import { ancestorsOf, compareSnapshots, ignoredFrom, ignoreQueryOf, decodeStatusV2, excluded, excludedIndexPaths, reachableExclusions, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { tempRepo , TEST_ROOT } from "./helpers.ts";
@@ -239,6 +239,43 @@ test("property: reachableExclusions keeps exactly the paths with no proper ances
       const links = new Set(linkList);
       const beyond = (p: string): boolean => [...links].some((l) => p.startsWith(l + "/"));
       assert.deepEqual(reachableExclusions(paths, links), paths.filter((p) => !beyond(p)));
+    }),
+    RUNS,
+  );
+});
+
+// W2-R3-1 of work review 2 of the run of 2 Dec 2026 of issue #267: check-ignore reads its input as pathspecs, so a
+// colon-prefixed ignorePaths entry was read as magic; each path is queried in a form git reads literally.
+const magicSegment = fc.stringMatching(/^[:()*?[\]!a-z]{1,5}$/).filter((x) => x !== "." && x !== "..");
+const magicPath = fc.array(magicSegment, { minLength: 1, maxLength: 3 }).map((xs) => xs.join("/"));
+
+test("property: ignoreQueryOf names each path once and maps the name and its normalized form back to that path", () => {
+  fc.assert(
+    fc.property(fc.uniqueArray(magicPath, { maxLength: 6 }), (paths) => {
+      const query = ignoreQueryOf(paths);
+      assert.equal(query.names.length, paths.length);
+      paths.forEach((p, i) => {
+        assert.ok(!query.names[i]!.startsWith(":"), query.names[i]);
+        assert.equal(query.pathOf.get(query.names[i]!), p);
+        assert.equal(query.pathOf.get(p), p);
+      });
+    }),
+    RUNS,
+  );
+});
+
+test("property: ignoredFrom gives exactly the paths whose queried or normalized name was reported", () => {
+  const arb = fc.uniqueArray(magicPath, { maxLength: 6 }).chain((paths) => {
+    const query = ignoreQueryOf(paths);
+    const pool = [...query.names, ...paths];
+    const reported = fc.array(pool.length > 0 ? fc.oneof(fc.constantFrom(...pool), magicPath) : magicPath, { maxLength: 8 });
+    return fc.tuple(fc.constant(paths), reported);
+  });
+  fc.assert(
+    fc.property(arb, ([paths, reported]) => {
+      const query = ignoreQueryOf(paths);
+      const expected = new Set(paths.filter((p) => reported.includes(p) || reported.includes(`./${p}`)));
+      assert.deepEqual([...ignoredFrom(query, reported)].sort(), [...expected].sort());
     }),
     RUNS,
   );

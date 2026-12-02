@@ -51,3 +51,19 @@ test("W1-R4-1: an implementation run whose ignorePaths entry lies beneath a symb
   assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
   assert.ok(fs.existsSync(path.join(probe.dir, "work-review-1", "changes.diff")), "the work was not reviewed");
 });
+
+// W2-R3-1 of work review 2 of the run of 2 Dec 2026 of issue #267: check-ignore refuses every pathspec magic, so a
+// colon-prefixed ignorePaths entry halted the run at its baseline.
+test("W2-R3-1: an implementation run whose ignorePaths name colon-prefixed entries writes its baseline, reviews its work and ends 0", async () => {
+  const repo = tempRepo();
+  const { wiring, probe } = testWiring(repo, {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { ignorePaths: [":(glob)foo", ":plan-review"] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0, probe.ui.said.join("\n"));
+  assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
+  assert.ok(fs.existsSync(path.join(probe.dir, "work-review-1", "changes.diff")), "the work was not reviewed");
+});

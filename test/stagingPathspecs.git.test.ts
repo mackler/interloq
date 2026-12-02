@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { excluded, exclusionPaths, stagingPathspecs } from "../src/snapshot.ts";
+import { excluded, exclusionPaths, ignoredFrom, ignoreQueryOf, stagingPathspecs } from "../src/snapshot.ts";
+import { spawnSync } from "node:child_process";
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -95,4 +96,15 @@ test("#271: git stages with the records directory and an ignorePaths entry both 
   const ignored = ignoredBy(dir, ignorePaths);
   assert.deepEqual([...ignored].sort(), ["plan-review", "scratch"]);
   assert.deepEqual([...staged(dir, ignorePaths, ignored)].sort(), ["a.txt"]);
+});
+
+// W2-R3-1 of work review 2 of the run of 2 Dec 2026 of issue #267: check-ignore refuses every pathspec magic (exit 128),
+// and read `:plan-review` as `plan-review`; ignoreQueryOf's names are read literally.
+test("ignore query: check-ignore over ignoreQueryOf's names reads colon-prefixed names literally", () => {
+  const dir = repoWith({ ".gitignore": "plan-review/\n:ignored\n", "a.txt": "a\n" }, { "plan-review/x.json": "{}\n" });
+  const query = ignoreQueryOf(["plan-review", ":(glob)foo", ":(literal)foo", ":plan-review", ":ignored"]);
+  const result = spawnSync("git", ["-C", dir, "check-ignore", "--no-index", "-z", "--stdin"], { encoding: "utf8", input: query.names.map((n) => n + "\0").join("") });
+  assert.ok(result.status === 0 || result.status === 1, `exit ${result.status}: ${result.stderr}`);
+  const reported = result.stdout.split("\0").filter((p) => p !== "");
+  assert.deepEqual([...ignoredFrom(query, reported)].sort(), [":ignored", "plan-review"]);
 });

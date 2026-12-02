@@ -1115,3 +1115,24 @@ test("symlink exclusion: a directory replaced by a symbolic link between the bas
   await succeeds("changeRecord", store.changeRecord(1, null));
   assert.match(changes(repo), /\bd\b/);
 });
+
+// W2-R3-1 of work review 2 of the run of 2 Dec 2026 of issue #267: check-ignore refuses every pathspec magic, so an
+// ignorePaths entry beginning with a colon must not abort the baseline, the change record or the refresh after a batch.
+test("colon exclusion: writeBaseline, changeRecord and a second changeRecord succeed with colon-prefixed ignorePaths entries", async () => {
+  const repo = tempRepo();
+  write(repo, ":(glob)foo", "g\n");
+  git(repo, "add", "--", ":(literal):(glob)foo");
+  commit(repo, "a file named like pathspec magic");
+  const store = await storeOf(repo, [":(glob)foo", ":(literal)foo", ":plan-review"]);
+  await run(store.init("task"));
+  await succeeds("writeBaseline", store.writeBaseline());
+  write(repo, "a.txt", "x\nfirst change\n");
+  write(repo, ":(glob)foo", "g\nchanged\n");
+  await succeeds("changeRecord", store.changeRecord(1, null));
+  const first = changes(repo);
+  assert.match(first, /\+first change/);
+  assert.doesNotMatch(first, /\(glob\)foo/);
+  write(repo, "a.txt", "x\nfirst change\nfurther change\n");
+  await succeeds("second changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /\+further change/);
+});

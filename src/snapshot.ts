@@ -123,8 +123,30 @@ export const reachableExclusions = (paths: readonly string[], links: ReadonlySet
  * Issue #271: the paths stagingPathspecs may exclude, the records directory first, which the Store asks git whether it
  * ignores (`check-ignore --no-index`). Git refuses an add whose exclusion names a path it ignores, so such a path gets
  * none: `git add -A` stages no untracked file below it anyway, and the files git tracks there are removed afterward.
+ * W2-R3-1: a canonical entry may begin with a colon, so the Store queries these through `ignoreQueryOf`.
  */
 export const exclusionPaths = (ignorePaths: readonly string[]): readonly string[] => [RECORDS_DIR, ...configuredExclusions(ignorePaths)];
+
+/**
+ * W2-R3-1 (work review 2 of the run of 2 Dec 2026 of issue #267): the names `check-ignore` is given for exclusion paths,
+ * and the map from each name git may print back to its path. `check-ignore` reads its input as pathspecs and refuses
+ * every magic, `literal` included, so a colon-prefixed ignorePaths entry (`:(glob)foo`, `:plan-review`) failed the
+ * query or named another path. A name beginning `./` carries no magic; git, run on 2 Dec 2026, read `./:(glob)foo` as
+ * the file `:(glob)foo` and printed each name as given, `./<path>`. The normalized form `<path>` is mapped too.
+ */
+export type IgnoreQuery = Readonly<{ names: readonly string[]; pathOf: ReadonlyMap<string, string> }>;
+
+export const ignoreQueryOf = (paths: readonly string[]): IgnoreQuery => {
+  const names = paths.map((p) => `./${p}`);
+  return { names, pathOf: new Map(paths.flatMap((p, i): [string, string][] => [[names[i]!, p], [p, p]])) };
+};
+
+/** The exclusion paths whose name git reported ignored; a name the query does not know is not counted. */
+export const ignoredFrom = (query: IgnoreQuery, reported: readonly string[]): ReadonlySet<string> =>
+  new Set(reported.flatMap((name) => {
+    const p = query.pathOf.get(name);
+    return p === undefined ? [] : [p];
+  }));
 
 /** The paths of an index listing that a work-review tree leaves out: those `excluded` selects, taken literally (plan 2.3). */
 export const excludedIndexPaths = (paths: readonly string[], ignorePaths: readonly string[]): readonly string[] => paths.filter((p) => excluded(p, ignorePaths));
