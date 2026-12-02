@@ -95,13 +95,29 @@ const configuredExclusions = (ignorePaths: readonly string[]): readonly string[]
  * and each canonical ignorePaths entry, its trailing slash dropped, so the path and everything below it. `literal` keeps
  * a glob character from being read as a pattern. An entry that is not canonical matches no path git lists, so it gets no
  * exclusion, which git would otherwise normalize (`.`, `./a`), refuse (`../a`) or, with a NUL, split into pathspecs.
- * Issue #271: a path in `ignored`, one git ignores, gets no exclusion, since git refuses an add whose exclusion names it.
+ * A path in `noExclusion` gets none, for either of two reasons: git ignores it, and git refuses an add whose exclusion
+ * names a path it ignores (issue #271); or it lies beyond a symbolic link, which git lists no path beyond and refuses in
+ * an exclusion (W1-R4-1 of the run of 2 Dec 2026 of issue #267).
  */
-export const stagingPathspecs = (ignorePaths: readonly string[], ignored: ReadonlySet<string>): readonly string[] => [
+export const stagingPathspecs = (ignorePaths: readonly string[], noExclusion: ReadonlySet<string>): readonly string[] => [
   ".",
-  ...(ignored.has(RECORDS_DIR) ? [] : [`:(exclude,literal)${RECORDS_DIR}/`]),
-  ...configuredExclusions(ignorePaths).filter((p) => !ignored.has(p)).map((p) => `:(exclude,literal)${p}`),
+  ...(noExclusion.has(RECORDS_DIR) ? [] : [`:(exclude,literal)${RECORDS_DIR}/`]),
+  ...configuredExclusions(ignorePaths).filter((p) => !noExclusion.has(p)).map((p) => `:(exclude,literal)${p}`),
 ];
+
+/** A path's proper ancestors, shortest first: `a` and `a/b` for `a/b/c`, none for a path of one segment. */
+export const ancestorsOf = (path: string): readonly string[] => {
+  const segments = path.split("/");
+  return segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
+};
+
+/**
+ * W1-R4-1 (the run of 2 Dec 2026 of issue #267): the paths none of whose proper ancestors is in `links`, in their given
+ * order. Git lists no path beyond a symbolic link and refuses one in `check-ignore` and in an exclusion pathspec, so an
+ * exclusion beyond a link excludes nothing and is left out.
+ */
+export const reachableExclusions = (paths: readonly string[], links: ReadonlySet<string>): readonly string[] =>
+  paths.filter((p) => !ancestorsOf(p).some((a) => links.has(a)));
 
 /**
  * Issue #271: the paths stagingPathspecs may exclude, the records directory first, which the Store asks git whether it

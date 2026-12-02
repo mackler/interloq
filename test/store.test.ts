@@ -1079,3 +1079,39 @@ test("#271: the baseline and the change record are built where .gitignore lists 
   assert.doesNotMatch(diff, /scratch\//);
   assert.doesNotMatch(diff, /plan-review\//);
 });
+
+// W1-R4-1 of the run of 2 Dec 2026 of issue #267: git refuses a path beyond a symbolic link in check-ignore and in an
+// exclusion pathspec, so an ignorePaths entry beneath one must not abort building the tree.
+const succeeds = async <A, E>(label: string, effect: Effect.Effect<A, E>): Promise<void> => {
+  const exit = await Effect.runPromise(Effect.exit(effect));
+  assert.ok(Exit.isSuccess(exit), `${label} failed: ${Exit.isFailure(exit) ? Cause.pretty(exit.cause) : ""}`);
+};
+
+test("symlink exclusion: writeBaseline and changeRecord succeed with an ignorePaths entry beneath a symbolic link", async () => {
+  const repo = tempRepo();
+  write(repo, "real/kept.txt", "k\n");
+  fs.symlinkSync("real", path.join(repo, "lnk"));
+  git(repo, "add", "real/kept.txt", "lnk");
+  commit(repo, "a directory and a link to it");
+  const store = await storeOf(repo, ["lnk/unused"]);
+  await run(store.init("task"));
+  await succeeds("writeBaseline", store.writeBaseline());
+  write(repo, "a.txt", "x\nedited beneath a link\n");
+  await succeeds("changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /\+edited beneath a link/);
+});
+
+test("symlink exclusion: a directory replaced by a symbolic link between the baseline and the change record", async () => {
+  const repo = tempRepo();
+  write(repo, "d/sub/f", "f\n");
+  write(repo, "other/g", "g\n");
+  git(repo, "add", "d/sub/f", "other/g");
+  commit(repo, "two directories");
+  const store = await storeOf(repo, ["d/sub"]);
+  await run(store.init("task"));
+  await succeeds("writeBaseline", store.writeBaseline());
+  fs.rmSync(path.join(repo, "d"), { recursive: true });
+  fs.symlinkSync("other", path.join(repo, "d"));
+  await succeeds("changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /\bd\b/);
+});

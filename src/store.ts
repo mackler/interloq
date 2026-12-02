@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, excludedIndexPaths, exclusionPaths, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -193,6 +193,10 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         return createHash("sha256").update(yield* io("read", file, fs.readFile(file))).digest("hex");
       });
 
+    /** The target of the symbolic link at a working-tree path, or none where the path is not one or cannot be read. */
+    const linkAt = (relative: string): Effect.Effect<Option.Option<string>> =>
+      fs.readLink(path.join(project, relative)).pipe(Effect.map(Option.some), Effect.catch(() => Effect.succeed(Option.none<string>())));
+
     /**
      * What is at a working-tree path: a link is the link itself (readLink, which also works for a dangling
      * link), a regular file its content hash, a directory or a missing path as such. stat follows links,
@@ -201,7 +205,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     const inspect = (relative: string): Effect.Effect<WorkingTreeEntry, FileSystemError> =>
       Effect.gen(function* () {
         const file = path.join(project, relative);
-        const link = yield* fs.readLink(file).pipe(Effect.map(Option.some), Effect.catch(() => Effect.succeed(Option.none<string>())));
+        const link = yield* linkAt(relative);
         if (Option.isSome(link)) return { type: "link" as const, target: link.value };
         const stat = yield* Effect.exit(fs.stat(file));
         if (Exit.isFailure(stat)) {
@@ -246,6 +250,15 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       );
     };
 
+    /**
+     * W1-R4-1: the distinct proper ancestors of the paths that are symbolic links. A failed read (not a link, missing,
+     * not a directory) counts as not a link, so it never fails.
+     */
+    const linkedAncestors = (paths: readonly string[]): Effect.Effect<ReadonlySet<string>> =>
+      Effect.forEach([...new Set(paths.flatMap(ancestorsOf))], (a) => Effect.map(linkAt(a), (link) => (Option.isSome(link) ? [a] : []))).pipe(
+        Effect.map((found) => new Set(found.flat())),
+      );
+
     /** A path that git names relative to the project (`rev-parse --git-path`), made absolute. */
     const gitPath = (name: string) => git(["rev-parse", "--git-path", name]).pipe(Effect.map((out) => path.resolve(project, out.trim())));
     /**
@@ -282,8 +295,13 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const build = Effect.gen(function* () {
           if (yield* exists(index)) yield* io("copy", index, fs.copyFile(index, temporary));
           const env = { GIT_INDEX_FILE: temporary };
-          const ignored = yield* ignoredOf(exclusionPaths(ignorePaths));
-          yield* writeText(staging, stagingPathspecs(ignorePaths, ignored).map((p) => p + "\0").join(""));
+          // W1-R4-1 (the run of 2 Dec 2026 of issue #267): read every time a tree is built, so a directory replaced by a
+          // link during the run is caught; a path beyond a link gets neither check-ignore nor an exclusion.
+          const candidates = exclusionPaths(ignorePaths);
+          const reachable = reachableExclusions(candidates, yield* linkedAncestors(candidates));
+          const ignored = yield* ignoredOf(reachable);
+          const noExclusion = new Set([...ignored, ...candidates.filter((p) => !reachable.includes(p))]);
+          yield* writeText(staging, stagingPathspecs(ignorePaths, noExclusion).map((p) => p + "\0").join(""));
           yield* git(["add", "-A", `--pathspec-from-file=${staging}`, "--pathspec-file-nul"], env);
           const listed = (yield* git(["ls-files", "-z"], env)).split("\0").filter((p) => p !== "");
           const removed = excludedIndexPaths(listed, ignorePaths);

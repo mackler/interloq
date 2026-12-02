@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import fc from "fast-check";
-import { compareSnapshots, decodeStatusV2, excluded, excludedIndexPaths, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
+import { ancestorsOf, compareSnapshots, decodeStatusV2, excluded, excludedIndexPaths, reachableExclusions, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { tempRepo , TEST_ROOT } from "./helpers.ts";
@@ -212,4 +212,34 @@ test("the policy's boundary examples: nested and look-alike records, literal glo
     assert.equal(policy(p, ignore), expected, `policy: ${p}`);
     assert.equal(excluded(p, ignore), expected, `excluded: ${p}`);
   }
+});
+
+// W1-R4-1 of the run of 2 Dec 2026 of issue #267: an exclusion beyond a symbolic link is left out.
+const linkSegment = fc.stringMatching(/^[a-z0-9._ -]{1,4}$/).filter((x) => x !== "." && x !== "..");
+const linkPath = fc.array(linkSegment, { minLength: 1, maxLength: 4 }).map((xs) => xs.join("/"));
+
+test("property: ancestorsOf lists every proper prefix at a segment boundary, shortest first", () => {
+  fc.assert(
+    fc.property(fc.array(linkSegment, { minLength: 1, maxLength: 4 }), (segments) => {
+      const expected = segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/"));
+      assert.deepEqual(ancestorsOf(segments.join("/")), expected);
+    }),
+    RUNS,
+  );
+});
+
+test("property: reachableExclusions keeps exactly the paths with no proper ancestor among the links", () => {
+  const arb = fc.array(linkPath, { minLength: 0, maxLength: 6 }).chain((paths) => {
+    const prefixes = paths.flatMap((p) => p.split("/").map((_, i, xs) => xs.slice(0, i + 1).join("/")));
+    const link = prefixes.length > 0 ? fc.oneof(fc.constantFrom(...prefixes), linkPath) : linkPath;
+    return fc.tuple(fc.constant(paths), fc.array(link, { maxLength: 4 }));
+  });
+  fc.assert(
+    fc.property(arb, ([paths, linkList]) => {
+      const links = new Set(linkList);
+      const beyond = (p: string): boolean => [...links].some((l) => p.startsWith(l + "/"));
+      assert.deepEqual(reachableExclusions(paths, links), paths.filter((p) => !beyond(p)));
+    }),
+    RUNS,
+  );
 });

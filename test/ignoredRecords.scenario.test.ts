@@ -32,3 +32,22 @@ test("#271: an implementation run in a project that ignores plan-review/ and scr
   assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
   assert.ok(probe.planner.prompts.length > 0, "the run never reached planning");
 });
+
+test("W1-R4-1: an implementation run whose ignorePaths entry lies beneath a symbolic link writes its baseline, reviews its work and ends 0", async () => {
+  const repo = tempRepo();
+  fs.mkdirSync(path.join(repo, "real"));
+  fs.writeFileSync(path.join(repo, "real", "kept.txt"), "k\n");
+  fs.symlinkSync("real", path.join(repo, "lnk"));
+  git(repo, "add", "real/kept.txt", "lnk");
+  git(repo, "commit", "-qm", "a directory and a link to it");
+  const { wiring, probe } = testWiring(repo, {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { ignorePaths: ["lnk/unused"] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0, probe.ui.said.join("\n"));
+  assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
+  assert.ok(fs.existsSync(path.join(probe.dir, "work-review-1", "changes.diff")), "the work was not reviewed");
+});
