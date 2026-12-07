@@ -1,7 +1,7 @@
 // The classification of the agents' failures (issue #26): the one place where an SDK's failure is inspected to decide
 // whether a retry could fix it. Pure: no I/O, no Effect.
 import { classifiedText, type CodexFailureText } from "./codexArgs.ts";
-import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitRefusal, type LimitReset, timeOfDayIn } from "./limitReset.ts";
+import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitRefusal, type LimitReset, codexRetryTimeIn, timeOfDayIn, type TimeZoneName } from "./limitReset.ts";
 
 /**
  * What src/claudeEvents.ts keeps of a failed Claude Code call. The terminal facts (the result's status, reason and
@@ -192,18 +192,32 @@ export const errorCode = (e: unknown): string | null => {
  * text, with its log lines, stays in the message as evidence and never changes the classification, so a websocket 403
  * the CLI logs during a rate-limited burst does not make a 429 permanent. With no recorded cause the text is classified
  * whole, so a 401 or 403 in the CLI's log still halts.
+ * Issue #264 (the developer's instruction of 10 Nov 2026, superseding issue #251's rule that no reset is read from a
+ * Codex message's text): a usage limit or a quota whose classified text states a time to try again keeps that time,
+ * read in `zone`, where the session file recorded no reset (`statedReset`); `zone` null reads nothing.
  */
+/**
+ * The reset a usage-limit or quota refusal keeps (issue #264): the one Codex's session file recorded for an exhausted
+ * window wins; where it recorded none, the time to try again the classified text states, read in the zone the Codex CLI
+ * writes its local times in; none where no zone is known or the text states no time Interloq reads.
+ */
+const statedReset = (session: LimitReset, message: string, zone: TimeZoneName | null): LimitReset => {
+  if (session.kind !== "unknown" || zone === null) return session;
+  const at = codexRetryTimeIn(message, zone);
+  return at === null ? session : { kind: "localTime", at };
+};
+
 export type CodexFailureKind = Readonly<{ kind: "permanent" }> | Readonly<{ kind: "transport" }> | Readonly<{ kind: "resumeFailed" }> | LimitRefusal;
 const CODEX_PERMANENT: CodexFailureKind = { kind: "permanent" };
-export const classifyCodex = (failure: string | CodexFailureText, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false): CodexFailureKind => {
+export const classifyCodex = (failure: string | CodexFailureText, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false, zone: TimeZoneName | null = null): CodexFailureKind => {
   const message = typeof failure === "string" ? failure : classifiedText(failure);
   const statuses = statusesIn(message);
   const inRange = (from: number, to: number): boolean => statuses.some((s) => s >= from && s <= to);
   const limited = (limitType: string, kept: LimitReset): CodexFailureKind => ({ kind: "limited", reset: kept, limitType });
   if (codexNoWaitFixes.test(message) || statuses.includes(401) || statuses.includes(403)) return CODEX_PERMANENT;
   if (resumed && codexResumeFailed.test(message)) return { kind: "resumeFailed" };
-  if (codexUsageLimit.test(message)) return limited(CODEX_USAGE_LIMIT_TYPE, reset);
-  if (codexQuota.test(message)) return limited(CODEX_QUOTA_TYPE, reset);
+  if (codexUsageLimit.test(message)) return limited(CODEX_USAGE_LIMIT_TYPE, statedReset(reset, message, zone));
+  if (codexQuota.test(message)) return limited(CODEX_QUOTA_TYPE, statedReset(reset, message, zone));
   if (codexCapacity.test(message)) return limited(CODEX_CAPACITY_TYPE, UNKNOWN_RESET);
   if (statuses.includes(429) || codexRateLimited.test(message)) return limited(CODEX_RATE_LIMIT_TYPE, reset);
   if (inRange(400, 499)) return CODEX_PERMANENT;

@@ -20,7 +20,7 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import type { Schema, Scope } from "effect";
 import type { RunError } from "../src/errors.ts";
-import type { LimitReset } from "../src/limitReset.ts";
+import type { LimitReset, TimeZoneName } from "../src/limitReset.ts";
 import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import type { ClaudeFailure, NetworkCode } from "../src/transport.ts";
 import { callFailure } from "../src/claude.ts";
@@ -56,6 +56,9 @@ type LogEntry = typeof S.LogEntry.Type;
 const { defaultConfig } = S;
 
 /** The records root of every run of testLayer, and of a store a test makes itself (issue #120). */
+/** Issue #264: the zone a scripted Codex refusal's stated time is read in, UTC as in the developer's containers, as the live adapter reads it. */
+const SCRIPTED_CODEX_ZONE = "UTC" as TimeZoneName;
+
 export const TEST_ROOT: RunRoot = runRootOf("implementation", "1", "2026-01-01T00:00:00.000Z");
 /** An earlier implementation run of the scripted item 1, whose plan a run may take (issue #180). */
 export const EARLIER_ROOT: RunRoot = runRootOf("implementation", "1", "2025-12-31T00:00:00.000Z");
@@ -737,7 +740,7 @@ export class ScriptedReviewer implements ReviewerShape {
         }).pipe(
           Effect.flatMap((reply) =>
             reply.failure !== null
-              ? Effect.fail(turnFailure(reply.failure, null, reply.failureReset ?? { kind: "unknown" }, reply.thread))
+              ? Effect.fail(turnFailure(reply.failure, null, reply.failureReset ?? { kind: "unknown" }, reply.thread, SCRIPTED_CODEX_ZONE))
               : reply.fault === null
                 ? Effect.succeed({ text: reply.text, inputTokens: reply.inputTokens })
                 : Effect.fail(new TransportFault({ agent: "codex", message: reply.fault, status: null, networkCode: reply.faultCode })),
@@ -1357,4 +1360,16 @@ export const resolvable = (): { promise: Promise<void>; resolve: () => void } =>
   let resolve = () => {};
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve: () => resolve() };
+};
+
+/**
+ * Issue #264: the phrase a Codex usage-limit refusal states its time to try again in, for an instant in a zone, as the
+ * Codex CLI writes it (`try again at Nov 11th, 2026 10:03 AM`), formatted here by Intl, apart from the reader.
+ */
+export const codexRetryTextAt = (ms: number, zone: string): string => {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour12: true, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).formatToParts(ms);
+  const part = (type: Intl.DateTimeFormatPartTypes): string => parts.find((p) => p.type === type)?.value ?? "";
+  const day = Number(part("day"));
+  const ordinal = [11, 12, 13].includes(day % 100) ? "th" : (["th", "st", "nd", "rd"][day % 10] ?? "th");
+  return `try again at ${part("month")} ${day}${ordinal}, ${part("year")} ${Number(part("hour"))}:${part("minute")} ${part("dayPeriod").toUpperCase()}`;
 };

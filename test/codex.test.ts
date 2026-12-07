@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { ThreadEvent, TurnOptions } from "@openai/codex-sdk";
 import { Cause, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { makeCodexReviewer } from "../src/codex.ts";
-import { describe, type RunError } from "../src/errors.ts";
+import { describe, type RunError, type UsageLimited } from "../src/errors.ts";
 import type { AgentSdk } from "../src/sdk.ts";
 import { agentJsonSchema } from "../src/jsonSchema.ts";
 import * as S from "../src/schema.ts";
@@ -19,10 +19,10 @@ import { ScriptedUi, tempRepo , TEST_ROOT } from "./helpers.ts";
 const run = Effect.runPromise;
 
 /** A Codex reviewer over a fake SDK and a store on a temporary repository. */
-const reviewer = async (turns: TurnAnswer[], config: Partial<typeof S.Config.Type> = {}): Promise<{ reviewer: ReviewerShape; sdk: FakeSdk; ui: ScriptedUi; dir: string; project: string }> => {
+const reviewer = async (turns: TurnAnswer[], config: Partial<typeof S.Config.Type> = {}, localTimeZone = "UTC"): Promise<{ reviewer: ReviewerShape; sdk: FakeSdk; ui: ScriptedUi; dir: string; project: string }> => {
   const store = await run(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
   await run(store.init("task"));
-  const sdk = new FakeSdk([], turns);
+  const sdk = new FakeSdk([], turns, {}, localTimeZone);
   const ui = new ScriptedUi([]);
   const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Sdk, sdk), Layer.succeed(Ui, ui), Layer.succeed(RunConfig, { ...S.defaultConfig, ...config }));
   return { reviewer: await run(makeCodexReviewer.pipe(Effect.provide(deps))), sdk, ui, dir: store.dir, project: store.project };
@@ -107,7 +107,7 @@ const typedFailure = async <E>(effect: Effect.Effect<unknown, E>): Promise<E> =>
 test("a startThread that throws makes startPhase fail with CodexCallFailed, not a defect", async () => {
   const store = await run(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
   const fake = new FakeSdk();
-  const sdk: AgentSdk = { inheritedEnv: fake.inheritedEnv, readOutputTail: (p) => fake.readOutputTail(p), query: (params) => fake.query(params), stepReporter: (handler) => fake.stepReporter(handler), startThread: () => { throw new Error("spawn codex ENOENT"); } };
+  const sdk: AgentSdk = { inheritedEnv: fake.inheritedEnv, localTimeZone: fake.localTimeZone, readOutputTail: (p) => fake.readOutputTail(p), query: (params) => fake.query(params), stepReporter: (handler) => fake.stepReporter(handler), startThread: () => { throw new Error("spawn codex ENOENT"); } };
   const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Sdk, sdk), Layer.succeed(Ui, new ScriptedUi([])), Layer.succeed(RunConfig, S.defaultConfig));
   const codex = await run(makeCodexReviewer.pipe(Effect.provide(deps)));
   const error = await typedFailure(codex.startPhase);
@@ -298,7 +298,7 @@ test("two turns that reuse an item id give two Started and Finished pairs under 
 });
 
 // Issue #233: a turn refused with 429 Too Many Requests is UsageLimited with no known end; a quota stays CodexCallFailed.
-import { CODEX_CAPACITY_TYPE, CODEX_RATE_LIMIT_TYPE } from "../src/limitReset.ts";
+import { CODEX_CAPACITY_TYPE, CODEX_RATE_LIMIT_TYPE, instantOfLocal } from "../src/limitReset.ts";
 const TOO_MANY = "exceeded retry limit, last status: 429 Too Many Requests";
 const rateLimitedAs = (message: string) => (e: unknown): boolean => {
   const u = e as { _tag: string; agent: string; reset: unknown; limitType: string | null; message: string };
@@ -373,4 +373,23 @@ test("a recorded 503 whose CLI log names ENETDOWN is a TransportFault with no ne
 test("a thrown plain 503 naming ENETDOWN still carries the network code", async () => {
   const error = (await failureOf(new Error("HTTP 503 Service Unavailable: connect failed: ENETDOWN"))) as unknown as { _tag: string; networkCode: string | null };
   assert.deepEqual({ _tag: error._tag, networkCode: error.networkCode }, { _tag: "TransportFault", networkCode: "ENETDOWN" });
+});
+
+// Issue #264: the seam through the real adapter: a usage limit stating its time is UsageLimited with that time, read in
+// the zone the SDK names (the zone the Codex CLI writes its local times in); an unknown zone reads nothing.
+const REFUSAL_261 = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Nov 11th, 2026 10:03 AM.";
+const resetOfReview = async (zone: string): Promise<string | null> => {
+  const fake = await reviewer([turnFailed(REFUSAL_261)], {}, zone);
+  const session = await run(fake.reviewer.startPhase);
+  const error = (await typedFailure(session.review("review", S.Review))) as UsageLimited;
+  assert.equal(error._tag, "UsageLimited");
+  assert.equal(error.limitType, CODEX_USAGE_LIMIT_TYPE);
+  const r = error.reset;
+  return r.kind === "localTime" && r.at.date !== null ? new Date(instantOfLocal(r.at.date, r.at.time, r.at.zone)).toISOString() : r.kind;
+};
+
+test("issue #264: a turn refused with a stated time to try again is UsageLimited with that time, in the SDK's zone", async () => {
+  assert.equal(await resetOfReview("UTC"), "2026-11-11T10:03:00.000Z");
+  assert.equal(await resetOfReview("Europe/Berlin"), "2026-11-11T09:03:00.000Z");
+  assert.equal(await resetOfReview("Mars/Olympus"), "unknown");
 });

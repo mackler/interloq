@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { clockTimeOf, instantOn, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, instantOn, type LimitReset, type TimeZoneName, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 
 const TEXT_15_OCT = "You've hit your session limit · resets 11:10pm (UTC)";
 const REFUSED_15_OCT = Date.parse("2026-10-15T00:57:16Z");
@@ -101,14 +101,14 @@ const at = (text: string) => {
 
 test("an instant waits until it plus the margin, and a past instant one minute", () => {
   const p = planLimitWait({ kind: "instant", atMs: REFUSED_15_OCT + 3600_000 }, REFUSED_15_OCT, NO_LIMIT_WAIT);
-  assert.deepEqual(p, { basis: { kind: "reset" }, untilMs: REFUSED_15_OCT + 3600_000 + MARGIN, next: NO_LIMIT_WAIT });
+  assert.deepEqual(p, { basis: { kind: "reset", assumedZone: null }, untilMs: REFUSED_15_OCT + 3600_000 + MARGIN, next: NO_LIMIT_WAIT });
   const past = planLimitWait({ kind: "instant", atMs: REFUSED_15_OCT - 3600_000 }, REFUSED_15_OCT, NO_LIMIT_WAIT);
   assert.equal(past.untilMs, REFUSED_15_OCT + MARGIN);
 });
 
 test("the run of 15 Oct 2026 waits until 23:11 UTC", () => {
   const p = planLimitWait(at(TEXT_15_OCT), REFUSED_15_OCT, NO_LIMIT_WAIT);
-  assert.deepEqual(p.basis, { kind: "reset" });
+  assert.deepEqual(p.basis, { kind: "reset", assumedZone: null });
   assert.equal(new Date(p.untilMs).toISOString(), "2026-10-15T23:11:00.000Z");
   assert.deepEqual(p.next, NO_LIMIT_WAIT);
 });
@@ -116,12 +116,12 @@ test("the run of 15 Oct 2026 waits until 23:11 UTC", () => {
 test("Q4: an earlier time is tried a minute later; earlier again waits for the next day", () => {
   const reset = at("resets 12:30am (UTC)");
   const first = planLimitWait(reset, REFUSED_15_OCT, NO_LIMIT_WAIT);
-  assert.deepEqual(first.basis, { kind: "pastReset", namedMs: Date.parse("2026-10-15T00:30:00Z") });
+  assert.deepEqual(first.basis, { kind: "pastReset", namedMs: Date.parse("2026-10-15T00:30:00Z"), assumedZone: null });
   assert.equal(first.untilMs, REFUSED_15_OCT + MARGIN);
   assert.deepEqual(first.next, { pastTried: true, unknownAttempts: 0 });
   const again = first.untilMs + 2000;
   const second = planLimitWait(reset, again, first.next);
-  assert.deepEqual(second.basis, { kind: "reset" });
+  assert.deepEqual(second.basis, { kind: "reset", assumedZone: null });
   assert.equal(new Date(second.untilMs).toISOString(), "2026-10-16T00:31:00.000Z");
   assert.deepEqual(second.next, NO_LIMIT_WAIT);
 });
@@ -129,7 +129,7 @@ test("Q4: an earlier time is tried a minute later; earlier again waits for the n
 test("Q4: an earlier time, then a later one, waits for the later one that day", () => {
   const first = planLimitWait(at("resets 12:30am (UTC)"), REFUSED_15_OCT, NO_LIMIT_WAIT);
   const second = planLimitWait(at("resets 5:00am (UTC)"), first.untilMs, first.next);
-  assert.deepEqual(second.basis, { kind: "reset" });
+  assert.deepEqual(second.basis, { kind: "reset", assumedZone: null });
   assert.equal(new Date(second.untilMs).toISOString(), "2026-10-15T05:01:00.000Z");
 });
 
@@ -141,6 +141,46 @@ test("Q2: no known end tries every 5 minutes, counting the tries; it clears a pa
     assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt });
     assert.equal(p.untilMs, now + USAGE_LIMIT_RETRY_SECONDS * 1000);
     assert.deepEqual(p.next, { pastTried: false, unknownAttempts: attempt });
+    state = p.next;
+    now = p.untilMs + 1000;
+  }
+});
+
+// Issue #264: a time a Codex refusal stated with no zone, read in the zone Interloq assumed.
+const utcZone = (): TimeZoneName => {
+  const z = timeZoneOf("UTC");
+  assert.ok(Result.isSuccess(z));
+  return z.success;
+};
+const localAt = (iso: string): LimitReset => {
+  const ms = Date.parse(iso);
+  const d = new Date(ms);
+  const date = calendarDateOf(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  const h = d.getUTCHours();
+  const time = clockTimeOf(h % 12 === 0 ? 12 : h % 12, d.getUTCMinutes(), h < 12 ? "am" : "pm");
+  assert.ok(Result.isSuccess(date) && Result.isSuccess(time));
+  return { kind: "localTime", at: { date: date.success, time: time.success, zone: utcZone() } };
+};
+const REFUSED_10_NOV = Date.parse("2026-11-10T01:10:12Z");
+
+test("a dated local time ahead waits until it plus the margin, naming the zone assumed", () => {
+  const p = planLimitWait(localAt("2026-11-11T10:03:00Z"), REFUSED_10_NOV, NO_LIMIT_WAIT);
+  assert.deepEqual(p, { basis: { kind: "reset", assumedZone: utcZone() }, untilMs: Date.parse("2026-11-11T10:04:00Z"), next: NO_LIMIT_WAIT });
+});
+
+test("a dated local time already past is tried once a minute later, then every 5 minutes", () => {
+  const reset = localAt("2026-11-09T10:03:00Z");
+  const first = planLimitWait(reset, REFUSED_10_NOV, NO_LIMIT_WAIT);
+  assert.deepEqual(first.basis, { kind: "pastReset", namedMs: Date.parse("2026-11-09T10:03:00Z"), assumedZone: utcZone() });
+  assert.equal(first.untilMs, REFUSED_10_NOV + MARGIN);
+  assert.deepEqual(first.next, { pastTried: true, unknownAttempts: 0 });
+  let state = first.next;
+  let now = first.untilMs + 1000;
+  for (const attempt of [1, 2, 3]) {
+    const p = planLimitWait(reset, now, state);
+    assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt });
+    assert.equal(p.untilMs, now + USAGE_LIMIT_RETRY_SECONDS * 1000);
+    assert.deepEqual(p.next, { pastTried: true, unknownAttempts: attempt });
     state = p.next;
     now = p.untilMs + 1000;
   }

@@ -1225,7 +1225,7 @@ describe("App and the draft", () => {
       const implLabel = (root: HTMLElement) => one(root, 'nav.tabs label[data-value="implementation"]');
       const FROM = Date.parse("2026-11-03T10:00:00Z");
       const UNTIL = Date.parse("2026-11-03T23:11:00Z");
-      const limited = { _tag: "Notified", event: { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset" }, fromMs: FROM, untilMs: UNTIL } };
+      const limited = { _tag: "Notified", event: { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL } };
       const shows = (root: HTMLElement, mark: Mark) => {
         expect(implLabel(root).textContent?.trim()).toBe(markedTabName(NAME, mark));
         // The seam: the tab's leading glyph is the title's, both markGlyph of one mark.
@@ -2950,7 +2950,7 @@ test("a countdown received 250 ms before its end is gone at its end, before the 
     const now = Date.UTC(2026, 9, 7, 12, 0, 0);
     vi.setSystemTime(now);
     const wait = { fromMs: now - 4750, untilMs: now + 250, waitId: 1 };
-    for (const props of [{ status: activityStatus("Codex — retry"), retry: wait }, { status: activityStatus("Claude — waiting"), wait: { ...wait, agent: "claude" as const, purpose: "planning", limitType: "five_hour", basis: { kind: "reset" } as const } }]) {
+    for (const props of [{ status: activityStatus("Codex — retry"), retry: wait }, { status: activityStatus("Claude — waiting"), wait: { ...wait, agent: "claude" as const, purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null } as const } }]) {
       vi.setSystemTime(now);
       const root = show(StatusLine, props);
       expect(root.querySelector("[role=progressbar]")).not.toBe(null);
@@ -3526,7 +3526,7 @@ test("each option card shows its label in bold as its own element and its descri
 // the wait elapsed and the time remaining, in place of the indeterminate one.
 test("the activity line shows a determinate progressbar and the time remaining during a usage-limit wait", () => {
   const now = Date.now();
-  const wait = { agent: "claude" as const, purpose: "planning", limitType: "five_hour", basis: { kind: "reset" } as const, fromMs: now - 3_600_000, untilMs: now + 3_600_000, waitId: 1 };
+  const wait = { agent: "claude" as const, purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null } as const, fromMs: now - 3_600_000, untilMs: now + 3_600_000, waitId: 1 };
   const root = show(StatusLine, { status: activityStatus("Claude — waiting"), wait });
   const bar = one(root, "[role=progressbar]");
   expect(bar.getAttribute("aria-label")).toBe(prompts.USAGE_LIMIT_WAITING_LABEL);

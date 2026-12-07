@@ -10,7 +10,7 @@ import { decodeServer } from "../src/protocol.ts";
 import { emptyRun, foldEvent, statusText } from "../web/src/state.ts";
 
 const UNTIL = Date.UTC(2026, 10, 3, 20, 14);
-const BASES: readonly LimitWaitBasis[] = [{ kind: "reset" }, { kind: "pastReset", namedMs: UNTIL - 60_000 }, { kind: "noKnownEnd", attempt: 2 }];
+const BASES: readonly LimitWaitBasis[] = [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 }];
 const CODEX_TYPES = [CODEX_RATE_LIMIT_TYPE, CODEX_CAPACITY_TYPE, CODEX_USAGE_LIMIT_TYPE, CODEX_QUOTA_TYPE];
 
 test("a Codex limit's names: capacity, usage limit and quota", () => {

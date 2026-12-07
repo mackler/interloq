@@ -38,13 +38,32 @@ export const clockTimeOf = (hour12: number, minute: number, meridiem: Meridiem):
 /** A time of day in a zone, as an error result's text names it. */
 export type TimeOfDay = Readonly<{ time: ClockTime; zone: TimeZoneName }>;
 
+/** A calendar date whose day exists in its month (issue #264), built by calendarDateOf alone. */
+export type CalendarDate = Brand.Branded<Readonly<{ year: number; month: number; day: number }>, "CalendarDate">;
+/** Why a year, month and day are not a date: a month outside 1–12 or a day the month lacks (Feb 30, Nov 31). */
+export type InvalidCalendarDate = Readonly<{ _tag: "InvalidCalendarDate"; year: number; month: number; day: number }>;
+
+/** The date a year, month (1–12) and day name, where that day exists. */
+export const calendarDateOf = (year: number, month: number, day: number): Result.Result<CalendarDate, InvalidCalendarDate> =>
+  Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day) && month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+    ? Result.succeed({ year, month, day } as CalendarDate)
+    : Result.fail({ _tag: "InvalidCalendarDate", year, month, day });
+
+/**
+ * A time to try again that a refusal stated with no time zone (issue #264): Codex writes its local time, a date and a
+ * time, or the time alone (`date` null) where the reset falls on its local today. `zone` is the zone Interloq assumed.
+ */
+export type LocalRetryTime = Readonly<{ date: CalendarDate | null; time: ClockTime; zone: TimeZoneName }>;
+
 /**
  * The reset of a usage limit as far as Interloq knows it: an instant a rate-limit event stated, a time of day read from
- * the error result's text, or none usable.
+ * the error result's text, a time a refusal stated without a zone and read in the zone Interloq assumed (issue #264),
+ * or none usable.
  */
 export type LimitReset =
   | Readonly<{ kind: "instant"; atMs: number }>
   | Readonly<{ kind: "timeOfDay"; at: TimeOfDay }>
+  | Readonly<{ kind: "localTime"; at: LocalRetryTime }>
   | Readonly<{ kind: "unknown" }>;
 /**
  * A refusal for a limit, the same for every agent (issue #251): its reset and its kind of limit (`limit_type` in the
@@ -78,39 +97,90 @@ export const timeOfDayIn = (text: string): TimeOfDay | null => {
   return Result.isSuccess(time) && Result.isSuccess(zone) ? { time: time.success, zone: zone.success } : null;
 };
 
-/** The wall-clock fields of an instant in a zone. */
-const wallOf = (ms: number, zone: TimeZoneName): Readonly<{ year: number; month: number; day: number; hour: number; minute: number; second: number }> => {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-  }).formatToParts(ms);
-  const field = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
-  return { year: field("year"), month: field("month"), day: field("day"), hour: field("hour"), minute: field("minute"), second: field("second") };
+/**
+ * The form of the time to try again a Codex usage-limit refusal states (issue #264), read from the Codex CLI 0.155.1
+ * binary's format strings (`" or try again at "`, `"%b %-d"` with the day's ordinal, `", %Y %-I:%M %p"`): the dated form
+ * `try again at Nov 11th, 2026 10:03 AM`, or the time alone `try again at 4:05 PM`, in any case.
+ */
+export const CODEX_RETRY_PATTERN =
+  /\btry again at (?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) (\d{1,2})(st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (am|pm)(?=[.\s)]|$)/gi;
+
+/** The English ordinal suffix of a day of the month: 1st 2nd 3rd 4th … 11th 12th 13th … 21st 22nd 23rd … 31st. */
+export const ordinalSuffix = (day: number): "st" | "nd" | "rd" | "th" => {
+  if (day % 100 >= 11 && day % 100 <= 13) return "th";
+  switch (day % 10) {
+    case 1:
+      return "st";
+    case 2:
+      return "nd";
+    case 3:
+      return "rd";
+    default:
+      return "th";
+  }
 };
 
-/** The zone's offset from UTC at an instant, in milliseconds (wall time minus UTC), to the second. */
-const offsetAt = (ms: number, zone: TimeZoneName): number => {
-  const w = wallOf(ms, zone);
-  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - (ms - (((ms % 1000) + 1000) % 1000));
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"] as const;
+
+/** The time to try again the last such phrase of a text states, read in `zone`, or null where none is read. */
+export const codexRetryTimeIn = (text: string, zone: TimeZoneName): LocalRetryTime | null => {
+  const m = [...text.matchAll(CODEX_RETRY_PATTERN)].at(-1);
+  if (m === undefined || m[5] === undefined || m[6] === undefined || m[7] === undefined) return null;
+  const time = clockTimeOf(Number(m[5]), Number(m[6]), m[7].toLowerCase() as Meridiem);
+  if (Result.isFailure(time)) return null;
+  if (m[1] === undefined || m[2] === undefined || m[3] === undefined || m[4] === undefined) return { date: null, time: time.success, zone };
+  const day = Number(m[2]);
+  if (m[3].toLowerCase() !== ordinalSuffix(day)) return null;
+  const date = calendarDateOf(Number(m[4]), MONTHS.indexOf(m[1].toLowerCase() as (typeof MONTHS)[number]) + 1, day);
+  return Result.isSuccess(date) ? { date: date.success, time: time.success, zone } : null;
+};
+
+/** A formatter of a zone's wall-clock fields on the 24-hour clock. */
+const wallFormat = (zone: TimeZoneName): Intl.DateTimeFormat =>
+  new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+
+/** The wall-clock time of an instant in a formatter's zone, as the instant that wall time names in UTC, to the second. */
+const wallAsUtc = (format: Intl.DateTimeFormat, ms: number): number => {
+  const parts = format.formatToParts(ms);
+  const field = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  return Date.UTC(field("year"), field("month") - 1, field("day"), field("hour"), field("minute"), field("second"));
+};
+
+const HOUR_MS = 3600_000;
+/** Every offset from −12 to +14 hours, and the change beside it, lies within this many hours of a wall time taken as UTC. */
+const OFFSET_SAMPLE_HOURS = 27;
+
+/**
+ * The instant at which a zone's clocks show a wall time, given as the instant that wall time names in UTC (issue #264).
+ * The zone's offset is sampled at every whole hour within 27 hours of it; each offset gives a candidate, and of those
+ * whose wall time is the one wanted the earliest is taken, so a time that occurs twice is its earlier instant. Where
+ * none is (a time the clocks skip), the candidate of the smallest offset, the one in force before the clocks went
+ * forward, is taken, which lands within the hour after the gap's start.
+ */
+const wallToInstant = (wallMs: number, zone: TimeZoneName): number => {
+  const format = wallFormat(zone);
+  const second = (ms: number): number => ms - (((ms % 1000) + 1000) % 1000);
+  const offsets = [...new Set(Array.from({ length: 2 * OFFSET_SAMPLE_HOURS + 1 }, (_, i) => {
+    const at = wallMs + (i - OFFSET_SAMPLE_HOURS) * HOUR_MS;
+    return wallAsUtc(format, at) - second(at);
+  }))];
+  const valid = offsets.map((o) => wallMs - o).filter((c) => wallAsUtc(format, c) === second(wallMs));
+  return valid.length > 0 ? Math.min(...valid) : wallMs - Math.min(...offsets);
 };
 
 /**
- * The instant of a time of day on the calendar day, in its zone, that contains `dayOfMs`, or on the day after. The
- * wall time is taken as UTC and corrected twice by the zone's offset. A wall time that does not exist on a day the
- * clocks go forward lands within an hour of it.
+ * The instant of a time of day on the calendar day, in its zone, that contains `dayOfMs`, or on the day after, through
+ * wallToInstant (issue #264): a time that occurs twice is its earlier instant, one the clocks skip is read with the
+ * offset before the gap.
  */
 export const instantOn = (at: TimeOfDay, dayOfMs: number, dayOffset: 0 | 1): number => {
-  const day = wallOf(dayOfMs, at.zone);
-  const guess = Date.UTC(day.year, day.month - 1, day.day + dayOffset, at.time.hour, at.time.minute);
-  const first = guess - offsetAt(guess, at.zone);
-  return guess - offsetAt(first, at.zone);
+  const day = new Date(wallAsUtc(wallFormat(at.zone), dayOfMs));
+  return wallToInstant(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + dayOffset, at.time.hour, at.time.minute), at.zone);
 };
+
+/** The instant of a date and a time of day in a zone (issue #264): an ambiguous time its earlier instant, a nonexistent one with the offset before the gap. */
+export const instantOfLocal = (date: CalendarDate, time: ClockTime, zone: TimeZoneName): number =>
+  wallToInstant(Date.UTC(date.year, date.month - 1, date.day, time.hour, time.minute), zone);
 
 /**
  * The margin added to a usage limit's stated reset (issue #68): the wait lasts until the reset plus this, and never less
@@ -140,8 +210,8 @@ export const CODEX_QUOTA_TYPE = "codex_quota";
  * usable reset, tried again every 5 minutes (requirement Q2), `attempt` counting the consecutive tries from 1.
  */
 export type LimitWaitBasis =
-  | Readonly<{ kind: "reset" }>
-  | Readonly<{ kind: "pastReset"; namedMs: number }>
+  | Readonly<{ kind: "reset"; assumedZone: TimeZoneName | null }>
+  | Readonly<{ kind: "pastReset"; namedMs: number; assumedZone: TimeZoneName | null }>
   | Readonly<{ kind: "noKnownEnd"; attempt: number }>;
 
 /** What the waits of one call so far carry to the next refusal: a past reset tried once, the tries with no known end. */
@@ -152,7 +222,7 @@ export const NO_LIMIT_WAIT: LimitWaitState = { pastTried: false, unknownAttempts
 export type LimitWaitPlan = Readonly<{ basis: LimitWaitBasis; untilMs: number; next: LimitWaitState }>;
 
 const MARGIN_MS = USAGE_LIMIT_MARGIN_SECONDS * 1000;
-const RESET: LimitWaitBasis = { kind: "reset" };
+const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
 
 /**
  * How long a refusal for a usage limit waits (issues #68 and #170). An instant is waited for plus the margin, and a past
@@ -167,8 +237,21 @@ export const planLimitWait = (reset: LimitReset, refusedAtMs: number, state: Lim
     case "timeOfDay": {
       const today = instantOn(reset.at, refusedAtMs, 0);
       if (today >= refusedAtMs) return { basis: RESET, untilMs: today + MARGIN_MS, next: NO_LIMIT_WAIT };
-      if (!state.pastTried) return { basis: { kind: "pastReset", namedMs: today }, untilMs: refusedAtMs + MARGIN_MS, next: { pastTried: true, unknownAttempts: 0 } };
+      if (!state.pastTried) return { basis: { kind: "pastReset", namedMs: today, assumedZone: null }, untilMs: refusedAtMs + MARGIN_MS, next: { pastTried: true, unknownAttempts: 0 } };
       return { basis: RESET, untilMs: instantOn(reset.at, refusedAtMs, 1) + MARGIN_MS, next: NO_LIMIT_WAIT };
+    }
+    case "localTime": {
+      const zone = reset.at.zone;
+      if (reset.at.date === null) {
+        const plan = planLimitWait({ kind: "timeOfDay", at: { time: reset.at.time, zone } }, refusedAtMs, state);
+        return plan.basis.kind === "noKnownEnd" ? plan : { ...plan, basis: { ...plan.basis, assumedZone: zone } };
+      }
+      const named = instantOfLocal(reset.at.date, reset.at.time, zone);
+      if (named >= refusedAtMs) return { basis: { kind: "reset", assumedZone: zone }, untilMs: named + MARGIN_MS, next: NO_LIMIT_WAIT };
+      if (!state.pastTried) return { basis: { kind: "pastReset", namedMs: named, assumedZone: zone }, untilMs: refusedAtMs + MARGIN_MS, next: { pastTried: true, unknownAttempts: 0 } };
+      // A dated time has no next day to move to: while refusals keep naming a time already past, it is tried every 5 minutes.
+      const plan = planLimitWait({ kind: "unknown" }, refusedAtMs, state);
+      return { ...plan, next: { ...plan.next, pastTried: true } };
     }
     case "unknown": {
       const attempt = state.unknownAttempts + 1;

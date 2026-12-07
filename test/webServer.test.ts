@@ -897,6 +897,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0
   const fake = new FakeSdk();
   const sdk: AgentSdk = {
     inheritedEnv: fake.inheritedEnv,
+    localTimeZone: fake.localTimeZone,
     readOutputTail: (p) => fake.readOutputTail(p),
     query: (p) => fake.query(p),
     stepReporter: (h) => fake.stepReporter(h),

@@ -77,7 +77,7 @@ test("(3) a usage limit with a recorded reset waits until it plus the margin, is
   assert.deepEqual(probe.ui.asked, []);
   const until = reset + USAGE_LIMIT_MARGIN_SECONDS * 1000;
   assert.deepEqual(sleeps, [until - START]);
-  assert.deepEqual(waitingOf(probe.ui.notified).map((w) => [w.limitType, w.basis, w.untilMs]), [[CODEX_USAGE_LIMIT_TYPE, { kind: "reset" }, until]]);
+  assert.deepEqual(waitingOf(probe.ui.notified).map((w) => [w.limitType, w.basis, w.untilMs]), [[CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: null }, until]]);
   assert.ok(probe.ui.notified.some((e) => e._tag === "UsageLimitLifted" && e.agent === "codex" && e.limitType === CODEX_USAGE_LIMIT_TYPE));
   const lifted = prompts.usageLimitLiftedLine("codex", CODEX_USAGE_LIMIT_TYPE, until - START);
   assert.ok(probe.ui.said.includes(lifted), lifted);

@@ -31,7 +31,7 @@ test("a plan write that hits a five-hour limit waits until it lifts, resumes, an
   assert.deepEqual(sleeps, [UNTIL - START]);
   assert.equal(probe.planner.prompts.length, 2);
   const conversation = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
-  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset" }, UNTIL);
+  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL);
   const liftedLine = prompts.usageLimitLiftedLine("claude", "five_hour", UNTIL - START);
   assert.ok(conversation.indexOf(waitLine) >= 0 && conversation.indexOf(waitLine) < conversation.indexOf(liftedLine), "the wait and its end are not in conversation.md in order");
   const waits = fs.readFileSync(path.join(probe.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.kind === "usage_limit_wait");
@@ -126,7 +126,7 @@ test("the regression of 15 Oct 2026: a reset named only in the error text is wai
   assert.deepEqual(probe.ui.asked, []);
   const until = Date.parse("2026-10-15T23:11:00Z");
   assert.deepEqual(sleeps, [until - REFUSED]);
-  const waitLine = prompts.usageLimitWaitLine("claude", null, { kind: "reset" }, until);
+  const waitLine = prompts.usageLimitWaitLine("claude", null, { kind: "reset", assumedZone: null }, until);
   const liftedLine = prompts.usageLimitLiftedLine("claude", null, until - REFUSED);
   assert.ok(conversation.indexOf(waitLine) >= 0 && conversation.indexOf(waitLine) < conversation.indexOf(liftedLine), "the wait and its end are not in conversation.md in order");
   assert.deepEqual(waits.map((w) => [w.basis, w.outcome]), [["reset", "lifted"]]);

@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { instantOn, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, USAGE_LIMIT_MARGIN_SECONDS } from "../src/limitReset.ts";
+import { Result } from "effect";
+import { instantOn, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS } from "../src/limitReset.ts";
 
 const RUNS = { numRuns: 300, seed: 20261015 };
 const ZONES = ["UTC", "Asia/Kolkata", "America/New_York", "Etc/GMT+5"] as const;
@@ -122,6 +123,22 @@ test("after a past reset was tried, a time of day is always waited for, within a
       const named = p.untilMs - MARGIN;
       assert.ok(named >= refused && named <= refused + DAY_MS);
       assert.ok(p.untilMs > refused);
+    }),
+    RUNS,
+  );
+});
+
+// Issue #264: a time alone that a Codex refusal stated plans as Claude Code's time of day does, naming the zone assumed.
+test("a local time with no date plans the waits of the same time of day, with its zone assumed", () => {
+  fc.assert(
+    fc.property(arbTime, arbInstant, fc.constantFrom(...ZONES), fc.boolean(), fc.nat({ max: 5 }), (t, refused, name, pastTried, unknownAttempts) => {
+      const at = timeOfDayIn(textOf(t, name));
+      const zone = timeZoneOf(name);
+      assert.ok(at !== null && Result.isSuccess(zone));
+      const state: LimitWaitState = { pastTried, unknownAttempts };
+      const day = planLimitWait({ kind: "timeOfDay", at }, refused, state);
+      const local = planLimitWait({ kind: "localTime", at: { date: null, time: at.time, zone: zone.success } }, refused, state);
+      assert.deepEqual(local, { ...day, basis: day.basis.kind === "noKnownEnd" ? day.basis : { ...day.basis, assumedZone: zone.success } });
     }),
     RUNS,
   );

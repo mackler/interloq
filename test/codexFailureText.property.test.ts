@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { classifyCodex, NETWORK_CODES } from "../src/transport.ts";
-import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitReset } from "../src/limitReset.ts";
+import { Result } from "effect";
+import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitReset, timeZoneOf } from "../src/limitReset.ts";
+import { codexRetryTextAt } from "./helpers.ts";
 import { classifiedText, codexFailureMessage, exitText, plainFailure } from "../src/codexArgs.ts";
 import { turnFailure } from "../src/codex.ts";
 
@@ -98,6 +100,37 @@ test("a plain transport text keeps the network code it names", () => {
       const text = `${cause} ${log}`;
       fc.pre(classifyCodex(plainFailure(text)).kind === "transport");
       assert.equal((turnFailure(plainFailure(text), null) as { networkCode: unknown }).networkCode, n);
+    }),
+    RUNS,
+  );
+});
+
+// Issue #264: a time that reads back changes no other field of the refusal: with a zone and without, the same kind,
+// limit type, agent and message; only the reset differs.
+test("reading the time to try again changes no field of a refusal but its reset", () => {
+  const utc = timeZoneOf("UTC");
+  assert.ok(Result.isSuccess(utc));
+  const phrase = fc.option(fc.integer({ min: Date.parse("2020-01-01T00:00:00Z"), max: Date.parse("2100-01-01T00:00:00Z") }).map((ms) => ` or ${codexRetryTextAt(ms, "UTC")}.`), { nil: "" });
+  const text = fc.oneof(fc.constantFrom(...LIMIT_CAUSES.map(([c]) => c), ...CREDENTIAL_CAUSES, ...OTHER_LOG), fc.string());
+  const failure = fc.oneof(
+    fc.tuple(text, phrase).map(([t, p]) => plainFailure(t + p)),
+    fc.tuple(text, phrase, fc.string()).map(([t, p, exit]) => ({ kind: "recorded" as const, cause: t + p, exit })),
+  );
+  fc.assert(
+    fc.property(failure, (f) => {
+      const read = classifyCodex(f, null, { kind: "unknown" }, false, utc.success);
+      const unread = classifyCodex(f, null, { kind: "unknown" }, false, null);
+      assert.equal(read.kind, unread.kind);
+      if (read.kind === "limited" && unread.kind === "limited") assert.equal(read.limitType, unread.limitType);
+      const a = turnFailure(f, null, { kind: "unknown" }, null, utc.success);
+      const b = turnFailure(f, null, { kind: "unknown" }, null, null);
+      assert.equal(a._tag, b._tag);
+      assert.equal(a.message, b.message);
+      assert.equal(a.message, codexFailureMessage(f));
+      if (a._tag === "UsageLimited" && b._tag === "UsageLimited") {
+        assert.equal(a.agent, b.agent);
+        assert.equal(a.limitType, b.limitType);
+      }
     }),
     RUNS,
   );

@@ -19,6 +19,7 @@ export const liveSdk = (): AgentSdk => {
   return {
     query,
     inheritedEnv: process.env,
+    localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     readOutputTail: async (path) => {
       try {
         const handle = await open(path, "r");

@@ -79,6 +79,8 @@ export class FakeSdk implements AgentSdk {
   readonly calls: Call[] = [];
   /** A made-up environment, so that a test sees exactly what each call carries (issue #78). */
   readonly inheritedEnv: Readonly<Record<string, string | undefined>>;
+  /** Issue #264: the zone the Codex CLI would write its local times in, UTC unless a test names another. */
+  readonly localTimeZone: string;
   readonly threads: { options: ThreadOptions | undefined; calls: ThreadCall[] }[] = [];
   private readonly scripts: Script[];
   private readonly turns: TurnAnswer[];
@@ -93,7 +95,8 @@ export class FakeSdk implements AgentSdk {
     for (const resolve of current) resolve();
   }
 
-  constructor(scripts: Script[] = [], turns: TurnAnswer[] = [], env: Readonly<Record<string, string | undefined>> = {}) {
+  constructor(scripts: Script[] = [], turns: TurnAnswer[] = [], env: Readonly<Record<string, string | undefined>> = {}, localTimeZone = "UTC") {
+    this.localTimeZone = localTimeZone;
     this.inheritedEnv = { PATH: "/fake/bin", HOME: "/fake/home", BASH_MAX_TIMEOUT_MS: "1", ...env };
     this.scripts = [...scripts];
     this.turns = [...turns];

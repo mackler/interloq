@@ -71,6 +71,7 @@ test("the seam with the classifier: the reviewer fails such a turn with Transpor
   const fake = new FakeSdk();
   const sdk: AgentSdk = {
     inheritedEnv: fake.inheritedEnv,
+    localTimeZone: fake.localTimeZone,
     readOutputTail: (p) => fake.readOutputTail(p),
     query: (p) => fake.query(p),
     stepReporter: (h) => fake.stepReporter(h),
@@ -251,6 +252,7 @@ test("a CLI that records a 429 in its session file and exits 1 fails the turn wi
   const fake = new FakeSdk();
   const sdk: AgentSdk = {
     inheritedEnv: fake.inheritedEnv,
+    localTimeZone: fake.localTimeZone,
     readOutputTail: (p) => fake.readOutputTail(p),
     query: (p) => fake.query(p),
     stepReporter: (h) => fake.stepReporter(h),

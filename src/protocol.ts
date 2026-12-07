@@ -284,10 +284,11 @@ export const PresentedQuestionSchema = Schema.Struct({
   decision: Schema.NullOr(Int),
 });
 
-/** LimitWaitBasis of src/limitReset.ts (issue #170): what a usage limit's wait rests on; a try is counted from 1. */
+/** LimitWaitBasis of src/limitReset.ts (issue #170): what a usage limit's wait rests on; a try is counted from 1; issue #264: the zone a stated time was read in, decoded null where a record lacks it. */
+const AssumedZoneSchema = Schema.NullOr(Str.pipe(Schema.brand("TimeZoneName"))).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
 const LimitWaitBasisSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("reset") }),
-  Schema.Struct({ kind: Schema.Literal("pastReset"), namedMs: Schema.Finite }),
+  Schema.Struct({ kind: Schema.Literal("reset"), assumedZone: AssumedZoneSchema }),
+  Schema.Struct({ kind: Schema.Literal("pastReset"), namedMs: Schema.Finite, assumedZone: AssumedZoneSchema }),
   Schema.Struct({ kind: Schema.Literal("noKnownEnd"), attempt: S.PositiveInt }),
 ]);
 

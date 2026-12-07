@@ -235,10 +235,10 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
   assert.equal(guards, 1);
   const until = reset + MARGIN_MS;
   assert.deepEqual(ui.notified.filter((e) => e._tag === "UsageLimitWaiting" || e._tag === "UsageLimitLifted" || e._tag === "TransportRecovered"), [
-    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "review", limitType: "five_hour", basis: { kind: "reset" }, fromMs: START, untilMs: until, wait: 1 },
+    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "review", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: START, untilMs: until, wait: 1 },
     { _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: until - START },
   ]);
-  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset" }, until);
+  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until);
   const liftedLine = prompts.usageLimitLiftedLine("claude", "five_hour", until - START);
   assert.ok(ui.said.includes(waitLine), "the wait line was not said");
   assert.ok(conversation().includes(waitLine) && conversation().includes(liftedLine), "the wait is not in conversation.md");
@@ -252,7 +252,7 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
 
 test("the wait lines name the limit and the instant it lifts in UTC, and the time waited", () => {
   const until = Date.UTC(2026, 8, 30, 8, 11);
-  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset" }, until), "Claude Code: five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
+  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until), "Claude Code: five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
   assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Claude Code: the usage limit has lifted after 2:31:00; continuing");
   assert.equal(prompts.limitName("seven_day"), "weekly limit");
   assert.equal(prompts.limitName(null), "usage limit");
@@ -341,7 +341,7 @@ test("a time of day later than the refusal: one wait until that time plus a minu
   assert.deepEqual(exit, Exit.succeed("reply 2"));
   assert.deepEqual(calls, [1, 2]);
   assert.deepEqual(sleeps, [Date.parse("2026-10-15T23:11:00Z") - REFUSED_15_OCT]);
-  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [{ kind: "reset" }]);
+  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [{ kind: "reset", assumedZone: null }]);
   assert.ok(ui.notified.some((e) => e._tag === "UsageLimitLifted"));
   assert.deepEqual(usage().filter((l) => l.kind === "usage_limit_wait").map((l) => [l.basis, l.outcome]), [["reset", "lifted"]]);
   assert.deepEqual(ui.asked, []);
@@ -357,7 +357,7 @@ test("Q4: a time earlier than the refusal is tried a minute later; earlier again
   assert.deepEqual(calls, [1, 2, 3]);
   const second = REFUSED_15_OCT + MARGIN_MS;
   assert.deepEqual(sleeps, [MARGIN_MS, Date.parse("2026-10-16T00:31:00Z") - second]);
-  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [{ kind: "pastReset", namedMs: Date.parse("2026-10-15T00:30:00Z") }, { kind: "reset" }]);
+  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [{ kind: "pastReset", namedMs: Date.parse("2026-10-15T00:30:00Z"), assumedZone: null }, { kind: "reset", assumedZone: null }]);
   assert.ok(conversation().includes(prompts.usageLimitTryingAgainLine("claude", null)), "the try after the past reset is not recorded");
   assert.deepEqual(usage().filter((l) => l.kind === "usage_limit_wait").map((l) => [l.basis, l.outcome]), [["pastReset", "elapsed"], ["reset", "lifted"]]);
   assert.deepEqual(ui.asked, []);

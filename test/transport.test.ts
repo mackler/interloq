@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CONTEXT_TOO_LONG_PATTERN, type ClaudeFailure, classifyClaude, classifyCodex, processEndOf, rejectionOf } from "../src/transport.ts";
-import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, timeOfDayIn } from "../src/limitReset.ts";
+import { Result } from "effect";
+import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, instantOfLocal, type LimitReset, timeOfDayIn, timeZoneOf } from "../src/limitReset.ts";
 import { codexFailureMessage, exitText, recordedFailureText } from "../src/codexArgs.ts";
 import { HALT, HALTED_TEXT } from "./codexHalt270.ts";
 
@@ -319,4 +320,45 @@ test("codexFailureMessage renders the halt of #261's run as the run recorded it"
 
 test("classifyCodex over the halt of #261's run, given as its two parts, is a rate limit", () => {
   assert.deepEqual(classifyCodex(HALT), { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_RATE_LIMIT_TYPE });
+});
+
+// Issue #264 (the developer's instruction of 10 Nov 2026): a Codex usage-limit or quota refusal that states when to try
+// again is a stated reset, read in the zone given; the session file's reset wins; capacity and a 429 read nothing.
+const UTC_ZONE = (() => {
+  const z = timeZoneOf("UTC");
+  assert.ok(Result.isSuccess(z));
+  return z.success;
+})();
+const REFUSAL_261 = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Nov 11th, 2026 10:03 AM.";
+const instantOfReset = (r: LimitReset): string | null =>
+  r.kind === "localTime" && r.at.date !== null ? new Date(instantOfLocal(r.at.date, r.at.time, r.at.zone)).toISOString() : null;
+
+test("issue #264: a Codex usage limit stating its time is limited with that time, read in the zone given", () => {
+  const kind = classifyCodex(REFUSAL_261, null, { kind: "unknown" }, false, UTC_ZONE);
+  assert.ok(kind.kind === "limited");
+  assert.equal(kind.limitType, CODEX_USAGE_LIMIT_TYPE);
+  assert.equal(instantOfReset(kind.reset), "2026-11-11T10:03:00.000Z");
+  assert.equal(kind.reset.kind === "localTime" ? kind.reset.at.zone : null, "UTC");
+});
+
+test("issue #264: the session file's reset wins over the text", () => {
+  const session: LimitReset = { kind: "instant", atMs: Date.parse("2026-11-10T05:00:00Z") };
+  assert.deepEqual(classifyCodex(REFUSAL_261, null, session, false, UTC_ZONE), { kind: "limited", reset: session, limitType: CODEX_USAGE_LIMIT_TYPE });
+});
+
+test("issue #264: a quota stating its time reads it; capacity and a 429 stating one read nothing", () => {
+  const quota = classifyCodex("Quota exceeded. Check your plan and billing details, or try again at Nov 11th, 2026 10:03 AM.", null, { kind: "unknown" }, false, UTC_ZONE);
+  assert.ok(quota.kind === "limited" && quota.limitType === CODEX_QUOTA_TYPE);
+  assert.equal(instantOfReset(quota.reset), "2026-11-11T10:03:00.000Z");
+  for (const m of ["Selected model is at capacity. Please try again at Nov 11th, 2026 10:03 AM.", "429 Too Many Requests: try again at Nov 11th, 2026 10:03 AM."]) {
+    const kind = classifyCodex(m, null, { kind: "unknown" }, false, UTC_ZONE);
+    assert.ok(kind.kind === "limited", m);
+    assert.deepEqual(kind.reset, { kind: "unknown" }, m);
+  }
+});
+
+test("issue #264: with no zone known nothing is read, and the CLI's exit text never gives the time", () => {
+  assert.deepEqual(classifyCodex(REFUSAL_261, null, { kind: "unknown" }, false, null), { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_USAGE_LIMIT_TYPE });
+  const fromExit = classifyCodex({ kind: "recorded", cause: "You've hit your usage limit.", exit: "Codex Exec exited with code 1: try again at Nov 11th, 2026 10:03 AM." }, null, { kind: "unknown" }, false, UTC_ZONE);
+  assert.deepEqual(fromExit, { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_USAGE_LIMIT_TYPE });
 });

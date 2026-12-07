@@ -1,3 +1,4 @@
+import type { TimeZoneName } from "../src/limitReset.ts";
 import { ENDINGS, endedEvent } from "./endingFixtures.ts";
 import { PREPARATION_VIEW_OFF } from "../src/preparationSwitch.ts";
 import { CORRECTION_SCOPE_FIELD, NO_STEP_CHECKS, WORK_EFFECT_FIELD } from "../src/schema.ts";
@@ -55,10 +56,11 @@ const block = fc.oneof(
 );
 const shownBlock = fc.oneof(block, fc.record({ kind: fc.constant("document" as const), markdown: text }));
 const explanation = fc.record({ id: text, term: text, senses: fc.array(text, { minLength: 1, maxLength: 2 }) });
-// Issue #170: what a usage limit's wait rests on.
+// Issue #170: what a usage limit's wait rests on; issue #264: the zone a stated time was read in, or none.
+const assumedZone = fc.constantFrom(null, "UTC" as TimeZoneName, "America/New_York" as TimeZoneName);
 const limitBasis = fc.oneof(
-  fc.constant({ kind: "reset" as const }),
-  fc.record({ kind: fc.constant("pastReset" as const), namedMs: nat }),
+  fc.record({ kind: fc.constant("reset" as const), assumedZone: assumedZone }),
+  fc.record({ kind: fc.constant("pastReset" as const), namedMs: nat, assumedZone: assumedZone }),
   fc.record({ kind: fc.constant("noKnownEnd" as const), attempt: fc.integer({ min: 1, max: 1000 }) }),
 );
 const sense = text.filter((t) => t.trim() !== "").map((t) => t as Sense);
@@ -591,10 +593,18 @@ test("a PhaseBegan and a PhaseEnded of a Full test suite decode", () => {
 test("a usage limit's wait decodes with each basis, and not with a try numbered 0 or without its basis", () => {
   const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
   const waiting = { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1 };
-  for (const basis of [{ kind: "reset" }, { kind: "pastReset", namedMs: 5 }, { kind: "noKnownEnd", attempt: 1 }])
+  for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 5, assumedZone: "UTC" }, { kind: "noKnownEnd", attempt: 1 }])
     assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis } } });
   assert.ok(Result.isFailure(decodeServer(frame({ ...waiting, basis: { kind: "noKnownEnd", attempt: 0 } }))));
   assert.ok(Result.isFailure(decodeServer(frame(waiting))));
+});
+
+// Issue #264: a basis recorded before the zone assumed decodes it as none; a zone round-trips.
+test("a reset basis without its assumed zone decodes it null, and one with it keeps it", () => {
+  const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
+  const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1 };
+  for (const [basis, zone] of [[{ kind: "reset" }, null], [{ kind: "pastReset", namedMs: 5 }, null], [{ kind: "reset", assumedZone: "UTC" }, "UTC"]] as const)
+    assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis: { ...basis, assumedZone: zone } } } });
 });
 
 // Issue #201: a network try round-trips with every network code, and a code outside the list does not decode.
@@ -709,7 +719,7 @@ test("the four endable waits carry their id, required, and WaitEndedEarly decode
     { _tag: "NetworkRetrying", agent: "claude", purpose: "planning", what: "a plan", attempt: 1, code: "EAI_AGAIN", delaySeconds: 40, fault: "x", fromMs: 0, untilMs: 40_000, wait: 4 },
     { _tag: "TrackerRetrying", tracker: "GitHub", what: "reading item 1", attempt: 1, of: 5, delaySeconds: 15, fault: "x", fromMs: 0, untilMs: 15_000, wait: 5 },
     { _tag: "TrackerRateLimitWaiting", tracker: "GitLab", what: "reading item 130", stated: true, fromMs: 0, untilMs: 31_000, wait: 7 },
-    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset" }, fromMs: 0, untilMs: 300_000, wait: 6 },
+    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 300_000, wait: 6 },
     { _tag: "WaitEndedEarly", wait: 6 },
   ];
   for (const event of events) {
