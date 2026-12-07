@@ -38,7 +38,7 @@ test("(1) a plan review refused with a stated time waits once until it, says and
   assert.deepEqual(probe.ui.asked, []);
   assert.deepEqual(sleeps, [UNTIL - START]);
   const waits = waitingOf(probe.ui.notified);
-  assert.deepEqual(waits.map((w) => [w.agent, w.limitType, w.basis.kind, w.untilMs]), [["codex", CODEX_USAGE_LIMIT_TYPE, "reset", UNTIL]]);
+  assert.deepEqual(waits.map((w) => [w.agent, w.limitType, w.basis.kind, w.untilMs, w.refusalUrl]), [["codex", CODEX_USAGE_LIMIT_TYPE, "reset", UNTIL, "https://chatgpt.com/codex/settings/usage"]]);
   assert.ok(probe.ui.notified.some((e) => e._tag === "UsageLimitLifted" && e.agent === "codex"));
   const conversation = read(probe.dir, "conversation.md");
   const [wait] = waits;

@@ -19,7 +19,7 @@ afterEach(() => {
 
 const NOW = 1_000_000;
 const retry: EndableWait = { fromMs: NOW, untilMs: NOW + 10_000, waitId: 4 };
-const limit: LimitWait = { agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: NOW, untilMs: NOW + 60_000, waitId: 5 };
+const limit: LimitWait = { agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: NOW, untilMs: NOW + 60_000, waitId: 5, refusalUrl: null };
 const status = { _tag: "Activity" as const, text: "waiting" };
 
 const mountLine = (props: { retry?: EndableWait | null; wait?: LimitWait | null; compact?: boolean; sent?: boolean }) => {

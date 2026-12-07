@@ -23,6 +23,8 @@
   import AnsweredQuestion from "./AnsweredQuestion.svelte";
   import Disclosure from "./Disclosure.svelte";
   import StatusLine from "./StatusLine.svelte";
+  import LongWaitNotice from "./LongWaitNotice.svelte";
+  import { longWaitNoticeOf } from "../longWait.ts";
   import LiveOutput from "./LiveOutput.svelte";
   import { COMPACT_PANEL_LINES, EMPTY_PANEL, hasRunning, type LivePanel, PANEL_LINES } from "../livePanel.ts";
 
@@ -50,6 +52,8 @@
     return () => observer.disconnect();
   });
   const d = $derived(run.dashboard);
+  // Issue #264: the notice of a wait for a usage limit whose stated end is more than an hour away, in the full form only.
+  const longWait = $derived(compact ? null : longWaitNoticeOf(run));
   const last = $derived(lastAnswer(d));
   const listId = $derived(`dashboard-answers-${run.id}-${compact ? "compact" : "full"}`);
   const documentId = $derived(`dashboard-document-${run.id}-${compact ? "compact" : "full"}`);
@@ -75,6 +79,7 @@
     {/if}
   {/if}
   <StatusLine status={d.status} retry={run.retry?.wait ?? null} wait={run.limitWait} {compact} {onEndWait} {endWaitSent} />
+  {#if longWait !== null}<LongWaitNotice notice={longWait} />{/if}
   <div class="regions">
     {#if !compact}
       {#if d.clarificationHelp !== null}<p class="help m3-font-body-small" data-clarification-help>{d.clarificationHelp}</p>{/if}

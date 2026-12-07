@@ -28,7 +28,7 @@ import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import { E2E_ITEMS, PREPARED_ITEM } from "./ports.ts";
 import { NoTracker } from "../src/errors.ts";
 import type { RunMode } from "../src/runMode.ts";
-import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOptions, tempRepo, testWiring, trackerAccessOf, questionOf, entryOf, para, ack, summaryReply } from "../test/helpers.ts";
+import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOptions, tempRepo, testWiring, trackerAccessOf, questionOf, entryOf, para, ack, summaryReply, codexRetryTextAt } from "../test/helpers.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
@@ -487,6 +487,13 @@ const LIVE_QUESTION_OPTIONS = LONG_ANSWERS.slice(0, 2).map((a) => {
 // its planning call (its tab running).
 SCENARIOS.tabStatesLayout = {
   steps: [{ limit: { reset: { kind: "instant", atMs: Date.now() + 3_600_000 }, limitType: "seven_day" } }, { hang: true }],
+};
+// Issue #264: an implementation run whose plan review Codex refuses for a usage limit, stating a time two days away,
+// so the run waits two days with the dashboard's notice of a long wait under its status line.
+SCENARIOS.longLimitWait = {
+  steps: [{ output: noQuestions, plan: "1. [ ] the step\n" }],
+  reviews: [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }, { issues: [] }],
+  execs: [finished],
 };
 SCENARIOS.liveOutputQuestion = askedInPlanReview({
   steps: [

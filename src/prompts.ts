@@ -3957,6 +3957,38 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
 export function limitRefusalsLine(agent: Agent, limitType: string | null, count: number, firstMs: number, latestMs: number, untilMs: number): string {
   return `${agentName(agent)} refused the request ${count} times for its ${limitName(limitType)}, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
 }
+/** Issue #264: the accessible name of the dashboard's notice of a long wait for a usage limit. */
+export const LONG_WAIT_NOTICE_LABEL = "Long wait for a usage limit";
+/** Issue #264: when a long wait ends and how far off that is from the refusal; the run waits by itself and asks nothing. */
+export function longWaitEndText(agent: Agent, limitType: string | null, fromMs: number, untilMs: number): string {
+  return `${agentName(agent)}'s ${limitName(limitType)} ends at ${utcMinute(untilMs)}, ${longDurationText(untilMs - fromMs)} after ${agentName(agent)} refused the request; the run waits until then by itself and asks you nothing.`;
+}
+/** A long span in days, hours and minutes, the largest two units that are not zero. */
+function longDurationText(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  const units = [
+    [Math.floor(minutes / 1440), "day"],
+    [Math.floor((minutes % 1440) / 60), "hour"],
+    [minutes % 60, "minute"],
+  ] as const;
+  const shown = units.filter(([n]) => n > 0).slice(0, 2).map(([n, unit]) => `${n} ${unit}${n === 1 ? "" : "s"}`);
+  return shown.length === 0 ? "less than a minute" : shown.join(" ");
+}
+/** Issue #264: what ends a long wait at once: credits bought at the refusal's address, then Try again now. */
+export function longWaitCreditsText(url: string | null): string {
+  return url === null
+    ? `Pressing "${END_WAIT_LABEL}" makes the request again at once; it succeeds only once the limit has lifted.`
+    : `Buying credits at ${url} and then pressing "${END_WAIT_LABEL}" ends the wait at once.`;
+}
+/** Issue #264: what Stop task does during a long wait, by the run's mode. */
+export function longWaitStopText(mode: RunMode): string {
+  switch (mode) {
+    case "implementation":
+      return "Stop task ends the run with exit code 130; the changes it has not committed stay uncommitted in the working tree and are not moved to a branch.";
+    case "refinement":
+      return "Stop task ends the run with exit code 130; a refinement run has changed no file of the project.";
+  }
+}
 /** The end of a wait for a usage limit whose end was not stated (issue #170): a try, with no claim that the limit lifted. */
 export function usageLimitTryingAgainLine(agent: Agent, limitType: string | null): string {
   return `${agentName(agent)}: trying again after the wait for the ${waitedLimitNoun(limitType)}`;

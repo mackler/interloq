@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { calendarDateOf, clockTimeOf, instantOn, type LimitReset, type TimeZoneName, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, httpsUrlOf, instantOn, type LimitReset, refusalUrlOf, type TimeZoneName, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 
 const TEXT_15_OCT = "You've hit your session limit · resets 11:10pm (UTC)";
 const REFUSED_15_OCT = Date.parse("2026-10-15T00:57:16Z");
@@ -184,4 +184,14 @@ test("a dated local time already past is tried once a minute later, then every 5
     state = p.next;
     now = p.untilMs + 1000;
   }
+});
+
+// Issue #264 (S5): the link a refusal names, extracted, then accepted only as a whole https address.
+test("refusalUrlOf takes the refusal's https address; httpsUrlOf accepts exactly an https address", () => {
+  const text = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Nov 11th, 2026 10:03 AM.";
+  assert.equal(refusalUrlOf(text), "https://chatgpt.com/codex/settings/usage");
+  assert.equal(refusalUrlOf("see (https://example.com/a)."), "https://example.com/a");
+  for (const m of ["Visit javascript:alert(1) now", "Visit http://chatgpt.com/codex/settings/usage now", "no address at all", ""]) assert.equal(refusalUrlOf(m), null, m);
+  assert.equal(httpsUrlOf("https://chatgpt.com/codex/settings/usage"), "https://chatgpt.com/codex/settings/usage");
+  for (const t of ["Visit https://chatgpt.com/codex/settings/usage", " https://chatgpt.com/codex/settings/usage", "http://chatgpt.com/codex/settings/usage", "https://", "javascript:alert(1)"]) assert.equal(httpsUrlOf(t), null, t);
 });

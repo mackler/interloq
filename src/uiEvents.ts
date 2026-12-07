@@ -77,7 +77,7 @@ export type UiEvent =
   /** A tracker request succeeded after a repeat, or the item read back showed a write applied. */
   | Readonly<{ _tag: "TrackerRecovered"; tracker: string }>
   // Issue #68: a wait for a usage limit with a stated reset, from its start to its scheduled end, and its end.
-  | Readonly<{ _tag: "UsageLimitWaiting"; agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis; fromMs: number; untilMs: number; wait: number }>
+  | Readonly<{ _tag: "UsageLimitWaiting"; agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis; fromMs: number; untilMs: number; wait: number; /** Issue #264: the https address the refusal names, or null. */ refusalUrl: string | null }>
   /** Issue #215: the developer ended the wait `wait` (the id its announcing event carried); its request is made again now. */
   | Readonly<{ _tag: "WaitEndedEarly"; wait: number }>
   | Readonly<{ _tag: "UsageLimitLifted"; agent: Agent; limitType: string | null; waitedMs: number }>

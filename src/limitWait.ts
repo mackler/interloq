@@ -4,7 +4,7 @@
 // data to put on its events, records and lines, and compares no agent by name, so adding an agent changes nothing here.
 import { Clock, Effect, Exit, Ref } from "effect";
 import type { UsageLimited, UserStopped } from "./errors.ts";
-import { type LimitWaitState, planLimitWait } from "./limitReset.ts";
+import { type LimitWaitState, planLimitWait, refusalUrlOf } from "./limitReset.ts";
 import type { RefusalRun } from "./refusalRun.ts";
 import * as prompts from "./prompts.ts";
 import { Store, type StoreError, type StoreShape, Ui, type UiShape } from "./services.ts";
@@ -68,7 +68,7 @@ export const waitOutLimit = (
         // Issues #233 and #251: the refusal's own text is said and written, so the real cause is seen, not only the wait.
         // Issue #264: a wait with no end read quotes it in its own line, so it is said once.
         if (first && basis.kind !== "noKnownEnd") yield* say(prompts.limitRefusalLine(agent, error.message));
-        yield* ui.notify({ _tag: "UsageLimitWaiting", agent, purpose, limitType, basis, fromMs, untilMs, wait: handle.id });
+        yield* ui.notify({ _tag: "UsageLimitWaiting", agent, purpose, limitType, basis, fromMs, untilMs, wait: handle.id, refusalUrl: refusalUrlOf(error.message) });
         yield* first ? say(prompts.usageLimitWaitLine(agent, limitType, basis, untilMs, error.message)) : writeRunLine(untilMs);
         // One uninterruptible step from the begin record to the finalizer's attachment, so that an interruption between
         // them takes effect only in the sleep, and the finalizer always clears the checkpoint's note.

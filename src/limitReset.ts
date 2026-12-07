@@ -259,3 +259,22 @@ export const planLimitWait = (reset: LimitReset, refusedAtMs: number, state: Lim
     }
   }
 };
+
+/**
+ * Issue #264: a refusal's link as a whole value: the text itself where it is an absolute https address and nothing
+ * else (its parsed `href` equal to the text), null otherwise, so a text with anything around the address is refused.
+ */
+export const httpsUrlOf = (text: string): string | null => {
+  if (!URL.canParse(text)) return null;
+  const url = new URL(text);
+  return url.protocol === "https:" && url.hostname !== "" && url.href === text ? text : null;
+};
+
+/**
+ * Issue #264: the first https address a refusal's message names, up to whitespace, a trailing period, comma or closing
+ * parenthesis removed, and kept only where httpsUrlOf accepts it whole.
+ */
+export const refusalUrlOf = (message: string): string | null => {
+  const candidate = /https:\/\/\S+/.exec(message)?.[0];
+  return candidate === undefined ? null : httpsUrlOf(candidate.replace(/[.,)]+$/, ""));
+};

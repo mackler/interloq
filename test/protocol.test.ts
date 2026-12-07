@@ -147,7 +147,7 @@ const uiEvent: fc.Arbitrary<UiEvent> = fc.oneof(
   // Issue #219: a tracker's rate-limit wait.
   fc.record({ _tag: fc.constant("TrackerRateLimitWaiting" as const), wait: nat, tracker: text, what: text, stated: fc.boolean(), fromMs: nat, untilMs: nat }),
   // Issue #170: a usage limit's wait with its basis.
-  fc.record({ _tag: fc.constant("UsageLimitWaiting" as const), wait: nat, agent, purpose: text, limitType: fc.option(text, { nil: null }), basis: limitBasis, fromMs: nat, untilMs: nat }),
+  fc.record({ _tag: fc.constant("UsageLimitWaiting" as const), wait: nat, agent, purpose: text, limitType: fc.option(text, { nil: null }), basis: limitBasis, fromMs: nat, untilMs: nat, refusalUrl: fc.constantFrom(null, "https://chatgpt.com/codex/settings/usage", "https://example.com/a?b=c") }),
   fc.record({ _tag: fc.constant("UsageLimitLifted" as const), agent, limitType: fc.option(text, { nil: null }), waitedMs: nat }),
   // Issue #215: a wait the developer ended early.
   fc.record({ _tag: fc.constant("WaitEndedEarly" as const), wait: nat }),
@@ -592,7 +592,7 @@ test("a PhaseBegan and a PhaseEnded of a Full test suite decode", () => {
 // Issue #170: a usage limit's wait carries its basis; a try with no known end counts from 1.
 test("a usage limit's wait decodes with each basis, and not with a try numbered 0 or without its basis", () => {
   const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
-  const waiting = { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1 };
+  const waiting = { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1, refusalUrl: null };
   for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 5, assumedZone: "UTC" }, { kind: "noKnownEnd", attempt: 1 }])
     assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis } } });
   assert.ok(Result.isFailure(decodeServer(frame({ ...waiting, basis: { kind: "noKnownEnd", attempt: 0 } }))));
@@ -602,9 +602,19 @@ test("a usage limit's wait decodes with each basis, and not with a try numbered 
 // Issue #264: a basis recorded before the zone assumed decodes it as none; a zone round-trips.
 test("a reset basis without its assumed zone decodes it null, and one with it keeps it", () => {
   const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
-  const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1 };
+  const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1, refusalUrl: null };
   for (const [basis, zone] of [[{ kind: "reset" }, null], [{ kind: "pastReset", namedMs: 5 }, null], [{ kind: "reset", assumedZone: "UTC" }, "UTC"]] as const)
     assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis: { ...basis, assumedZone: zone } } } });
+});
+
+// Issue #264 (S5): a wait's refusal link decodes null where absent, and only as a whole https address.
+test("a UsageLimitWaiting frame's refusalUrl: null where absent, a whole https address kept, anything else refused", () => {
+  const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
+  const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 300_000, wait: 1 };
+  assert.deepEqual(decoded(decodeServer(frame(waiting))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, refusalUrl: null } } });
+  const url = "https://chatgpt.com/codex/settings/usage";
+  assert.deepEqual(decoded(decodeServer(frame({ ...waiting, refusalUrl: url }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, refusalUrl: url } } });
+  for (const bad of [`Visit ${url}`, ` ${url}`, "http://chatgpt.com/codex/settings/usage"]) assert.ok(Result.isFailure(decodeServer(frame({ ...waiting, refusalUrl: bad }))), bad);
 });
 
 // Issue #201: a network try round-trips with every network code, and a code outside the list does not decode.
@@ -719,7 +729,7 @@ test("the four endable waits carry their id, required, and WaitEndedEarly decode
     { _tag: "NetworkRetrying", agent: "claude", purpose: "planning", what: "a plan", attempt: 1, code: "EAI_AGAIN", delaySeconds: 40, fault: "x", fromMs: 0, untilMs: 40_000, wait: 4 },
     { _tag: "TrackerRetrying", tracker: "GitHub", what: "reading item 1", attempt: 1, of: 5, delaySeconds: 15, fault: "x", fromMs: 0, untilMs: 15_000, wait: 5 },
     { _tag: "TrackerRateLimitWaiting", tracker: "GitLab", what: "reading item 130", stated: true, fromMs: 0, untilMs: 31_000, wait: 7 },
-    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 300_000, wait: 6 },
+    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 300_000, wait: 6, refusalUrl: null },
     { _tag: "WaitEndedEarly", wait: 6 },
   ];
   for (const event of events) {

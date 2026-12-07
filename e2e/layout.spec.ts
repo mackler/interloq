@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { dashboard, expect, listOf, listTabOf, runTabOf, runTabsOf, startFromTab, tabOf, test, toHaveEnded, toTheList, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
 import { ELEMENT_GROUP_NAMES, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, TERMS_ON_REQUEST_NOTE, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, CHAIN_SWITCH_LABEL, QUEUE_EMPTY, QUEUE_HEADING, queueRemoveName, attachedHeading, CONTEXT_HEADING, QUESTION_HISTORY_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, PANEL_SPLIT_LABEL, RAIL_WIDTH_LABEL, CHAIN_INVALID_RUNS, clarificationProgress, progressLine, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, stepOfPhase, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, CLOSE_PICTURE, SHOW_CONVERSATION, SHOW_QUESTION, LIMIT_PAUSED_MARK, TAB_TEXTS } from "../src/prompts.ts";
 import { markedTabName } from "../web/src/notify.ts";
+import { LONG_WAIT_NOTICE_LABEL } from "../src/prompts.ts";
 import { ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LONG_ANSWERS, LONG_ITEM_TITLE, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
 import { LAYOUT_PORTS, type LayoutScenario, layoutUrl, modeOf } from "./ports.ts";
 import { floorPx, IN_VIEW_MIN_HEIGHT } from "../web/src/layout.ts";
@@ -2534,4 +2535,38 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
     }
   });
+});
+
+// Issue #264: a usage-limit wait whose stated end is two days away is announced by a notice directly under the status
+// line of the full dashboard, inside the dashboard's column, its link whole, with no sideways scroll, the status line's
+// Try again now still in view.
+test.describe("the tests of the longLimitWait server, in order", () => {
+  test.describe.configure({ mode: "default" });
+
+  for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+    test(`(L51) the notice of a long wait stands under the status line at ${width} × ${height}`, async ({ page }) => {
+      const size = `${width} × ${height}`;
+      await page.setViewportSize({ width, height });
+      await startFromTab(page, layoutUrl("longLimitWait"), "implementation");
+      const panel = dashboard(page);
+      const notice = panel.locator("[data-long-wait-notice]");
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute("aria-label", LONG_WAIT_NOTICE_LABEL);
+      const status = panel.locator("[data-status]").first();
+      const [n, s, p] = [await box(notice), await box(status), await box(panel)];
+      expect(n.y, `the notice below the status line at ${size}`).toBeGreaterThanOrEqual(s.y + s.height - 1);
+      expect(await notice.evaluate((el) => el.previousElementSibling?.querySelector("[data-status]") !== null), `directly under the status line at ${size}`).toBe(true);
+      expect(n.x >= p.x - 1 && n.x + n.width <= p.x + p.width + 1, `the notice inside the dashboard's column at ${size}`).toBe(true);
+      const link = notice.locator("a");
+      await expect(link).toHaveAttribute("href", "https://chatgpt.com/codex/settings/usage");
+      const l = await box(link);
+      expect(l.x >= n.x - 1 && l.x + l.width <= n.x + n.width + 1, `the link inside the notice at ${size}`).toBe(true);
+      expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === "inline"), `the link unclipped at ${size}`).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
+      await expect(panel.locator("button[name=end-wait]").first()).toBeVisible();
+      await page.locator("button[name=stop]").click();
+      await confirmEnd(page);
+      await toHaveEnded(page, "Interrupted");
+    });
+  }
 });

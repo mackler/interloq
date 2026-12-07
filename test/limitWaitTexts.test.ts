@@ -39,7 +39,7 @@ test("every Codex wait line names Codex and the limit, and none names Claude", (
 
 test("the page's activity line for a Codex wait begins with Codex and names its limit", () => {
   for (const limitType of CODEX_TYPES) {
-    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1 }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1 } } });
+    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1 }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null } } });
     const text = statusText(run.dashboard.status);
     assert.ok(text.startsWith("Codex"), text);
     assert.ok(text.includes(prompts.limitName(limitType)), text);

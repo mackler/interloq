@@ -13,6 +13,7 @@ import { DECISION_SECTIONS, type RunUiState, type UiFlag } from "./uiState.ts";
 import type { Choice, PromptKind } from "./userPrompts.ts";
 import { excerptOf, RunMode } from "./runMode.ts";
 import { itemUrlOf, type TrackerItem } from "./tracker.ts";
+import { httpsUrlOf } from "./limitReset.ts";
 import { ATTACHED_KINDS } from "./question.ts";
 import { NETWORK_CODES } from "./transport.ts";
 import { type ChainSettings, type ChainState, ChainStateSchema, cutoffOf, runLimitOf } from "./chain.ts";
@@ -292,6 +293,9 @@ const LimitWaitBasisSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("noKnownEnd"), attempt: S.PositiveInt }),
 ]);
 
+/** Issue #264: a refusal's link, checked whole by httpsUrlOf, the constructor, never by the extractor. */
+const RefusalUrlStr = Str.check(Schema.makeFilter((text: string) => httpsUrlOf(text) !== null || "a refusal's link must be exactly an absolute https address"));
+
 /** ShownDocument of src/reviewedDocument.ts (issue #86): a document of any other form does not decode. */
 const ShownDocumentSchema = Schema.Union([tagged("Markdown", { text: Str }), tagged("Diff", { text: Str }), tagged("Analysis", { analysis: S.DecisionAnalysis })]);
 
@@ -323,7 +327,7 @@ export const UiEventSchema = Schema.Union([
   tagged("TrackerRetrying", { tracker: Str, what: Str, attempt: Int, of: Int, delaySeconds: Schema.Finite, fault: Str, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int }),
   tagged("TrackerRateLimitWaiting", { tracker: Str, what: Str, stated: Schema.Boolean, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int }),
   tagged("TrackerRecovered", { tracker: Str }),
-  tagged("UsageLimitWaiting", { agent: AgentSchema, purpose: Str, limitType: Schema.NullOr(Str), basis: LimitWaitBasisSchema, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int }),
+  tagged("UsageLimitWaiting", { agent: AgentSchema, purpose: Str, limitType: Schema.NullOr(Str), basis: LimitWaitBasisSchema, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int, refusalUrl: Schema.NullOr(RefusalUrlStr).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) }),
   // Issue #215: the developer ended a wait early.
   tagged("WaitEndedEarly", { wait: Int }),
   tagged("UsageLimitLifted", { agent: AgentSchema, limitType: Schema.NullOr(Str).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))), waitedMs: Schema.Finite }),

@@ -1050,7 +1050,7 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
     // Issue #68: a wait for a usage limit, whose end is known; the activity line shows it until it lifts.
     case "UsageLimitWaiting":
     {
-      const limitWait: LimitWait = { agent: event.agent, purpose: event.purpose, limitType: event.limitType, basis: event.basis, fromMs: event.fromMs, untilMs: event.untilMs, waitId: event.wait };
+      const limitWait: LimitWait = { agent: event.agent, purpose: event.purpose, limitType: event.limitType, basis: event.basis, fromMs: event.fromMs, untilMs: event.untilMs, waitId: event.wait, refusalUrl: event.refusalUrl };
       return { ...withActivity(run, limitWaitLine(limitWait)), limitWait };
     }
     case "UsageLimitLifted":
@@ -1647,7 +1647,7 @@ export type Countdown = Readonly<{ fromMs: number; untilMs: number }>;
 /** A wait for a usage limit as the page holds it (issue #68). */
 /** Issue #215: a wait the developer may end early, with the id its announcing event carried. */
 export type EndableWait = Countdown & Readonly<{ waitId: number }>;
-export type LimitWait = EndableWait & Readonly<{ agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis }>;
+export type LimitWait = EndableWait & Readonly<{ agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis; /** Issue #264: the https address the refusal names, or null. */ refusalUrl: string | null }>;
 
 /**
  * A retry while it lasts: an agent's call (issue #26) with the purpose the call announces (W4-R2-1 of issue #184), or a
