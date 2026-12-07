@@ -3935,7 +3935,8 @@ function assumedZoneClause(agent: Agent, zone: string | null): string {
  * (issue #170): a stated reset; a stated reset already past, tried again a minute later; or no end Interloq could read,
  * tried every 5 minutes. Only a stated reset is said to end the limit. Issue #264: a time read in an assumed zone names
  * the zone and why, and a wait with no end read quotes the refusal's `message` (none where the caller has none) and
- * says its message did not match a form Interloq reads, never that there is no stated end.
+ * says its message did not match a form Interloq reads, never that there is no stated end; one whose stated time has
+ * passed names that time as passed (W2-R1-2).
  */
 export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis: LimitWaitBasis, untilMs: number, message: string | null): string {
   const reached = `${agentName(agent)}: ${limitName(limitType)} reached`;
@@ -3945,10 +3946,16 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
     case "pastReset":
       return `${reached}; its stated reset, ${utcMinute(basis.namedMs)}, has already passed; Interloq tries again at ${utcMinute(untilMs)}${assumedZoneClause(agent, basis.assumedZone)}`;
     case "noKnownEnd": {
+      if (basis.passed !== null)
+        return `${reached}; the time it named to try again, ${utcMinute(basis.passed.namedMs)}, has passed, so Interloq does not know when the limit ends. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request${assumedZoneClause(agent, basis.passed.assumedZone)}`;
       const quoted = message === null ? "" : `: "${message}"`;
       return `${reached}; its message did not match a form Interloq reads, so Interloq does not know when the limit ends${quoted}. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
     }
   }
+}
+/** Issue #264 (W2-R1-2): whether a wait's own line quotes the refusal, so its separate refusal line is not said. */
+export function waitLineQuotesRefusal(basis: LimitWaitBasis): boolean {
+  return basis.kind === "noKnownEnd" && basis.passed === null;
 }
 /**
  * Issue #264: the one line of a run of refusals of the same limit, from its second refusal on, replaced in place at
@@ -4060,6 +4067,7 @@ export function usageLimitActivity(limitType: string | null, basis: LimitWaitBas
     case "pastReset":
       return `${limitName(limitType)} reached — its stated reset ${utcMinute(basis.namedMs)} has passed; trying again at ${utcMinute(untilMs)}`;
     case "noKnownEnd":
+      if (basis.passed !== null) return `${limitName(limitType)} reached, the time it named, ${utcMinute(basis.passed.namedMs)}, has passed — try ${basis.attempt} at ${utcMinute(untilMs)}, every ${RETRY_INTERVAL_TEXT}`;
       return `${limitName(limitType)} reached, no time read from its message — try ${basis.attempt} at ${utcMinute(untilMs)}, every ${RETRY_INTERVAL_TEXT}`;
   }
 }

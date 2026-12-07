@@ -138,7 +138,7 @@ test("Q2: no known end tries every 5 minutes, counting the tries; it clears a pa
   let now = REFUSED_15_OCT;
   for (const attempt of [1, 2, 3]) {
     const p = planLimitWait({ kind: "unknown" }, now, state);
-    assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt });
+    assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt, passed: null });
     assert.equal(p.untilMs, now + USAGE_LIMIT_RETRY_SECONDS * 1000);
     assert.deepEqual(p.next, { pastTried: false, unknownAttempts: attempt });
     state = p.next;
@@ -178,7 +178,8 @@ test("a dated local time already past is tried once a minute later, then every 5
   let now = first.untilMs + 1000;
   for (const attempt of [1, 2, 3]) {
     const p = planLimitWait(reset, now, state);
-    assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt });
+    // W2-R1-2: the time was read and has passed; the basis keeps it, the timing unchanged.
+    assert.deepEqual(p.basis, { kind: "noKnownEnd", attempt, passed: { namedMs: Date.parse("2026-11-09T10:03:00Z"), assumedZone: utcZone() } });
     assert.equal(p.untilMs, now + USAGE_LIMIT_RETRY_SECONDS * 1000);
     assert.deepEqual(p.next, { pastTried: true, unknownAttempts: attempt });
     state = p.next;

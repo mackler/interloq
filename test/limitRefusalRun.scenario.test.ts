@@ -2,6 +2,7 @@
 // refusals are said and written as one line with a count and the time of the latest try, replaced in place, beside the
 // first refusal's own lines. The scripted turns fail by the adapter's own mapping (turnFailure of src/codex.ts).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,7 @@ import { Clock, Effect, Fiber } from "effect";
 import { CODEX_USAGE_LIMIT_TYPE, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 import { exitCodeOf, program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
+import type { StoreShape } from "../src/services.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { limitEntries } from "./limitEntries.ts";
 import { finished, runDirOf, scriptedStart, steppingClock, tempRepo, testWiring, type ReviewStep } from "./helpers.ts";
@@ -93,4 +95,84 @@ test("(4) a refusal, a transport fault, then a refusal: two runs of one refusal 
   const conversation = conversationAt(probe.project);
   assert.equal(occurrences(conversation, "the request was refused"), 0, conversation);
   assert.equal(occurrences(conversation, "Interloq makes try 1"), 2, conversation);
+});
+
+// W2-R1-1 (S17): the run's line survives an answer to the open exhaustion question, or Stop task, that lands after its
+// replacement was renamed into place and before the remembered line was updated. Two transport faults use up the one
+// retry, so the exhaustion question is open beside the call (behavior 14) when the limit's refusals begin. The second
+// refusal's aggregate write is held right after the real converseReplacing.
+const faulted: ReviewStep = { issues: [], fault: "stream disconnected" };
+const limitLines = (conversation: string): readonly string[] => limitEntries(conversation).filter((e) => /usage limit/u.test(e));
+const heldAggregate = () => {
+  let reached: () => void = () => undefined;
+  const atHold = new Promise<void>((r) => (reached = r));
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  let calls = 0;
+  const seen: { store: StoreShape | null; mark: number | null; before: string | null } = { store: null, mark: null, before: null };
+  const store = (s: StoreShape): StoreShape => ({
+    ...s,
+    converseReplacing: (previous, next) =>
+      Effect.gen(function* () {
+        if (++calls !== 1) return yield* s.converseReplacing(previous, next);
+        seen.store = s;
+        seen.mark = yield* s.journalMark;
+        seen.before = conversationAt(projectOf());
+        yield* s.converseReplacing(previous, next);
+        reached();
+        yield* Effect.promise(() => gate);
+      }),
+  });
+  let project = "";
+  const projectOf = () => project;
+  const { wiring, probe } = testWiring(tempRepo(), {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [faulted, faulted, unread, unread, unread, { issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { maxTransportRetries: 1 },
+    answers: [{ beside: "r", when: () => atHold }],
+    store,
+  });
+  project = probe.project;
+  return { wiring, probe, atHold, release, seen };
+};
+const expectedLines = (notified: readonly UiEvent[], count: number): readonly string[] => {
+  const waits = waitingOf(notified);
+  const first = waits[0]!;
+  const last = waits[count - 1]!;
+  return [
+    prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, first.basis, first.untilMs, UNREAD),
+    prompts.usageLimitTryingAgainLine("codex", CODEX_USAGE_LIMIT_TYPE),
+    prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, count, first.fromMs, last.fromMs, last.untilMs),
+  ];
+};
+
+test("(5a) an answer to the open exhaustion question during the aggregate's replacement: one aggregate line, naming 3", async () => {
+  const { wiring, probe, atHold, release } = heldAggregate();
+  const { clock } = steppingClock(START);
+  const running = Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  await atHold;
+  // The answer is taken by the scripted Ui once the hold is reached; the replacement is then released.
+  await new Promise((r) => setTimeout(r, 200));
+  release();
+  assert.equal(await running, 0);
+  const lines = limitLines(conversationAt(probe.project));
+  assert.equal(lines.filter((l) => l.includes("refused 2 times")).length, 0, `an aggregate naming 2 was left: ${lines.join("\n---\n")}`);
+  assert.deepEqual(lines, expectedLines(probe.ui.notified, 3));
+});
+
+test("(5b) Stop task during the aggregate's replacement: 130, one aggregate line naming 2, and the replacement journaled", async () => {
+  const { wiring, probe, atHold, release, seen } = heldAggregate();
+  const { clock } = steppingClock(START);
+  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  await atHold;
+  const stopping = Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
+  await new Promise((r) => setTimeout(r, 100));
+  release();
+  assert.equal(exitCodeOf(await stopping), 130);
+  assert.deepEqual(limitLines(conversationAt(probe.project)), expectedLines(probe.ui.notified, 2));
+  assert.ok(seen.store !== null && seen.mark !== null && seen.before !== null);
+  const own = await Effect.runPromise(seen.store.ownWritesSince(seen.mark));
+  const before = `file:${createHash("sha256").update(seen.before).digest("hex")}`;
+  assert.ok(own.some((w) => w.path === "conversation.md" && w.before === before), "the replacement is not in the journal");
 });

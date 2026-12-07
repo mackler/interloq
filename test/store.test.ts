@@ -1234,3 +1234,44 @@ test("converseReplacing, issue #264: an append forked while a replacement's rena
   assert.equal(text.split("L2\n\n").length - 1, 1, text);
   assert.ok(!text.includes("L1"), text);
 });
+
+// W2-R1-1 (S17): an interruption of converseReplacing reaching it after its rename has begun takes effect only after it
+// ended: the replacement completes and its write is in the journal, so the records guard never sees it unexplained.
+test("converseReplacing, issue #264: an interruption while its rename is held completes the replacement and journals it", async () => {
+  const repo = tempRepo();
+  const reached = await run(Deferred.make<void>());
+  const release = await run(Deferred.make<void>());
+  let armed = false;
+  const holding = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      return FileSystem.make({
+        ...live,
+        rename: (from, to) =>
+          armed && to.endsWith("conversation.md") ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(live.rename(from, to))) : live.rename(from, to),
+      });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  const platform: Layer.Layer<Platform> = Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(holding, NodePath.layer));
+  const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
+  await run(store.init("task"));
+  await run(store.converse("A\n\nL1\n\nB\n\n"));
+  const mark = await run(store.journalMark);
+  armed = true;
+  await run(
+    Effect.gen(function* () {
+      const replacing = yield* Effect.forkChild(store.converseReplacing("L1\n\n", "L2\n\n"));
+      const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
+      assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(replacing));
+      yield* Effect.sleep("50 millis");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(interrupting);
+      yield* Fiber.await(replacing);
+    }),
+  );
+  const text = conversationOf(repo);
+  assert.ok(text.endsWith("A\n\nL2\n\nB\n\n"), `the replacement did not complete: ${text}`);
+  assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "conversation.md"), "the replacement's write is not in the journal");
+});

@@ -244,6 +244,11 @@ export class SuiteRunner extends Context.Service<SuiteRunner, SuiteRunnerShape>(
 export type ProjectPath = Brand.Branded<string, "ProjectPath">;
 /** An absolute path under <project>/plan-review/: where the program and the planning calls may write. */
 export type RecordPath = Brand.Branded<string, "RecordPath">;
+/**
+ * Issue #264 (W2-R3-1): a usage-limit wait's key in the Store, from a counter of the store, by which its end removes
+ * its own note; not the Ui's wait id, since the silent Uis give every wait id 0.
+ */
+export type WaitRecordKey = Brand.Branded<number, "WaitRecordKey">;
 
 /**
  * The records in <project>/plan-review/ and the comparison of the project state: one domain operation per
@@ -390,14 +395,17 @@ export interface StoreShape {
   usageLines(): Effect.Effect<UsageLines, StoreError>;
   /**
    * One wait for a usage limit, as actually spent (issue #68), appended to usage.jsonl when the wait ends; then
-   * checkpoint.json is replaced with its transition unchanged and `waiting` null (issue #179).
+   * checkpoint.json is replaced with its transition unchanged and `waiting` the note of the active wait that ends
+   * latest, null where none remains (issue #179; issue #264, W2-R3-1: waits may overlap). `key` is the one
+   * recordLimitWaitBegan returned for this wait.
    */
-  recordLimitWait(wait: LimitWait): Effect.Effect<void, StoreError>;
+  recordLimitWait(key: WaitRecordKey, wait: LimitWait): Effect.Effect<void, StoreError>;
   /**
    * The start of a wait for a usage limit (issue #179): appends the usage_limit_wait_began line to usage.jsonl, then
-   * replaces checkpoint.json with the last committed transition unchanged and `waiting` set to the wait.
+   * replaces checkpoint.json with the last committed transition unchanged and `waiting` the note of the active wait
+   * that ends latest. Returns the wait's key in the store, which recordLimitWait takes (issue #264, W2-R3-1).
    */
-  recordLimitWaitBegan(wait: LimitWaitBegan): Effect.Effect<void, StoreError>;
+  recordLimitWaitBegan(wait: LimitWaitBegan): Effect.Effect<WaitRecordKey, StoreError>;
   /** One rate-limit notice of a Claude Code request, appended to usage.jsonl as it arrives (issue #170). */
   recordRateLimit(notice: RateLimitNotice): Effect.Effect<void, StoreError>;
   /** One failed Claude Code request, its facts appended to usage.jsonl as a claude_call_failed line (issue #192). */

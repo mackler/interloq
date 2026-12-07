@@ -58,4 +58,8 @@
   .status { margin: 0; flex: 1 1 auto; min-width: 0; color: var(--m3c-on-surface); font-size: 1rem; line-height: 1.5rem; letter-spacing: 0.009375rem; font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
   .status.compact { color: var(--m3c-on-surface-variant); font-size: 0.75rem; line-height: 1rem; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .end-wait { flex: 0 0 auto; }
+  /* Issue #264 (W2-R1-S12-1): in the full form the status text takes its own row, the countdown and Try again now below
+     it, so a long line is not squeezed beside them into a column many lines high. */
+  .line:not(.compact) .row { flex-wrap: wrap; }
+  .line:not(.compact) .status { flex-basis: 100%; }
 </style>

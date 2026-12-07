@@ -290,7 +290,12 @@ const AssumedZoneSchema = Schema.NullOr(Str.pipe(Schema.brand("TimeZoneName"))).
 const LimitWaitBasisSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("reset"), assumedZone: AssumedZoneSchema }),
   Schema.Struct({ kind: Schema.Literal("pastReset"), namedMs: Schema.Finite, assumedZone: AssumedZoneSchema }),
-  Schema.Struct({ kind: Schema.Literal("noKnownEnd"), attempt: S.PositiveInt }),
+  // Issue #264 (W2-R1-2): a stated time already past, with the zone it was read in; decoded null where a record lacks it.
+  Schema.Struct({
+    kind: Schema.Literal("noKnownEnd"),
+    attempt: S.PositiveInt,
+    passed: Schema.NullOr(Schema.Struct({ namedMs: Schema.Finite, assumedZone: Schema.NullOr(Str.pipe(Schema.brand("TimeZoneName"))) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  }),
 ]);
 
 /** Issue #264: a refusal's link, checked whole by httpsUrlOf, the constructor, never by the extractor. */
@@ -330,6 +335,8 @@ export const UiEventSchema = Schema.Union([
   tagged("UsageLimitWaiting", { agent: AgentSchema, purpose: Str, limitType: Schema.NullOr(Str), basis: LimitWaitBasisSchema, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int, refusalUrl: Schema.NullOr(RefusalUrlStr).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) }),
   // Issue #215: the developer ended a wait early.
   tagged("WaitEndedEarly", { wait: Int }),
+  // Issue #264 (W2-R3-1): the end of one wait for a usage limit, its id required.
+  tagged("UsageLimitWaitEnded", { wait: Int }),
   tagged("UsageLimitLifted", { agent: AgentSchema, limitType: Schema.NullOr(Str).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))), waitedMs: Schema.Finite }),
   tagged("AgentReconnecting", { agent: AgentSchema, by: Schema.Literal("sdk"), attempt: Schema.NullOr(Int), of: Schema.NullOr(Int), delayMs: Schema.NullOr(Int), detail: Str, callId: Str }),
   tagged("ClarificationTurn", { heading: Str, message: Str, summary: Schema.NullOr(Str), answered: Int, total: Int }),

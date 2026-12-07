@@ -374,7 +374,7 @@ test("Q2: no known end is tried every 5 minutes, each try counted and said, noth
   assert.deepEqual(sleeps, [RETRY_MS, RETRY_MS, RETRY_MS]);
   assert.equal(guards, 3);
   const waits = limitWaits(ui);
-  assert.deepEqual(waits.map((e) => e.basis), [1, 2, 3].map((attempt) => ({ kind: "noKnownEnd", attempt })));
+  assert.deepEqual(waits.map((e) => e.basis), [1, 2, 3].map((attempt) => ({ kind: "noKnownEnd", attempt, passed: null })));
   // Issue #264 (S4): the first try's line, then one line for the run of refusals, naming the latest try.
   const [first, , third] = waits;
   assert.ok(first !== undefined && third !== undefined);
@@ -391,7 +391,7 @@ test("Q2: a transport fault between two limits with no known end restarts their 
   const { attempt } = limitScripted([limitedBy(UNKNOWN), limitedBy(UNKNOWN), "fault", limitedBy(UNKNOWN), "ok"]);
   const exit = await exitOf(withTransportRetry("claude", "review", "the plan", attempt, Effect.void).pipe(withClock(clock)), layer);
   assert.deepEqual(exit, Exit.succeed("reply 5"));
-  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [1, 2, 1].map((attempt) => ({ kind: "noKnownEnd", attempt })));
+  assert.deepEqual(limitWaits(ui).map((e) => e.basis), [1, 2, 1].map((attempt) => ({ kind: "noKnownEnd", attempt, passed: null })));
 });
 
 test("Q2: an interruption during a wait with no known end records it interrupted, with no further try", async () => {
@@ -670,7 +670,7 @@ for (const kind of ["ask", "fail", "background"] as const) {
 import { CODEX_RATE_LIMIT_TYPE } from "../src/limitReset.ts";
 test("texts: Codex's rate limit is named as such, and Claude's texts are unchanged", () => {
   assert.equal(prompts.limitName(CODEX_RATE_LIMIT_TYPE), "rate limit (429 Too Many Requests)");
-  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START, "M"), /^Codex: rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
+  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }, START, "M"), /^Codex: rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
   assert.equal(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE), "Codex: trying again after the wait for the rate limit (429 Too Many Requests)");
   assert.match(prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType: CODEX_RATE_LIMIT_TYPE }), /rate limit \(429 Too Many Requests\)/);
   assert.equal(prompts.limitRefusalLine("codex", "M"), "Codex refused the request: M");
@@ -689,7 +689,7 @@ test("a Codex 429: the refusal's text is quoted in the wait line, with no separa
   assert.deepEqual(exit, Exit.succeed("reply 2"));
   assert.deepEqual(calls, [1, 2]);
   const refusal = prompts.limitRefusalLine("codex", M);
-  const waitLine = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START + 300_000, M);
+  const waitLine = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }, START + 300_000, M);
   assert.ok(ui.said.includes(waitLine), "the wait line quoting the refusal was not said");
   assert.ok(!ui.said.includes(refusal) && !conversation().includes(refusal), "a separate refusal line was written");
   assert.ok(conversation().includes(waitLine), "the wait line is not in conversation.md");

@@ -7,7 +7,9 @@ import type { PresentedQuestion } from "../../src/question.ts";
 import { shownOf } from "./test-setup.ts";
 import type { ProcessKey } from "../../src/liveOutput.ts";
 import { applyOutput, COMPACT_PANEL_LINES, EMPTY_PANEL, type LivePanel } from "./livePanel.ts";
-import { type AnsweredEntry, type Dashboard as DashboardView, emptyDashboard, emptyRun, type RunView } from "./state.ts";
+import { type AnsweredEntry, type Dashboard as DashboardView, emptyDashboard, emptyRun, foldEvent, type RunView } from "./state.ts";
+import type { LimitWaitBasis } from "../../src/limitReset.ts";
+import type { UiEvent } from "../../src/uiEvents.ts";
 
 // Issue #22: the "You and Interloq" panel as a dashboard, mounted in jsdom.
 let mounted: ReturnType<typeof mount>[] = [];
@@ -68,7 +70,7 @@ describe("the dashboard", () => {
     const now = Date.now();
     const retry = mountDashboard(runWith({ status: { _tag: "Activity", text: "Codex — retry" } }, { retry: { agent: "codex", purpose: "review", text: "retry", wait: { fromMs: now - 1000, untilMs: now + 60_000, waitId: 1 } } }));
     expect(retry.target.querySelector("[data-retry-wait]")).not.toBe(null);
-    const limit = mountDashboard(runWith({}, { limitWait: { agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: now - 1000, untilMs: now + 60_000, waitId: 2, refusalUrl: null } }));
+    const limit = mountDashboard(runWith({}, { limitWaits: [{ agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: now - 1000, untilMs: now + 60_000, waitId: 2, refusalUrl: null }] }));
     expect(limit.target.querySelector("[data-limit-wait]")).not.toBe(null);
   });
 
@@ -201,5 +203,50 @@ describe("the live panel in the dashboard", () => {
   test("the full dashboard's panel stays with nothing running", () => {
     expect(region(mountWith(EMPTY_PANEL))).not.toBe(null);
     expect(region(mountWith(finished))).not.toBe(null);
+  });
+});
+
+// Issue #264 (W2-R3-1): with two waits at once, the notice and Try again now concern the shown wait, and stay through the
+// other wait's end.
+describe("issue #264: overlapping waits on the dashboard", () => {
+  const FROM = Date.now() - 1000;
+  const T = new Date(FROM).toISOString();
+  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number, fromMs = FROM): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage" });
+  const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
+  const fold = (events: readonly UiEvent[]): RunView =>
+    events.reduce(
+      (r, event) => foldEvent(r, { time: T, event: { _tag: "Notified", event } }),
+      foldEvent(emptyRun(1), { time: T, event: { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "7", title: "t" } } as never }),
+    );
+  const mountWith = (run: RunView) => {
+    const ended: number[] = [];
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    mounted.push(mount(Dashboard, { target, props: { run, answersOpen: false, onAnswers: () => {}, onEndWait: (w: number) => void ended.push(w) } }));
+    flushSync();
+    return { target, ended };
+  };
+  const noticeOf = (target: HTMLElement) => target.querySelector(`[aria-label="${prompts.LONG_WAIT_NOTICE_LABEL}"]`);
+  const A = waitOf(1, RESET, FROM + 2 * 86_400_000);
+  const B = waitOf(2, RESET, FROM + 120_000);
+
+  test("issue #264: the notice of A and Try again now stay through B's end, and the control ends A", () => {
+    for (const events of [[A, B], [A, B, { _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 1 } as UiEvent, { _tag: "UsageLimitWaitEnded", wait: 2 } as UiEvent]]) {
+      const { target, ended } = mountWith(fold(events));
+      expect(noticeOf(target)).not.toBe(null);
+      const button = target.querySelector<HTMLButtonElement>('button[name="end-wait"]');
+      expect(button).not.toBe(null);
+      button!.click();
+      expect(ended).toEqual([1]);
+    }
+  });
+
+  test("issue #264: with a long reset wait A near its end and a later-ending wait C with no known end, the countdown and notice concern A", () => {
+    const longA = waitOf(1, RESET, FROM + 7_200_000);
+    const C = waitOf(3, { kind: "noKnownEnd", attempt: 1, passed: null }, FROM + 7_200_000 + 270_000, FROM + 7_170_000);
+    const { target, ended } = mountWith(fold([longA, C]));
+    expect(noticeOf(target)).not.toBe(null);
+    target.querySelector<HTMLButtonElement>('button[name="end-wait"]')!.click();
+    expect(ended).toEqual([1]);
   });
 });

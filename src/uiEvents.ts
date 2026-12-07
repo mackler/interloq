@@ -81,6 +81,11 @@ export type UiEvent =
   /** Issue #215: the developer ended the wait `wait` (the id its announcing event carried); its request is made again now. */
   | Readonly<{ _tag: "WaitEndedEarly"; wait: number }>
   | Readonly<{ _tag: "UsageLimitLifted"; agent: Agent; limitType: string | null; waitedMs: number }>
+  /**
+   * Issue #264 (W2-R3-1): the wait `wait` for a usage limit ended, however it ended (ran out, ended early, answered,
+   * interrupted), so the page removes exactly that wait while others of the run go on.
+   */
+  | Readonly<{ _tag: "UsageLimitWaitEnded"; wait: number }>
   /** `answered` of `total` questions so far (issue #21): the agreed ones and the follow-ups Claude reports asking. */
   | Readonly<{ _tag: "ClarificationTurn"; heading: string; message: string; summary: string | null; answered: number; total: number }>
   /** Issue #184: the clarification's count, which Interloq updates as each answer is given, between Claude Code's replies. */
@@ -217,6 +222,9 @@ export const describeEvent = (event: UiEvent): string => {
       return usageLimitLiftedLine(event.agent, event.limitType, event.waitedMs);
     case "WaitEndedEarly":
       return `you ended wait ${event.wait} early`;
+    case "UsageLimitWaitEnded":
+      // Issue #264: the page's bookkeeping alone; the wait's end is said by its own lines.
+      return "";
     case "ClarificationTurn":
       return `${event.heading} (${event.answered} of ${event.total} answered): ${event.message}`;
     case "ClarificationCounted":

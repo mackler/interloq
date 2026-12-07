@@ -254,7 +254,8 @@ export type RunView = Readonly<{
    */
   retry: Retry | null;
   /** A wait for a usage limit while it lasts (issue #68): from its start to its scheduled end, both known. */
-  limitWait: LimitWait | null;
+  /** Issue #264 (W2-R3-1): the waits for a usage limit in progress, in the order begun; each leaves at its own end event. */
+  limitWaits: readonly LimitWait[];
   timeline: readonly TimelineEntry[];
   /** Issue #18: the envelope time of the run's Started, the moment it was started; null before it is folded. */
   startedAt: string | null;
@@ -595,7 +596,7 @@ export const emptyRun = (id: number): RunView => ({
   busy: false,
   calls: [],
   retry: null,
-  limitWait: null,
+  limitWaits: [],
   timeline: [],
   startedAt: null,
   ended: null,
@@ -1010,7 +1011,6 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       const retried = run.retry !== null && waitedBy(run.retry, event);
       return {
         ...withActivity(run, run.retry !== null && retried ? `${label} — ${run.retry.text}` : label),
-        limitWait: run.limitWait !== null && waitedBy(run.limitWait, event) ? null : run.limitWait,
         retry: run.retry !== null && retried ? { ...run.retry, wait: null } : run.retry,
         calls: [...run.calls, { agent: event.agent, purpose: event.purpose, label, startedAt: time, callId: event.callId }],
         busy: true,
@@ -1051,18 +1051,26 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
     case "UsageLimitWaiting":
     {
       const limitWait: LimitWait = { agent: event.agent, purpose: event.purpose, limitType: event.limitType, basis: event.basis, fromMs: event.fromMs, untilMs: event.untilMs, waitId: event.wait, refusalUrl: event.refusalUrl };
-      return { ...withActivity(run, limitWaitLine(limitWait)), limitWait };
+      const limitWaits = [...run.limitWaits, limitWait];
+      return { ...withActivity(run, limitWaitLine(shownOf(limitWaits) ?? limitWait)), limitWaits };
     }
+    // Issue #264 (W2-R3-1): the lift says the limit lifted; the wait itself leaves at its own end event.
     case "UsageLimitLifted":
-      return { ...withActivity(run, run.calls.at(-1)?.label ?? ""), limitWait: null };
+      return withActivity(run, run.calls.at(-1)?.label ?? "");
     // Issue #215: the developer ended a wait; its countdown goes in every tab, while the activity text stays until the
     // waited call's start or end clears it, as when the wait runs out. An id no wait shown carries changes nothing.
     case "WaitEndedEarly":
       return {
         ...run,
-        limitWait: run.limitWait?.waitId === event.wait ? null : run.limitWait,
+        limitWaits: run.limitWaits.filter((w) => w.waitId !== event.wait),
         retry: run.retry !== null && run.retry.wait?.waitId === event.wait ? { ...run.retry, wait: null } : run.retry,
       };
+    case "UsageLimitWaitEnded": {
+      // Issue #264 (W2-R3-1): exactly that wait leaves; another still running is shown, its activity line again.
+      const limitWaits = run.limitWaits.filter((w) => w.waitId !== event.wait);
+      const shown = shownOf(limitWaits);
+      return shown !== null && run.calls.length === 0 ? { ...withActivity(run, limitWaitLine(shown)), limitWaits } : { ...run, limitWaits };
+    }
     case "AgentCallEnded": {
       // P1-R2-1: a nested call ends and the one it ran in is shown again. Issue #184: calls may overlap and end in any
       // order (the clarification's request beside a terms request or a decision), so the call removed is the one whose id
@@ -1078,8 +1086,8 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       const activity =
         outer !== undefined
           ? outer.label
-          : run.limitWait !== null
-            ? limitWaitLine(run.limitWait)
+          : shownOf(run.limitWaits) !== null
+            ? limitWaitLine(shownOf(run.limitWaits)!)
             : retry !== null && retry.agent !== "tracker" && retry.wait !== null
               ? retryLine(retry.agent, retry.text)
               : `${ended?.label ?? AGENT_DISPLAY[event.agent].short} — ${event.ok ? "done" : "failed"}`;
@@ -1351,7 +1359,7 @@ export const foldEvent = (run: RunView, { time, event }: Stamped): RunView => {
         return notifiedEvent(r, event.event, time);
       case "Ended": {
         const quiet = withoutHelp(withActivity(r, ""));
-        const ended: RunView = { ...quiet, dashboard: { ...quiet.dashboard, draft: null, preparing: null }, explaining: null, deciding: [], termsRequested: [], ended: { ending: event.ending, runTimeMs: r.startedAt === null ? null : elapsedMs(r.startedAt, Date.parse(time)) }, pending: null, busy: false, calls: [], retry: null, limitWait: null, timeline: r.timeline.map((e) => (e.state === "active" ? recorded(endEntry(e, event.ending, time), r.plan) : endEntry(e, event.ending, time))) };
+        const ended: RunView = { ...quiet, dashboard: { ...quiet.dashboard, draft: null, preparing: null }, explaining: null, deciding: [], termsRequested: [], ended: { ending: event.ending, runTimeMs: r.startedAt === null ? null : elapsedMs(r.startedAt, Date.parse(time)) }, pending: null, busy: false, calls: [], retry: null, limitWaits: [], timeline: r.timeline.map((e) => (e.state === "active" ? recorded(endEntry(e, event.ending, time), r.plan) : endEntry(e, event.ending, time))) };
         return reshow(ended);
       }
     }
@@ -1660,8 +1668,24 @@ export const waitedBy = (wait: Readonly<{ agent: string; purpose: string | null 
 
 /** The activity line of a usage limit's wait, from the wait itself. */
 /** Issue #139: a run's usage-limit wait as its tab shows it, while the run is in progress; its end known only for a stated reset. */
-export const limitPauseOf = (run: RunView): LimitPause | null =>
-  run.ended !== null || run.limitWait === null ? null : { fromMs: run.limitWait.fromMs, untilMs: run.limitWait.untilMs, known: run.limitWait.basis.kind === "reset" };
+export const limitPauseOf = (run: RunView): LimitPause | null => {
+  const wait = shownLimitWait(run);
+  return run.ended !== null || wait === null ? null : { fromMs: wait.fromMs, untilMs: wait.untilMs, known: wait.basis.kind === "reset" };
+};
+/** Issue #264: a wait is long, and announced, where its stated end is more than this after the refusal: a constant, not a setting. */
+export const LONG_WAIT_MS = 3_600_000;
+/** The wait of a list ending latest, ties the latest begun. */
+const latestEnding = (waits: readonly LimitWait[]): LimitWait | null => waits.reduce<LimitWait | null>((best, w) => (best === null || w.untilMs >= best.untilMs ? w : best), null);
+/**
+ * Issue #264 (W2-R3-1, P3-R2-1): the one wait the page shows of the waits in progress: the long stated-reset wait that
+ * ends latest where one runs, otherwise the wait that ends latest (ties: the latest begun). The status line, the activity
+ * line, the tab's pause and the long-wait notice all show this one, so the notice and Try again now concern one wait.
+ */
+const shownOf = (waits: readonly LimitWait[]): LimitWait | null => {
+  const long = waits.filter((w) => w.basis.kind === "reset" && w.untilMs - w.fromMs > LONG_WAIT_MS);
+  return latestEnding(long.length > 0 ? long : waits);
+};
+export const shownLimitWait = (run: RunView): LimitWait | null => shownOf(run.limitWaits);
 const limitWaitLine = (wait: LimitWait): string => `${AGENT_DISPLAY[wait.agent].short} — ${usageLimitActivity(wait.limitType, wait.basis, wait.untilMs)}`;
 
 /** The activity line of an agent's retry, from the retry itself; a tracker's is built by its own case. */

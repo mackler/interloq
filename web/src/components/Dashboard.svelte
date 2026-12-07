@@ -16,7 +16,7 @@
   // that decision is being prepared. Its open state is the run's shared state, as the answers' heading is.
   import { render } from "../markdown.ts";
   import { allAnswersHeading, documentLabel, DASHBOARD_CLAUDE_LABEL, DASHBOARD_COMPACT_NAME, itemHeadline, LAST_ANSWER_LABEL, runningNoteLead, YOU_LABEL } from "../../../src/prompts.ts";
-  import { type AnsweredEntry, lastAnswer, type RunView, shownDraft } from "../state.ts";
+  import { type AnsweredEntry, lastAnswer, type RunView, shownDraft, shownLimitWait } from "../state.ts";
   import ReviewedDocument from "./ReviewedDocument.svelte";
   import type { SubjectId } from "../../../src/artifacts.ts";
   import type { ShownDocument } from "../../../src/reviewedDocument.ts";
@@ -78,7 +78,7 @@
       <p class="models" data-models>{#if d.models.claude !== null}<span>{d.models.claude}</span>{/if}{#if d.models.codex !== null}<span>{d.models.codex}</span>{/if}</p>
     {/if}
   {/if}
-  <StatusLine status={d.status} retry={run.retry?.wait ?? null} wait={run.limitWait} {compact} {onEndWait} {endWaitSent} />
+  <StatusLine status={d.status} retry={run.retry?.wait ?? null} wait={shownLimitWait(run)} {compact} {onEndWait} {endWaitSent} />
   {#if longWait !== null}<LongWaitNotice notice={longWait} />{/if}
   <div class="regions">
     {#if !compact}
@@ -140,7 +140,8 @@
      panel, flex: none and bounded by its budget, gives way below that (LiveOutput); so the panel's bottom stays the
      column's bottom at every height (W3-R2-1, P5-R1-1). The compact panel shares the compact dashboard's limit with it
      as before (issue #200). */
-  .above { display: flex; flex-direction: column; gap: 0.75rem; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  /* Issue #264 (W2-R1-S12-1): 0.5rem between the items above the panel, so a long wait's notice and its link stay in view at 1280 × 800. */
+  .above { display: flex; flex-direction: column; gap: 0.5rem; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   .dashboard:not(.compact) { overflow: hidden; }
   .dashboard:not(.compact) .above { min-height: 2rem; }
   .compact .above { gap: 0.25rem; }

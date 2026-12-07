@@ -55,7 +55,7 @@ describe("the long-wait notice", () => {
       ...emptyRun(1),
       mode: "implementation",
       item: { id: "264", title: "t" },
-      limitWait: { agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 2, refusalUrl: URL },
+      limitWaits: [{ agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 2, refusalUrl: URL }],
     };
     const full = show(Dashboard, { run, answersOpen: false, onAnswers: () => {} });
     const status = full.querySelector("[data-status]")?.closest(".line");

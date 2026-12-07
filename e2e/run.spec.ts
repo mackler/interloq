@@ -1274,3 +1274,61 @@ test.describe("the tests of the suiteParts server, in order", () => {
     await toHaveEnded(page, "Completed", 60_000);
   });
 });
+
+test.describe("the tests of the concurrentLimitWaits server, in order", () => {
+  test.describe.configure({ mode: "default" });
+  // Issue #264 (W2-R3-1): two waits of one code review overlap; the short one ends and the long one's notice and its
+  // Try again now stay; the control then ends the long one, and the run completes.
+  test("(43) a long wait's notice and Try again now stay through a short wait's end, and the control ends the long wait", async ({ page }) => {
+    test.setTimeout(WHOLE_RUN_END_MS + 180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await startFromTab(page, url("concurrentLimitWaits"), "implementation");
+    const notice = page.locator("[data-long-wait-notice]");
+    const endWait = page.locator('button[name="end-wait"]').first();
+    await expect(notice).toBeVisible({ timeout: WHOLE_RUN_END_MS });
+    await expect(endWait).toBeVisible();
+    // The test's own socket to the server, opened in the page: the hello names the incarnation and the run, the replay
+    // the waits announced. The short wait is ended by the server's endWait frame (issue #215), and the test waits for its
+    // end event before reading the page.
+    const ended = await page.evaluate(async () => {
+      type Frame = { type: string; incarnation?: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string; wait?: number; untilMs?: number } } }[] }[]; event?: { _tag: string; event?: { _tag: string; wait?: number } } };
+      const open = () =>
+        new Promise<{ ws: WebSocket; frames: Frame[] }>((resolve) => {
+          const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+          const frames: Frame[] = [];
+          ws.onmessage = (m) => {
+            frames.push(JSON.parse(String(m.data)) as Frame);
+            if (frames.some((f) => f.type === "replay")) resolve({ ws, frames });
+          };
+        });
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const { ws, frames } = await open();
+        const hello = frames.find((f) => f.type === "hello")!;
+        const run = hello.current!.implementation!;
+        const events = frames.find((f) => f.type === "replay")!.runs!.find((r) => r.id === run)?.events ?? [];
+        const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as { wait: number; untilMs: number }] : []));
+        if (waits.length < 2) {
+          ws.close();
+          if (Date.now() > deadline) return `only ${waits.length} waits announced`;
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        const short = [...waits].sort((a, b) => a.untilMs - b.untilMs)[0]!;
+        ws.send(JSON.stringify({ type: "endWait", incarnation: hello.incarnation, run, wait: short.wait }));
+        while (!frames.some((f) => f.type === "event" && f.event?._tag === "Notified" && f.event.event?._tag === "UsageLimitWaitEnded" && f.event.event.wait === short.wait)) {
+          if (Date.now() > deadline) return "the short wait's end event never arrived";
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        ws.close();
+        return "ended";
+      }
+    });
+    expect(ended).toBe("ended");
+    await expect(notice).toBeVisible();
+    await expect(endWait).toBeEnabled();
+    await endWait.click();
+    await expect(notice).toHaveCount(0, { timeout: 30_000 });
+    await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
+  });
+});

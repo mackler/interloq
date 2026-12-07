@@ -12,7 +12,7 @@ import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
 import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
-import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape } from "./services.ts";
+import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
 import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
@@ -133,20 +133,51 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      * note can be added and removed with the transition and its time unchanged. Null before the first checkpoint.
      */
     const transition = yield* Ref.make<Readonly<{ point: CheckpointPoint; time: string }> | null>(null);
-    const waiting = yield* Ref.make<WaitingNote | null>(null);
-    /** Writes checkpoint.json from the held transition and note; journaled, so a read-only call's guard replays it. */
+    /**
+     * Issue #264 (W2-R3-1): the usage-limit waits in progress by their keys, since a code review's parts may wait at
+     * once; the note written is the one that ends latest (ties: the latest key).
+     */
+    const activeWaits = yield* Ref.make<ReadonlyMap<WaitRecordKey, WaitingNote>>(new Map());
+    const nextWaitKey = yield* Ref.make(1);
+    /** The note of the active wait that ends latest, null where none is active. */
+    const latestEnding = (waits: ReadonlyMap<WaitRecordKey, WaitingNote>): WaitingNote | null =>
+      [...waits.entries()].reduce<readonly [WaitRecordKey, WaitingNote] | null>(
+        (best, entry) => (best === null || Date.parse(entry[1].until) > Date.parse(best[1].until) || (entry[1].until === best[1].until && entry[0] > best[0]) ? entry : best),
+        null,
+      )?.[1] ?? null;
+    /**
+     * Issue #264 (W2-R3-1): every writer of checkpoint.json under one permit, each update of what it holds and its write
+     * inside it, so overlapping updates never finish out of order.
+     */
+    const checkpointLock = yield* Semaphore.make(1);
+    /** Writes checkpoint.json from the held transition and notes; journaled, so a read-only call's guard replays it. */
     const writeCheckpoint = Effect.gen(function* () {
       const held = (yield* Ref.get(transition)) ?? { point: { subject: "run", phase: 0, round: 0, stage: "started" as const }, time: yield* now };
-      yield* writeJson(at({ kind: "checkpoint" }), { version: VERSION, ...held.point, time: held.time, waiting: yield* Ref.get(waiting) });
+      yield* writeJson(at({ kind: "checkpoint" }), { version: VERSION, ...held.point, time: held.time, waiting: latestEnding(yield* Ref.get(activeWaits)) });
     });
     /** plan-review/checkpoint.json: the last committed transition, replaced atomically, with any waiting note kept. */
     const checkpoint = (point: CheckpointPoint) =>
-      now.pipe(
-        Effect.flatMap((time) => Ref.set(transition, { point, time })),
-        Effect.andThen(writeCheckpoint),
+      checkpointLock.withPermits(1)(
+        now.pipe(
+          Effect.flatMap((time) => Ref.set(transition, { point, time })),
+          Effect.andThen(writeCheckpoint),
+        ),
       );
-    /** Sets or clears the waiting note and rewrites the checkpoint with its transition unchanged (issue #179). */
-    const noteWaiting = (note: WaitingNote | null) => Ref.set(waiting, note).pipe(Effect.andThen(writeCheckpoint));
+    /** Adds a wait's note under a new key and rewrites the checkpoint with its transition unchanged (issue #179). */
+    const waitBegan = (note: WaitingNote): Effect.Effect<WaitRecordKey, StoreError> =>
+      checkpointLock.withPermits(1)(
+        Effect.gen(function* () {
+          const key = (yield* Ref.getAndUpdate(nextWaitKey, (n) => n + 1)) as WaitRecordKey;
+          yield* Ref.update(activeWaits, (waits) => new Map([...waits, [key, note]]));
+          yield* writeCheckpoint;
+          return key;
+        }),
+      );
+    /** Removes a wait's note and rewrites the checkpoint from the notes still active. */
+    const waitEnded = (key: WaitRecordKey): Effect.Effect<void, StoreError> =>
+      checkpointLock.withPermits(1)(
+        Ref.update(activeWaits, (waits) => new Map([...waits].filter(([k]) => k !== key))).pipe(Effect.andThen(writeCheckpoint)),
+      );
     /** The file of a reply of a round: the raw save before validation and the accepted value after it are one file (issue #151). */
     const replyArtifact = (subject: SubjectId, round: number, kind: RawReplyKind): Artifact =>
       kind === "review"
@@ -194,15 +225,17 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      * Issue #264: conversation.md with the last occurrence of `previous` replaced by `next`, or `next` appended where
      * `previous` is null or absent, written through a temporary name and renamed into place.
      */
+    // W2-R1-1 (issue #264): the read, the temporary write, the rename and their journaling are one uninterruptible
+    // region, so an interruption takes effect before it starts or after it ends, never leaving a rename unjournaled.
     const converseReplacing = (previous: string | null, next: string) =>
-      conversationLock.withPermits(1)(Effect.gen(function* () {
+      conversationLock.withPermits(1)(Effect.uninterruptible(Effect.gen(function* () {
         const text = (yield* exists(conversationFile)) ? yield* io("read", conversationFile, fs.readFileString(conversationFile)) : "";
         const at = previous === null ? -1 : text.lastIndexOf(previous);
         const replaced = at < 0 || previous === null ? text + next : text.slice(0, at) + next + text.slice(at + previous.length);
         const temporary = yield* temporaryOf(conversationFile);
         yield* writeText(temporary, replaced);
         yield* renameInto(temporary, conversationFile);
-      }));
+      })));
     /** The hash of the bytes of a subject's reviewed artifact; "" when it does not exist. */
     const recordHash = (subject: SubjectId): Effect.Effect<string, FileSystemError> =>
       Effect.gen(function* () {
@@ -681,14 +714,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           return { calls, waits, notices, began, failures };
         }),
       /**
-       * A wait for a usage limit, as actually spent (issue #68): its scheduled end apart from its actual one; then the
-       * checkpoint's waiting note is cleared (issue #179).
+       * A wait for a usage limit, as actually spent (issue #68): its scheduled end apart from its actual one; then its
+       * note is removed from the checkpoint, which keeps any other wait still active (issue #179; issue #264, W2-R3-1).
        */
-      recordLimitWait: (wait) =>
+      recordLimitWait: (key, wait) =>
         Effect.gen(function* () {
           const record: UsageRecord = { version: VERSION, kind: "usage_limit_wait", agent: wait.agent, time: yield* now, limit_type: wait.limitType, basis: wait.basis, from: iso(wait.fromMs), until: iso(wait.untilMs), ended: iso(wait.endedMs), outcome: wait.outcome };
           yield* append(usageFile, (yield* serialize(usageFile, record)) + "\n");
-          yield* noteWaiting(null);
+          yield* waitEnded(key);
         }),
       /** The start of a wait for a usage limit (issue #179): its line in usage.jsonl, then the checkpoint's waiting note. */
       recordLimitWaitBegan: (wait) =>
@@ -696,7 +729,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const note: WaitingNote = { agent: wait.agent, limit_type: wait.limitType, basis: wait.basis, from: iso(wait.fromMs), until: iso(wait.untilMs) };
           const record: UsageRecord = { version: VERSION, kind: "usage_limit_wait_began", time: yield* now, ...note };
           yield* append(usageFile, (yield* serialize(usageFile, record)) + "\n");
-          yield* noteWaiting(note);
+          return yield* waitBegan(note);
         }),
       /** A rate-limit notice of a Claude Code request, its info whole (issue #170). */
       recordRateLimit: (notice) =>

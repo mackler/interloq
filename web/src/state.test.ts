@@ -20,11 +20,13 @@ import { attachedOf, type PresentedQuestion, shownExplanations } from "../../src
 import { Result } from "effect";
 import { piecesText, plainBlocks, plainPieces } from "../../src/pieces.ts";
 import { RUN_MODES, type RunMode } from "../../src/runMode.ts";
-import { limitPauseOf, shownItemsWait, shownAnalysis, queueSent, queueShown, queueUnsent, shownDraft, refreshSent, shownMark, abandonedInChain, closeRun, focusList, focusRun, modeWaiting, presented, refinementInProgress, runTabs, startableOf, startRequested, shownRun, emptyDashboard, lastAnswer, type RunView, statusText, chainRunsToggled, chainSent, chainShown, chainUnsent, chooseTerms, shownTerms, type ItemsView as ItemsViewOf, itemsRequested, selectMode, bandKey, countdownView, emptyRun, foldEvent, type TimelineEntry, begun as entryBegun, limitWaitView, type ShownPlan, shownPlan, type Band, bandsOf, callStartedAt, currentPlanStep, dismissUnsent, executing, initialState, keepUnsent, planStepState, progressOf, protocolError, reduce, showsTime, type ViewState, dismissNotice, notice } from "./state.ts";
+import { shownLimitWait, limitPauseOf, shownItemsWait, shownAnalysis, queueSent, queueShown, queueUnsent, shownDraft, refreshSent, shownMark, abandonedInChain, closeRun, focusList, focusRun, modeWaiting, presented, refinementInProgress, runTabs, startableOf, startRequested, shownRun, emptyDashboard, lastAnswer, type RunView, statusText, chainRunsToggled, chainSent, chainShown, chainUnsent, chooseTerms, shownTerms, type ItemsView as ItemsViewOf, itemsRequested, selectMode, bandKey, countdownView, emptyRun, foldEvent, type TimelineEntry, begun as entryBegun, limitWaitView, type ShownPlan, shownPlan, type Band, bandsOf, callStartedAt, currentPlanStep, dismissUnsent, executing, initialState, keepUnsent, planStepState, progressOf, protocolError, reduce, showsTime, type ViewState, dismissNotice, notice } from "./state.ts";
 import { type ConnectionCondition, connectionNotices, messages, type Notices } from "./notices.ts";
 import { newEdit } from "./queuePending.ts";
 import { helloChain } from "./testChain.ts";
 import { tabTitle } from "./title.ts";
+import { LONG_WAIT_MS, longWaitNoticeOf } from "./longWait.ts";
+import type { LimitWaitBasis } from "../../src/limitReset.ts";
 import { begun, type ChainEndReason, type ChainEntry, type ChainState, configured, ended, OFF_SETTINGS, queueEdited } from "../../src/chain.ts";
 import type { ItemId } from "../../src/tracker.ts";
 
@@ -1987,12 +1989,12 @@ describe("a wait for a usage limit", () => {
 
   test("issue #264: the wait keeps the refusal's link", () => {
     const url = "https://chatgpt.com/codex/settings/usage";
-    for (const s of both([started, notified(call), notified(failed), notified({ ...waitingFor, refusalUrl: url } as UiEvent)])) expect(runOf(s, "implementation")?.limitWait?.refusalUrl).toBe(url);
+    for (const s of both([started, notified(call), notified(failed), notified({ ...waitingFor, refusalUrl: url } as UiEvent)])) expect(shownLimitWait(runOf(s, "implementation")!)?.refusalUrl).toBe(url);
   });
 
   test("the wait sets limitWait, and the activity line names the limit and the instant it lifts", () => {
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor)])) {
-      expect(runOf(s, "implementation")?.limitWait).toEqual({ agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 1, refusalUrl: null });
+      expect(shownLimitWait(runOf(s, "implementation")!)).toEqual({ agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 1, refusalUrl: null });
       expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`);
       expect(statusOf(s)).toContain("five-hour session limit");
       expect(statusOf(s)).toContain("08:03 UTC");
@@ -2001,26 +2003,39 @@ describe("a wait for a usage limit", () => {
 
   // Issue #170: the activity line of each basis is the prompts' text for that basis (one event gives both sides).
   test("the activity line of each basis is usageLimitActivity for it", () => {
-    for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 }] as const) {
+    for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null }] as const) {
       const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
       for (const s of both([started, notified(call), notified(failed), notified(event)])) expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity(event.limitType, event.basis, event.untilMs)}`);
     }
   });
 
+  // Issue #264 (W2-R1-2): a stated time already past is shown as passed, never as an unreadable message.
+  test("issue #264: the activity line of a wait whose stated time has passed names that time as passed", () => {
+    const basis = { kind: "noKnownEnd", attempt: 2, passed: { namedMs: FROM - 60_000, assumedZone: null } } as const;
+    const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "codex", purpose: "review", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
+    for (const s of both([started, notified(event)])) {
+      expect(statusOf(s)).toBe(`Codex — ${prompts.usageLimitActivity(null, basis, UNTIL)}`);
+      expect(statusOf(s)).toContain("has passed");
+      expect(statusOf(s)).not.toContain("no time read");
+    }
+  });
+
   test("the lift, the run's end, and the next call's start each clear it", () => {
-    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted)])) expect(runOf(s, "implementation")?.limitWait).toBe(null);
-    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), endedEvent(INTERRUPTED)])) expect(runOf(s, "implementation")?.limitWait).toBe(null);
-    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified(call)])) expect(statusOf(s)).toBe("Claude — planning");
+    // Issue #264 (W2-R3-1): the wait's own end event removes it; the lift alone, or a call's start, does not.
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted)])) expect(runOf(s, "implementation")?.limitWaits.length).toBe(1);
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), endedEvent(INTERRUPTED)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified({ _tag: "UsageLimitWaitEnded", wait: 1 }), notified(call)])) expect(statusOf(s)).toBe("Claude — planning");
   });
 
   // Issue #139: the pause a run's tab shows, its end known only for a stated reset.
   test("limitPauseOf: the wait while it lasts, known only for a stated reset; null before, after the call's restart and after the end", () => {
     for (const s of both([started, notified(call), notified(failed)])) expect(limitPauseOf(runOf(s, "implementation")!)).toBe(null);
-    for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 }] as const) {
+    for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null }] as const) {
       const event: UiEvent = { ...waitingFor, basis } as UiEvent;
       for (const s of both([started, notified(call), notified(failed), notified(event)])) expect(limitPauseOf(runOf(s, "implementation")!)).toEqual({ fromMs: FROM, untilMs: UNTIL, known: basis.kind === "reset" });
     }
-    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(call)])) expect(limitPauseOf(runOf(s, "implementation")!)).toBe(null);
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(call), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) expect(limitPauseOf(runOf(s, "implementation")!)).toBe(null);
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor), endedEvent(INTERRUPTED)])) expect(limitPauseOf(runOf(s, "implementation")!)).toBe(null);
   });
 
@@ -2626,9 +2641,9 @@ describe("a wait outlives calls other than the one it waits for", () => {
   const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
 
   test("a Codex review's start and end leave a usage-limit wait, and the activity line shows the wait again", () => {
-    for (const s of both([...before, notified(limited), notified(reviewCall)])) expect(runOf(s, "implementation")?.limitWait?.untilMs).toBe(UNTIL);
+    for (const s of both([...before, notified(limited), notified(reviewCall)])) expect(shownLimitWait(runOf(s, "implementation")!)?.untilMs).toBe(UNTIL);
     for (const s of both([...before, notified(limited), notified(reviewCall), notified(reviewEnded)])) {
-      expect(runOf(s, "implementation")?.limitWait?.untilMs).toBe(UNTIL);
+      expect(shownLimitWait(runOf(s, "implementation")!)?.untilMs).toBe(UNTIL);
       expect(statusOf(s)).toBe(limitText);
     }
   });
@@ -2643,7 +2658,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
 
   test("a Claude call of another purpose leaves the waits too", () => {
     for (const s of both([...before, notified(limited), notified(termsCall), notified(termsEnded)])) {
-      expect(runOf(s, "implementation")?.limitWait?.untilMs).toBe(UNTIL);
+      expect(shownLimitWait(runOf(s, "implementation")!)?.untilMs).toBe(UNTIL);
       expect(statusOf(s)).toBe(limitText);
     }
     for (const s of both([...before, notified(retrying), notified(termsCall), notified(termsEnded)])) {
@@ -2652,8 +2667,9 @@ describe("a wait outlives calls other than the one it waits for", () => {
     }
   });
 
-  test("the waited call's next attempt clears the wait at its start, and its end clears the retry", () => {
-    for (const s of both([...before, notified(limited), notified(reviewCall), notified(reviewEnded), notified(clarificationAgain)])) expect(runOf(s, "implementation")?.limitWait).toBe(null);
+  test("the waited call's next attempt leaves the wait to its end event (issue #264), and its end clears the retry", () => {
+    for (const s of both([...before, notified(limited), notified(reviewCall), notified(reviewEnded), notified(clarificationAgain)])) expect(runOf(s, "implementation")?.limitWaits.length).toBe(1);
+    for (const s of both([...before, notified(limited), notified(reviewCall), notified(reviewEnded), notified({ _tag: "UsageLimitWaitEnded", wait: 1 }), notified(clarificationAgain)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
     for (const s of both([...before, notified(retrying), notified(reviewCall), notified(reviewEnded), notified(clarificationAgain)])) {
       expect(runOf(s, "implementation")?.retry?.wait).toBe(null);
       expect(statusOf(s)).toBe("Claude — clarification — connection lost, retry 1 of 3 (socket hang up)");
@@ -2662,7 +2678,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
   });
 
   test("the lift and the recovery still clear the waits", () => {
-    for (const s of both([...before, notified(limited), notified(reviewCall), notified({ _tag: "UsageLimitLifted", agent: "claude", limitType: null, waitedMs: 600_000 })])) expect(runOf(s, "implementation")?.limitWait).toBe(null);
+    for (const s of both([...before, notified(limited), notified(reviewCall), notified({ _tag: "UsageLimitLifted", agent: "claude", limitType: null, waitedMs: 600_000 }), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
     for (const s of both([...before, notified(retrying), notified(reviewCall), notified({ _tag: "TransportRecovered", agent: "claude" })])) expect(runOf(s, "implementation")?.retry).toBe(null);
   });
 
@@ -3701,14 +3717,14 @@ describe("waits ended early", () => {
     expect(runAfter([transport]).retry?.wait?.waitId).toBe(7);
     expect(runAfter([network]).retry?.wait?.waitId).toBe(8);
     expect(runAfter([tracker]).retry?.wait?.waitId).toBe(9);
-    expect(runAfter([limit]).limitWait?.waitId).toBe(10);
+    expect(shownLimitWait(runAfter([limit]))?.waitId).toBe(10);
   });
 
   test("WaitEndedEarly clears the wait it names and leaves another", () => {
     expect(runAfter([transport, { _tag: "WaitEndedEarly", wait: 7 }]).retry).toMatchObject({ wait: null });
     expect(runAfter([transport, { _tag: "WaitEndedEarly", wait: 6 }]).retry?.wait?.waitId).toBe(7);
-    expect(runAfter([limit, { _tag: "WaitEndedEarly", wait: 10 }]).limitWait).toBe(null);
-    expect(runAfter([limit, { _tag: "WaitEndedEarly", wait: 6 }]).limitWait?.waitId).toBe(10);
+    expect(shownLimitWait(runAfter([limit, { _tag: "WaitEndedEarly", wait: 10 }]))).toBe(null);
+    expect(shownLimitWait(runAfter([limit, { _tag: "WaitEndedEarly", wait: 6 }]))?.waitId).toBe(10);
   });
 });
 
@@ -4028,5 +4044,84 @@ describe("the parts of a Full test suite (issue #261)", () => {
     for (const entry of entryAfter([began, notified({ _tag: "SuiteCounted", phase: suite, commands: [pass] }), notified({ _tag: "PhaseEnded", phase: suite, result: "passed" })])) {
       expect([entry.parts, entry.counts]).toEqual([null, [pass]]);
     }
+  });
+});
+
+// Issue #264 (W2-R3-1): a code review's parts wait at once; the page keeps every wait until its own end event and shows
+// one by one policy: the long stated-reset wait ending latest where one runs, else the wait ending latest.
+describe("issue #264: overlapping waits for a usage limit", () => {
+  const REVIEW_PURPOSE = "review";
+  const FROM = Date.UTC(2026, 10, 27, 0, 13);
+  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: REVIEW_PURPOSE, limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage" });
+  const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
+  const A = waitOf(1, RESET, FROM + 2 * 86_400_000);
+  const B = waitOf(2, RESET, FROM + 120_000);
+  const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
+  const shownId = (s: ViewState) => shownLimitWait(runOf(s, "implementation")!)?.waitId ?? null;
+  const notice = (s: ViewState) => longWaitNoticeOf(runOf(s, "implementation")!);
+
+  test("issue #264: the long wait stays shown and announced through the short one's end, an unrelated call start and an early end", () => {
+    const base = [started, notified(A), notified(B)];
+    for (const s of both(base)) {
+      expect(shownId(s)).toBe(1);
+      expect(notice(s)?.untilMs).toBe(FROM + 2 * 86_400_000);
+    }
+    const callStart = notified({ _tag: "AgentCallStarted", agent: "codex", purpose: REVIEW_PURPOSE, callId: "codex-9" });
+    for (const tail of [[callStart], [notified({ _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 1 }), notified({ _tag: "UsageLimitWaitEnded", wait: 2 })], [notified({ _tag: "WaitEndedEarly", wait: 2 })]])
+      for (const s of both([...base, ...tail])) {
+        expect(shownId(s)).toBe(1);
+        expect(notice(s)).not.toBe(null);
+      }
+    for (const s of both([...base, notified({ _tag: "UsageLimitWaitEnded", wait: 2 }), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+    for (const s of both([...base, endedEvent(INTERRUPTED)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+  });
+
+  test("issue #264: a long reset wait near its end is shown over a later-ending wait with no known end; after its end, that one, with no notice", () => {
+    const longA = { ...(waitOf(1, RESET, FROM + 7_200_000) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>) };
+    const C = { ...(waitOf(3, { kind: "noKnownEnd", attempt: 1, passed: null }, FROM + 7_200_000 - 30_000 + 300_000) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>), fromMs: FROM + 7_200_000 - 30_000 };
+    for (const s of both([started, notified(longA), notified(C)])) {
+      expect(shownId(s)).toBe(1);
+      expect(notice(s)).not.toBe(null);
+    }
+    for (const s of both([started, notified(longA), notified(C), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) {
+      expect(shownId(s)).toBe(3);
+      expect(notice(s)).toBe(null);
+    }
+  });
+
+  test("issue #264: property: limitWaits are the begun and not ended waits, the shown one follows the policy, and the notice names it", () => {
+    const basis = fc.constantFrom<LimitWaitBasis>(RESET, { kind: "pastReset", namedMs: 0, assumedZone: null }, { kind: "noKnownEnd", attempt: 1, passed: null });
+    const step = fc.oneof(
+      fc.record({ kind: fc.constant("begin" as const), basis, length: fc.integer({ min: 0, max: 3 * 86_400_000 }) }),
+      fc.record({ kind: fc.constant("end" as const), pick: fc.nat() }),
+    );
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 12 }), (steps) => {
+        let id = 0;
+        let active: { id: number; basis: LimitWaitBasis; untilMs: number }[] = [];
+        const events: RunEvent[] = [started];
+        for (const st of steps) {
+          if (st.kind === "begin") {
+            id++;
+            active = [...active, { id, basis: st.basis, untilMs: FROM + st.length }];
+            events.push(notified(waitOf(id, st.basis, FROM + st.length)));
+          } else if (active.length > 0) {
+            const gone = active[st.pick % active.length]!;
+            active = active.filter((w) => w !== gone);
+            events.push(notified({ _tag: "UsageLimitWaitEnded", wait: gone.id }));
+          }
+        }
+        const run = runOf(fold(live(events)), "implementation")!;
+        expect(run.limitWaits.map((w) => w.waitId)).toEqual(active.map((w) => w.id));
+        const latest = (ws: typeof active) => ws.reduce<(typeof active)[number] | null>((b, w) => (b === null || w.untilMs >= b.untilMs ? w : b), null);
+        const long = active.filter((w) => w.basis.kind === "reset" && w.untilMs - FROM > LONG_WAIT_MS);
+        const expected = latest(long.length > 0 ? long : active);
+        expect(shownLimitWait(run)?.waitId ?? null).toBe(expected?.id ?? null);
+        const n = longWaitNoticeOf(run);
+        if (n !== null) expect(n.untilMs).toBe(shownLimitWait(run)?.untilMs);
+        expect(n !== null).toBe(long.length > 0);
+      }),
+      { numRuns: 200 },
+    );
   });
 });

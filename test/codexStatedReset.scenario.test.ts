@@ -11,6 +11,7 @@ import { CODEX_USAGE_LIMIT_TYPE, USAGE_LIMIT_MARGIN_SECONDS } from "../src/limit
 import { exitCodeOf, program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
+import { limitEntries } from "./limitEntries.ts";
 import { finished, heldClock, runDirOf, scriptedStart, steppingClock, tempRepo, testWiring, type ReviewStep } from "./helpers.ts";
 
 const START = Date.parse("2026-11-10T01:10:00Z");
@@ -77,4 +78,46 @@ test("(2) Try again now during the wait makes the next attempt at once; the wait
   assert.equal(exitCodeOf(exit), 0);
   assert.deepEqual(held.sleeps(), [UNTIL - START]);
   assert.deepEqual(usageLines(probe.dir).filter((l) => l.kind === "usage_limit_wait").map((l) => [l.basis, l.outcome]), [["reset", "ended"]]);
+});
+
+// Issue #264 (W2-R1-2): a refusal naming a dated time already past is tried once a minute later, then every 5 minutes,
+// and its lines say the time it named has passed, never that its message could not be read.
+test("(3) passed: a stated dated time already past is worded as passed on every wait, and the run ends 0", async () => {
+  const at = (time: string) => `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Nov 11th, 2026 ${time}.`;
+  const A = at("10:03 AM");
+  const B = at("11:00 AM");
+  const { wiring, probe } = testWiring(tempRepo(), {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [], failure: A }, { issues: [], failure: A }, { issues: [], failure: B }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  const { clock } = steppingClock(Date.parse("2026-11-12T00:00:00Z"));
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  assert.equal(code, 0);
+  const waits = waitingOf(probe.ui.notified);
+  const namedA = Date.parse("2026-11-11T10:03:00Z");
+  const namedB = Date.parse("2026-11-11T11:00:00Z");
+  const zone = "UTC";
+  assert.deepEqual(
+    waits.map((w) => w.basis),
+    [
+      { kind: "pastReset", namedMs: namedA, assumedZone: zone },
+      { kind: "noKnownEnd", attempt: 1, passed: { namedMs: namedA, assumedZone: zone } },
+      { kind: "noKnownEnd", attempt: 2, passed: { namedMs: namedB, assumedZone: zone } },
+    ],
+  );
+  const [w1, w2, w3] = waits;
+  assert.ok(w1 !== undefined && w2 !== undefined && w3 !== undefined);
+  const tryingAgain = prompts.usageLimitTryingAgainLine("codex", CODEX_USAGE_LIMIT_TYPE);
+  const entries = limitEntries(read(probe.dir, "conversation.md"));
+  assert.deepEqual(entries, [
+    prompts.limitRefusalLine("codex", A),
+    prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, w1.basis, w1.untilMs, A),
+    tryingAgain,
+    prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, 2, w1.fromMs, w2.fromMs, w2.untilMs),
+    prompts.limitRefusalLine("codex", B),
+    prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, w3.basis, w3.untilMs, B),
+    tryingAgain,
+  ]);
+  for (const entry of entries) assert.ok(!entry.includes("did not match"), entry);
 });

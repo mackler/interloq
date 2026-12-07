@@ -8,11 +8,11 @@ import { test } from "node:test";
 import { Clock, Effect, Fiber } from "effect";
 import { CODEX_RATE_LIMIT_TYPE, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 import { program } from "../src/program.ts";
-import { type CodexFailureText, exitText } from "../src/codexArgs.ts";
+import { type CodexFailureText, codexFailureMessage, exitText } from "../src/codexArgs.ts";
 import * as prompts from "../src/prompts.ts";
 import { REVIEW_PURPOSE } from "../src/services.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
-import { HALT, HALTED_TEXT } from "./codexHalt270.ts";
+import { HALT, HALT_CAUSE, HALT_STDERR, HALTED_TEXT } from "./codexHalt270.ts";
 import { limitEntries } from "./limitEntries.ts";
 import { fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, steppingClock, tempRepo, testWiring } from "./helpers.ts";
 
@@ -93,13 +93,17 @@ test("a code review whose two parts are refused with #261's halt waits for each,
   assert.deepEqual(sleeps(), [interval, interval]);
 });
 
-// Issue #264 (W1-R1-S4-3): one call refused twice with #261's halt, whose CLI exit text differs per try, is one run of
-// refusals of the same limit: its first wait's lines and one aggregate line, no second wait line or trying-again line.
+// Issue #264 (W1-R1-S4-3, W2-R1-S10-1): one call refused twice for #261's limit, the second refusal's CLI exit text
+// carrying other timestamps, is one run of refusals of the same limit: its first wait's lines and one aggregate line, no
+// second wait line or trying-again line.
+const LATER_STDERR = HALT_STDERR.replaceAll("2026-11-27T00:1", "2026-11-27T00:2");
+const HALT_LATER: CodexFailureText = { kind: "recorded", cause: HALT_CAUSE, exit: exitText({ code: 1, signal: null }, LATER_STDERR) ?? "" };
 test("a plan review refused twice with #261's halt writes the first wait's lines and one aggregate line, and ends 0", async () => {
+  assert.notEqual(codexFailureMessage(HALT), codexFailureMessage(HALT_LATER), "the two refusals' messages must differ");
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
-    reviews: [{ issues: [], failure: HALT }, { issues: [], failure: HALT }, { issues: [] }, { issues: [] }],
+    reviews: [{ issues: [], failure: HALT }, { issues: [], failure: HALT_LATER }, { issues: [] }, { issues: [] }],
     execs: [finished],
   });
   const { clock } = steppingClock(START);

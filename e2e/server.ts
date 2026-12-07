@@ -495,6 +495,15 @@ SCENARIOS.longLimitWait = {
   reviews: [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }, { issues: [] }],
   execs: [finished],
 };
+// Issue #264 (W2-R3-1): an implementation run whose code review has a whole part and a step part, both refused for a
+// usage limit at once: the whole part until two days away, the step part until ten minutes away, so two waits overlap.
+SCENARIOS.concurrentLimitWaits = {
+  steps: [{ output: noQuestions, plan: "v1" }],
+  reviews: [{ issues: [] }, { issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }],
+  partReviews: { "step-S1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [] }] },
+  execs: [finished],
+  execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+};
 SCENARIOS.liveOutputQuestion = askedInPlanReview({
   steps: [
     { output: { questions_for_user: Array.from({ length: 4 }, (_, i) => questionOf({ context: "The plan leaves this open.", question: `How should message ${i + 1} show its time?`, terms: [], options: LIVE_QUESTION_OPTIONS })) }, plan: "1. [ ] the step\n" },

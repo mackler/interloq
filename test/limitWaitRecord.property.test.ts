@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Effect, Result, Schema } from "effect";
 import fc from "fast-check";
 import { platformLayer } from "../src/platform.ts";
+import type { WaitRecordKey } from "../src/services.ts";
 import { Checkpoint, readUsage } from "../src/records.ts";
 import * as S from "../src/schema.ts";
 import { makeStore } from "../src/store.ts";
@@ -20,7 +21,7 @@ test("property: a usage_limit_wait_began line decodes to itself and changes neit
   const s = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
   await Effect.runPromise(s.init("task"));
   await Effect.runPromise(s.recordUsage({ agent: "claude", session: "s", turns: 1, totalCostUsd: 1 }));
-  await Effect.runPromise(s.recordLimitWait({ agent: "claude", limitType: null, basis: "reset", fromMs: 0, untilMs: 60_000, endedMs: 60_000, outcome: "lifted" }));
+  await Effect.runPromise(s.recordLimitWait(0 as WaitRecordKey, { agent: "claude", limitType: null, basis: "reset", fromMs: 0, untilMs: 60_000, endedMs: 60_000, outcome: "lifted" }));
   await Effect.runPromise(s.recordUsage({ agent: "claude", session: "s", turns: 2, totalCostUsd: 3 }));
   const base = await Effect.runPromise(s.usageLines());
   await fc.assert(
@@ -77,11 +78,11 @@ test("a Codex wait's began and end lines read back with agent codex, and its che
   const s = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
   await Effect.runPromise(s.init("task"));
   const began = { agent: "codex" as const, limitType: "codex_too_many_requests", basis: "noKnownEnd" as const, fromMs: 0, untilMs: 300_000 };
-  await Effect.runPromise(s.recordLimitWaitBegan(began));
+  const key = await Effect.runPromise(s.recordLimitWaitBegan(began));
   const note = Schema.decodeUnknownResult(Checkpoint)(JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(`${s.dir}/checkpoint.json`, "utf8"))));
   assert.ok(Result.isSuccess(note));
   assert.equal(note.success.waiting?.agent, "codex");
-  await Effect.runPromise(s.recordLimitWait({ ...began, endedMs: 300_000, outcome: "elapsed" }));
+  await Effect.runPromise(s.recordLimitWait(key, { ...began, endedMs: 300_000, outcome: "elapsed" }));
   const lines = await Effect.runPromise(s.usageLines());
   assert.deepEqual(lines.began.map((b) => b.agent), ["codex"]);
   assert.deepEqual(lines.waits.map((w) => [w.agent, w.outcome]), [["codex", "elapsed"]]);

@@ -212,7 +212,13 @@ export const CODEX_QUOTA_TYPE = "codex_quota";
 export type LimitWaitBasis =
   | Readonly<{ kind: "reset"; assumedZone: TimeZoneName | null }>
   | Readonly<{ kind: "pastReset"; namedMs: number; assumedZone: TimeZoneName | null }>
-  | Readonly<{ kind: "noKnownEnd"; attempt: number }>;
+  | Readonly<{ kind: "noKnownEnd"; attempt: number; passed: PassedTime | null }>;
+
+/**
+ * Issue #264 (W2-R1-2): why a wait with no known end has none where a time was read: the instant of a stated time
+ * already past and the zone it was read in. Null where no time was read from the refusal.
+ */
+export type PassedTime = Readonly<{ namedMs: number; assumedZone: TimeZoneName | null }>;
 
 /** What the waits of one call so far carry to the next refusal: a past reset tried once, the tries with no known end. */
 export type LimitWaitState = Readonly<{ pastTried: boolean; unknownAttempts: number }>;
@@ -249,13 +255,14 @@ export const planLimitWait = (reset: LimitReset, refusedAtMs: number, state: Lim
       const named = instantOfLocal(reset.at.date, reset.at.time, zone);
       if (named >= refusedAtMs) return { basis: { kind: "reset", assumedZone: zone }, untilMs: named + MARGIN_MS, next: NO_LIMIT_WAIT };
       if (!state.pastTried) return { basis: { kind: "pastReset", namedMs: named, assumedZone: zone }, untilMs: refusedAtMs + MARGIN_MS, next: { pastTried: true, unknownAttempts: 0 } };
-      // A dated time has no next day to move to: while refusals keep naming a time already past, it is tried every 5 minutes.
-      const plan = planLimitWait({ kind: "unknown" }, refusedAtMs, state);
-      return { ...plan, next: { ...plan.next, pastTried: true } };
+      // A dated time has no next day to move to: while refusals keep naming a time already past, it is tried every 5
+      // minutes, the basis keeping the time it named and the zone it was read in (W2-R1-2).
+      const attempt = state.unknownAttempts + 1;
+      return { basis: { kind: "noKnownEnd", attempt, passed: { namedMs: named, assumedZone: zone } }, untilMs: refusedAtMs + USAGE_LIMIT_RETRY_SECONDS * 1000, next: { pastTried: true, unknownAttempts: attempt } };
     }
     case "unknown": {
       const attempt = state.unknownAttempts + 1;
-      return { basis: { kind: "noKnownEnd", attempt }, untilMs: refusedAtMs + USAGE_LIMIT_RETRY_SECONDS * 1000, next: { pastTried: false, unknownAttempts: attempt } };
+      return { basis: { kind: "noKnownEnd", attempt, passed: null }, untilMs: refusedAtMs + USAGE_LIMIT_RETRY_SECONDS * 1000, next: { pastTried: false, unknownAttempts: attempt } };
     }
   }
 };

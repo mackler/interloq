@@ -39,8 +39,8 @@ test("(1) a plan review refused at capacity twice and then answered waits, tries
   assert.deepEqual(sleeps, [RETRY_MS, RETRY_MS]);
   const waits = waitingOf(probe.ui.notified);
   assert.deepEqual(waits.map((w) => [w.agent, w.purpose, w.limitType, w.basis]), [
-    ["codex", REVIEW_PURPOSE, CODEX_CAPACITY_TYPE, { kind: "noKnownEnd", attempt: 1 }],
-    ["codex", REVIEW_PURPOSE, CODEX_CAPACITY_TYPE, { kind: "noKnownEnd", attempt: 2 }],
+    ["codex", REVIEW_PURPOSE, CODEX_CAPACITY_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }],
+    ["codex", REVIEW_PURPOSE, CODEX_CAPACITY_TYPE, { kind: "noKnownEnd", attempt: 2, passed: null }],
   ]);
   const conversation = read(probe.dir, "conversation.md");
   const refusal = prompts.limitRefusalLine("codex", CAPACITY);

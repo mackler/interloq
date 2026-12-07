@@ -1182,7 +1182,7 @@ test("without a reset, or with no rate-limit event at all: planning fails with U
     assert.equal(e.sdk.calls[1].prompt, prompts.executionContinuePrompt);
     assert.equal(e.sdk.calls[1].options.resume, "session-exec");
     assert.deepEqual(e.ui.asked, []);
-    assert.deepEqual(e.ui.notified.flatMap((ev) => (ev._tag === "UsageLimitWaiting" ? [ev.basis] : [])), [{ kind: "noKnownEnd", attempt: 1 }]);
+    assert.deepEqual(e.ui.notified.flatMap((ev) => (ev._tag === "UsageLimitWaiting" ? [ev.basis] : [])), [{ kind: "noKnownEnd", attempt: 1, passed: null }]);
   }
 });
 

@@ -10,7 +10,7 @@ import { decodeServer } from "../src/protocol.ts";
 import { emptyRun, foldEvent, statusText } from "../web/src/state.ts";
 
 const UNTIL = Date.UTC(2026, 10, 3, 20, 14);
-const BASES: readonly LimitWaitBasis[] = [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 }];
+const BASES: readonly LimitWaitBasis[] = [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null }];
 const CODEX_TYPES = [CODEX_RATE_LIMIT_TYPE, CODEX_CAPACITY_TYPE, CODEX_USAGE_LIMIT_TYPE, CODEX_QUOTA_TYPE];
 
 test("a Codex limit's names: capacity, usage limit and quota", () => {
@@ -39,7 +39,7 @@ test("every Codex wait line names Codex and the limit, and none names Claude", (
 
 test("the page's activity line for a Codex wait begins with Codex and names its limit", () => {
   for (const limitType of CODEX_TYPES) {
-    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1 }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null } } });
+    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1, passed: null }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null } } });
     const text = statusText(run.dashboard.status);
     assert.ok(text.startsWith("Codex"), text);
     assert.ok(text.includes(prompts.limitName(limitType)), text);
@@ -87,7 +87,7 @@ test("a UsageLimitLifted record without limitType decodes with null", () => {
 // Issue #264: a time read in an assumed zone names the zone and why; a refusal whose end cannot be read is quoted, and no
 // line says there is no stated end.
 const UTC_ZONE = "UTC" as TimeZoneName;
-const NO_END: LimitWaitBasis = { kind: "noKnownEnd", attempt: 2 };
+const NO_END: LimitWaitBasis = { kind: "noKnownEnd", attempt: 2, passed: null };
 
 test("a reset read in an assumed zone names the zone and why; an instant's names none", () => {
   const zoned = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: UTC_ZONE }, UNTIL, "M");
@@ -138,4 +138,34 @@ test("the aggregate line of a run of refusals names the agent, the limit, the co
     prompts.limitRefusalsLine("claude", "five_hour", 2, first, latest, latest + 300_000).replaceAll("Claude Code", "Codex"),
     prompts.limitRefusalsLine("codex", "five_hour", 2, first, latest, latest + 300_000),
   );
+});
+
+// Issue #264 (W2-R1-2): a stated time already past after its one try is worded as passed, never as an unreadable message.
+test("a wait whose stated time has passed names that time and never says the message was unreadable", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: Date.UTC(2026, 0, 1), max: Date.UTC(2027, 0, 1) }), fc.integer({ min: 1, max: 500 }), fc.constantFrom<TimeZoneName | null>(null, UTC_ZONE), (namedMs, attempt, assumedZone) => {
+      const basis: LimitWaitBasis = { kind: "noKnownEnd", attempt, passed: { namedMs, assumedZone } };
+      const untilMs = namedMs + 86_400_000;
+      for (const text of [prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, basis, untilMs, "M"), prompts.usageLimitActivity(CODEX_USAGE_LIMIT_TYPE, basis, untilMs)]) {
+        assert.ok(text.includes(prompts.utcMinute(namedMs)), text);
+        assert.ok(text.includes("has passed"), text);
+        for (const denied of ["did not match", "no time read", "no stated end"]) assert.ok(!text.includes(denied), text);
+      }
+    }),
+  );
+  assert.equal(
+    prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: UTC_ZONE } }, UNTIL, "M"),
+    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times",
+  );
+  assert.equal(
+    prompts.usageLimitActivity(CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL),
+    "usage limit reached, the time it named, 2026-11-11 10:03 UTC, has passed — try 2 at 2026-11-03 20:14 UTC, every 5 minutes",
+  );
+});
+
+test("waitLineQuotesRefusal is true only for a wait with no time read", () => {
+  assert.equal(prompts.waitLineQuotesRefusal(NO_END), true);
+  assert.equal(prompts.waitLineQuotesRefusal({ kind: "noKnownEnd", attempt: 1, passed: { namedMs: 0, assumedZone: null } }), false);
+  assert.equal(prompts.waitLineQuotesRefusal({ kind: "reset", assumedZone: null }), false);
+  assert.equal(prompts.waitLineQuotesRefusal({ kind: "pastReset", namedMs: 0, assumedZone: null }), false);
 });

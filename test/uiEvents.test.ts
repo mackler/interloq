@@ -44,6 +44,8 @@ const examples: { [K in UiEvent["_tag"]]: [Extract<UiEvent, { _tag: K }>, RegExp
   UsageLimitWaiting: [{ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 9_000_000, refusalUrl: null }, /^Claude Code: five-hour session limit reached; Interloq waits until 1970-01-01 02:30 UTC, then continues$/],
   // Issue #215: a wait the developer ended early.
   WaitEndedEarly: [{ _tag: "WaitEndedEarly", wait: 3 }, /^you ended wait 3 early$/],
+  // Issue #264 (W2-R3-1): a wait's end event is the page's bookkeeping alone, with no line of its own.
+  UsageLimitWaitEnded: [{ _tag: "UsageLimitWaitEnded", wait: 3 }, /^$/],
   UsageLimitLifted: [{ _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: 9_000_000 }, /^Claude Code: the usage limit has lifted after 2:30:00; continuing$/],
   ClarificationTurn: [{ _tag: "ClarificationTurn", heading, message: "Hello", summary: null, answered: 1, total: 3 }, headed(" \\(1 of 3 answered\\): Hello")],
   ClarificationCounted: [{ _tag: "ClarificationCounted", answered: 2, total: 3 }, /^2 of 3 answered$/],
@@ -112,14 +114,16 @@ test("foreseenPhases: each iteration's suite run follows its Code review, number
 
 // Issue #170: each basis of a usage limit's wait is described by the prompts' line for it.
 test("describeEvent of a usage limit's wait is usageLimitWaitLine for each basis", () => {
-  for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 3 }] as const) {
+  for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 3, passed: null }, { kind: "noKnownEnd", attempt: 3, passed: { namedMs: 1_800_000, assumedZone: null } }] as const) {
     const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: 0, untilMs: 300_000, refusalUrl: null };
     assert.equal(describeEvent(event), prompts.usageLimitWaitLine("claude", null, basis, 300_000, null));
     assert.ok(!describeEvent(event).includes("no stated end"));
   }
   assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, 300_000, null), /stated reset, 1970-01-01 00:30 UTC, has already passed; Interloq tries again at 1970-01-01 00:05 UTC$/);
-  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000, null), /did not match a form Interloq reads, so Interloq does not know when the limit ends\. Interloq makes try 3 at 1970-01-01 00:05 UTC/);
-  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000, null), /every 5 minutes/);
+  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3, passed: null }, 300_000, null), /did not match a form Interloq reads, so Interloq does not know when the limit ends\. Interloq makes try 3 at 1970-01-01 00:05 UTC/);
+  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3, passed: null }, 300_000, null), /every 5 minutes/);
+  // W2-R1-2: a stated time already past is described as passed.
+  assert.match(describeEvent({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis: { kind: "noKnownEnd", attempt: 3, passed: { namedMs: 1_800_000, assumedZone: null } }, fromMs: 0, untilMs: 300_000, refusalUrl: null }), /the time it named to try again, 1970-01-01 00:30 UTC, has passed/);
 });
 
 // The seam of the model lines: the event describes itself with modelLine, which is the text the run said before ModelNamed.

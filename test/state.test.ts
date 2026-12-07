@@ -5,11 +5,14 @@ import { createHash } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { Cause, Clock, Effect, Exit, Layer, Option, Result, Stream } from "effect";
+import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Result, Stream } from "effect";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
 import { ChildProcessSpawner } from "effect/process";
 import type { RunError } from "../src/errors.ts";
 import { describe } from "../src/errors.ts";
-import type { StoreShape } from "../src/services.ts";
+import type { StoreShape, WaitRecordKey } from "../src/services.ts";
 import { compareSnapshots, type Snapshot } from "../src/snapshot.ts";
 import * as S from "../src/schema.ts";
 import type { IssueId } from "../src/schema.ts";
@@ -107,7 +110,7 @@ test("recordLimitWait appends a usage_limit_wait line, and usageLines returns it
   const from = Date.UTC(2026, 9, 7, 5, 32);
   const wait = { agent: "claude" as const, limitType: "five_hour", basis: "reset" as const, fromMs: from, untilMs: from + 9_000_000, endedMs: from + 60_000, outcome: "interrupted" as const };
   await Effect.runPromise(s.recordUsage({ agent: "claude", session: "s", turns: 1, totalCostUsd: 1.5 }));
-  await Effect.runPromise(s.recordLimitWait(wait));
+  await Effect.runPromise(s.recordLimitWait(NO_KEY, wait));
   const lines = fs.readFileSync(path.join(s.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.equal(lines.length, 2);
   const { time, ...line } = lines[1] ?? {};
@@ -129,14 +132,16 @@ test("recordLimitWait keeps each basis and outcome, and usageLines reads them ba
     // Issue #215: a wait the developer ended early.
     { agent: "claude" as const, limitType: "five_hour", basis: "reset" as const, fromMs: from, untilMs: from + 9_000_000, endedMs: from + 120_000, outcome: "ended" as const },
   ];
-  for (const w of waits) await Effect.runPromise(s.recordLimitWait(w));
+  for (const w of waits) await Effect.runPromise(s.recordLimitWait(NO_KEY, w));
   assert.deepEqual((await Effect.runPromise(s.usageLines())).waits, waits);
 });
 
 // Issue #179: a usage-limit wait is recorded when it begins, in usage.jsonl and as a note in checkpoint.json.
 const BEGAN_FROM = Date.UTC(2026, 9, 16, 10, 12);
 const began = { agent: "claude" as const, limitType: "seven_day", basis: "reset" as const, fromMs: BEGAN_FROM, untilMs: Date.UTC(2026, 9, 18, 12, 1) };
-const noteOf = (w: typeof began) => ({ agent: w.agent, limit_type: w.limitType, basis: w.basis, from: new Date(w.fromMs).toISOString(), until: new Date(w.untilMs).toISOString() });
+const noteOf = (w: Readonly<{ agent: string; limitType: string | null; basis: string; fromMs: number; untilMs: number }>) => ({ agent: w.agent, limit_type: w.limitType, basis: w.basis, from: new Date(w.fromMs).toISOString(), until: new Date(w.untilMs).toISOString() });
+/** A key no wait of the store was given (the store counts from 1), for a wait recorded with no begin. */
+const NO_KEY = 0 as WaitRecordKey;
 const checkpointOf = (s: StoreShape): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(s.dir, "checkpoint.json"), "utf8")) as Record<string, unknown>;
 /** Runs an effect of the store with a Clock that advances a minute at every reading, so a rewrite that reads the time again shows. */
 const ticking = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
@@ -167,9 +172,9 @@ test("the checkpoint carries the waiting note from the wait's start to its end, 
   const before = checkpointOf(s);
   assert.equal(before.waiting, null);
   const transition = { subject: "planning-1", phase: 1, round: 12, stage: "reviewed", time: before.time, version: 2 };
-  await ticking(s.recordLimitWaitBegan(began));
+  const key = await ticking(s.recordLimitWaitBegan(began));
   assert.deepEqual(checkpointOf(s), { ...transition, waiting: noteOf(began) });
-  await ticking(s.recordLimitWait({ ...began, endedMs: BEGAN_FROM + 60_000, outcome: "interrupted" }));
+  await ticking(s.recordLimitWait(key, { ...began, endedMs: BEGAN_FROM + 60_000, outcome: "interrupted" }));
   assert.deepEqual(checkpointOf(s), { ...transition, waiting: null });
 });
 
@@ -183,10 +188,10 @@ test("a transition written while a wait lasts keeps the waiting note", async () 
 
 test("readCheckpoint accepts a checkpoint with a waiting note and one with none", async () => {
   const s = await initialised();
-  await Effect.runPromise(s.recordLimitWaitBegan(began));
+  const key = await Effect.runPromise(s.recordLimitWaitBegan(began));
   const read = await Effect.runPromise(readCheckpoint(s.dir).pipe(Effect.provide(platformLayer)));
   assert.deepEqual(read?.waiting, noteOf(began));
-  await Effect.runPromise(s.recordLimitWait({ ...began, endedMs: BEGAN_FROM, outcome: "interrupted" }));
+  await Effect.runPromise(s.recordLimitWait(key, { ...began, endedMs: BEGAN_FROM, outcome: "interrupted" }));
   const cleared = await Effect.runPromise(readCheckpoint(s.dir).pipe(Effect.provide(platformLayer)));
   assert.equal(cleared?.waiting, null);
 });
@@ -505,7 +510,7 @@ test("recordRateLimit appends a rate_limit_event line, and usageLines returns no
   const wait = { agent: "claude" as const, limitType: null, basis: "noKnownEnd" as const, fromMs: from, untilMs: from + 300_000, endedMs: from + 300_000, outcome: "elapsed" as const };
   await Effect.runPromise(s.recordRateLimit({ session: "s-1", info }));
   await Effect.runPromise(s.recordUsage({ agent: "claude", session: "s-1", turns: 1, totalCostUsd: 0.5 }));
-  await Effect.runPromise(s.recordLimitWait(wait));
+  await Effect.runPromise(s.recordLimitWait(NO_KEY, wait));
   await Effect.runPromise(s.recordRateLimit({ session: null, info: { status: "rejected" } }));
   const lines = fs.readFileSync(path.join(s.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   const { time, ...first } = lines[0] ?? {};
@@ -566,4 +571,62 @@ test("recordCallFailure appends a claude_call_failed line, and usageLines return
   const read = await Effect.runPromise(s.usageLines());
   assert.deepEqual(read.failures, [first, second]);
   assert.deepEqual(read.calls, [{ agent: "claude", session: "s-1", turns: 1, totalCostUsd: 0 }]);
+});
+
+// Issue #264 (W2-R3-1): a code review's parts may wait at once; the checkpoint's note is the active wait that ends
+// latest, and the end of one wait never clears another's.
+const longWait = { agent: "codex" as const, limitType: "codex_usage_limit", basis: "reset" as const, fromMs: BEGAN_FROM, untilMs: BEGAN_FROM + 2 * 86_400_000 };
+const shortWait = { agent: "codex" as const, limitType: "codex_usage_limit", basis: "reset" as const, fromMs: BEGAN_FROM, untilMs: BEGAN_FROM + 120_000 };
+
+test("overlapping waits: the checkpoint's note is the active wait that ends latest, null only when none remains", async () => {
+  const s = await initialised();
+  const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
+  const long = await run(s.recordLimitWaitBegan(longWait));
+  const short = await run(s.recordLimitWaitBegan(shortWait));
+  assert.deepEqual(checkpointOf(s).waiting, noteOf(longWait));
+  await run(s.recordLimitWait(short, { ...shortWait, endedMs: shortWait.untilMs, outcome: "lifted" }));
+  assert.deepEqual(checkpointOf(s).waiting, noteOf(longWait), "the short wait's end cleared the long wait's note");
+  await run(s.recordLimitWait(long, { ...longWait, endedMs: longWait.untilMs, outcome: "lifted" }));
+  assert.equal(checkpointOf(s).waiting, null);
+  const short2 = await run(s.recordLimitWaitBegan(shortWait));
+  const long2 = await run(s.recordLimitWaitBegan(longWait));
+  await run(s.recordLimitWait(long2, { ...longWait, endedMs: longWait.untilMs, outcome: "ended" }));
+  assert.deepEqual(checkpointOf(s).waiting, noteOf(shortWait), "the short wait still running lost its note");
+  await run(s.recordLimitWait(short2, { ...shortWait, endedMs: shortWait.untilMs, outcome: "lifted" }));
+  assert.equal(checkpointOf(s).waiting, null);
+  const lines = (await run(s.usageLines()));
+  assert.equal(lines.began.length, 4);
+  assert.equal(lines.waits.length, 4);
+});
+
+test("a checkpoint write held at its rename and a wait's end forked after it leave no note behind", async () => {
+  const repo = tempRepo();
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  let reached: () => void = () => undefined;
+  const atRename = new Promise<void>((r) => (reached = r));
+  let armed = false;
+  const holding = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      return FileSystem.make({
+        ...live,
+        rename: (from, to) => (armed && to.endsWith("checkpoint.json") ? ((armed = false), reached(), Effect.promise(() => gate).pipe(Effect.andThen(live.rename(from, to)))) : live.rename(from, to)),
+      });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  const platform = Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(holding, NodePath.layer));
+  const s = await Effect.runPromise(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
+  await Effect.runPromise(s.init("task"));
+  const key = await Effect.runPromise(s.recordLimitWaitBegan(longWait));
+  armed = true;
+  const point = Effect.runPromise(s.checkpoint({ subject: "planning-1", phase: 1, round: 1, stage: "reviewed" }));
+  await atRename;
+  const ending = Effect.runPromise(s.recordLimitWait(key, { ...longWait, endedMs: longWait.untilMs, outcome: "lifted" }));
+  await new Promise((r) => setTimeout(r, 100));
+  release();
+  await point;
+  await ending;
+  assert.equal(checkpointOf(s).waiting, null, "a stale checkpoint write left the ended wait's note");
 });

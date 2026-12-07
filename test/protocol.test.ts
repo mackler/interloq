@@ -61,7 +61,11 @@ const assumedZone = fc.constantFrom(null, "UTC" as TimeZoneName, "America/New_Yo
 const limitBasis = fc.oneof(
   fc.record({ kind: fc.constant("reset" as const), assumedZone: assumedZone }),
   fc.record({ kind: fc.constant("pastReset" as const), namedMs: nat, assumedZone: assumedZone }),
-  fc.record({ kind: fc.constant("noKnownEnd" as const), attempt: fc.integer({ min: 1, max: 1000 }) }),
+  fc.record({
+    kind: fc.constant("noKnownEnd" as const),
+    attempt: fc.integer({ min: 1, max: 1000 }),
+    passed: fc.option(fc.record({ namedMs: nat, assumedZone }), { nil: null }),
+  }),
 );
 const sense = text.filter((t) => t.trim() !== "").map((t) => t as Sense);
 const shownExplanation = fc.record({ id: text, term: text, senses: fc.tuple(sense, fc.array(sense, { maxLength: 1 })).map(([first, rest]): Senses => [first, ...rest]) });
@@ -146,6 +150,8 @@ const uiEvent: fc.Arbitrary<UiEvent> = fc.oneof(
   fc.record({ _tag: fc.constant("TrackerRecovered" as const), tracker: text }),
   // Issue #219: a tracker's rate-limit wait.
   fc.record({ _tag: fc.constant("TrackerRateLimitWaiting" as const), wait: nat, tracker: text, what: text, stated: fc.boolean(), fromMs: nat, untilMs: nat }),
+  // Issue #264 (W2-R3-1): the end of one wait for a usage limit.
+  fc.record({ _tag: fc.constant("UsageLimitWaitEnded" as const), wait: nat }),
   // Issue #170: a usage limit's wait with its basis.
   fc.record({ _tag: fc.constant("UsageLimitWaiting" as const), wait: nat, agent, purpose: text, limitType: fc.option(text, { nil: null }), basis: limitBasis, fromMs: nat, untilMs: nat, refusalUrl: fc.constantFrom(null, "https://chatgpt.com/codex/settings/usage", "https://example.com/a?b=c") }),
   fc.record({ _tag: fc.constant("UsageLimitLifted" as const), agent, limitType: fc.option(text, { nil: null }), waitedMs: nat }),
@@ -593,7 +599,7 @@ test("a PhaseBegan and a PhaseEnded of a Full test suite decode", () => {
 test("a usage limit's wait decodes with each basis, and not with a try numbered 0 or without its basis", () => {
   const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
   const waiting = { _tag: "UsageLimitWaiting", agent: "claude", purpose: "planning", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1, refusalUrl: null };
-  for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 5, assumedZone: "UTC" }, { kind: "noKnownEnd", attempt: 1 }])
+  for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 5, assumedZone: "UTC" }, { kind: "noKnownEnd", attempt: 1, passed: null }, { kind: "noKnownEnd", attempt: 1, passed: { namedMs: 5, assumedZone: "UTC" } }])
     assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis } } });
   assert.ok(Result.isFailure(decodeServer(frame({ ...waiting, basis: { kind: "noKnownEnd", attempt: 0 } }))));
   assert.ok(Result.isFailure(decodeServer(frame(waiting))));
@@ -605,6 +611,20 @@ test("a reset basis without its assumed zone decodes it null, and one with it ke
   const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1, refusalUrl: null };
   for (const [basis, zone] of [[{ kind: "reset" }, null], [{ kind: "pastReset", namedMs: 5 }, null], [{ kind: "reset", assumedZone: "UTC" }, "UTC"]] as const)
     assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis: { ...basis, assumedZone: zone } } } });
+});
+
+// Issue #264 (W2-R3-1): a wait's end event round-trips, and one without its wait does not decode.
+test("UsageLimitWaitEnded round-trips and needs its wait", () => {
+  const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
+  assert.deepEqual(decoded(decodeServer(frame({ _tag: "UsageLimitWaitEnded", wait: 3 }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { _tag: "UsageLimitWaitEnded", wait: 3 } } });
+  assert.ok(Result.isFailure(decodeServer(frame({ _tag: "UsageLimitWaitEnded" }))));
+});
+
+// Issue #264 (W2-R1-2): a noKnownEnd basis recorded before `passed` decodes it null.
+test("a noKnownEnd basis without passed decodes it null", () => {
+  const frame = (event: unknown) => JSON.stringify({ type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } });
+  const waiting = { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: null, fromMs: 0, untilMs: 300_000, wait: 1, refusalUrl: null };
+  assert.deepEqual(decoded(decodeServer(frame({ ...waiting, basis: { kind: "noKnownEnd", attempt: 2 } }))), { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: { ...waiting, basis: { kind: "noKnownEnd", attempt: 2, passed: null } } } });
 });
 
 // Issue #264 (S5): a wait's refusal link decodes null where absent, and only as a whole https address.

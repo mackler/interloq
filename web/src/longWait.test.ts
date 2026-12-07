@@ -28,10 +28,18 @@ describe("the notice of a long wait", () => {
   test("none for a past reset, no known end, a wait of exactly an hour, or once the wait lifted or was ended", () => {
     const s = started("implementation");
     expect(longWaitNoticeOf(fold(s, [waiting({ kind: "pastReset", namedMs: FROM - 1, assumedZone: null }, FROM + 2 * LONG_WAIT_MS)]))).toBe(null);
-    expect(longWaitNoticeOf(fold(s, [waiting({ kind: "noKnownEnd", attempt: 1 }, FROM + 2 * LONG_WAIT_MS)]))).toBe(null);
+    expect(longWaitNoticeOf(fold(s, [waiting({ kind: "noKnownEnd", attempt: 1, passed: null }, FROM + 2 * LONG_WAIT_MS)]))).toBe(null);
     expect(longWaitNoticeOf(fold(s, [waiting(RESET, FROM + LONG_WAIT_MS)]))).toBe(null);
-    expect(longWaitNoticeOf(fold(s, [waiting(RESET, FROM + 2 * LONG_WAIT_MS), { _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 1 }]))).toBe(null);
+    expect(longWaitNoticeOf(fold(s, [waiting(RESET, FROM + 2 * LONG_WAIT_MS), { _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 1 }, { _tag: "UsageLimitWaitEnded", wait: 3 }]))).toBe(null);
     expect(longWaitNoticeOf(fold(s, [waiting(RESET, FROM + 2 * LONG_WAIT_MS), { _tag: "WaitEndedEarly", wait: 3 }]))).toBe(null);
+  });
+
+  // Issue #264 (W2-R3-1): another wait of the run, starting or ending, leaves the long wait's notice.
+  test("the notice of a long wait A survives a short wait B's end and an unrelated call start", () => {
+    const B: UiEvent = { ...(waiting(RESET, FROM + 120_000) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>), wait: 4 };
+    const s = fold(started("implementation"), [waiting(RESET, FROM + 2 * 86_400_000), B]);
+    for (const tail of [[{ _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 1 }, { _tag: "UsageLimitWaitEnded", wait: 4 }], [{ _tag: "AgentCallStarted", agent: "codex", purpose: "review", callId: "codex-2" }]] as const)
+      expect(longWaitNoticeOf(fold(s, tail as unknown as UiEvent[]))?.untilMs).toBe(FROM + 2 * 86_400_000);
   });
 
   test("the notice disappears when its run ends", () => {
@@ -41,7 +49,7 @@ describe("the notice of a long wait", () => {
   });
 
   test("property: a notice exactly where the basis is a reset, the wait lasts more than an hour and the run has not ended", () => {
-    const basis = fc.constantFrom<LimitWaitBasis>(RESET, { kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 0, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 });
+    const basis = fc.constantFrom<LimitWaitBasis>(RESET, { kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 0, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null });
     fc.assert(
       fc.property(basis, fc.integer({ min: 0, max: 30 * 86_400_000 }), fc.boolean(), (b, length, hasEnded) => {
         const run = fold(started("implementation"), [waiting(b, FROM + length)]);

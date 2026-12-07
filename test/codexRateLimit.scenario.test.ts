@@ -38,8 +38,8 @@ test("an implementation run whose plan review is refused with 429 twice waits, t
   const tryingAgain = prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE);
   const waits = waitingOf(probe.ui.notified);
   assert.deepEqual(waits.map((w) => [w.agent, w.purpose, w.limitType, w.basis]), [
-    ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }],
-    ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2 }],
+    ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }],
+    ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: null }],
   ]);
   // Issue #264: a wait with no known end quotes the refusal in its own line, with no separate refusal line before it.
   assert.ok(!conversation.includes(refusal) && !probe.ui.said.includes(refusal), "a separate refusal line was written");
@@ -114,5 +114,5 @@ test("a review refused with a 429 naming a usage limit waits as a usage limit an
   assert.equal(code, 0);
   assert.deepEqual(probe.ui.asked, []);
   assert.deepEqual(sleeps, [RETRY_MS]);
-  assert.deepEqual(waitingOf(probe.ui.notified).map((w) => [w.limitType, w.basis]), [[CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }]]);
+  assert.deepEqual(waitingOf(probe.ui.notified).map((w) => [w.limitType, w.basis]), [[CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }]]);
 });

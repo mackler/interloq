@@ -2583,20 +2583,29 @@ test.describe("the tests of the longLimitWait server, in order", () => {
       expect(n.y, `the notice below the status line at ${size}`).toBeGreaterThanOrEqual(s.y + s.height - 1);
       expect(await notice.evaluate((el) => el.previousElementSibling?.querySelector("[data-status]") !== null), `directly under the status line at ${size}`).toBe(true);
       expect(n.x >= p.x - 1 && n.x + n.width <= p.x + p.width + 1, `the notice inside the dashboard's column at ${size}`).toBe(true);
-      // W1-R1-S5-3: the status line's control, then the notice's link, each brought into view as a developer would and
-      // then in view: every line box within the viewport and within every ancestor that clips, on both axes. At
-      // 640 × 400 the dashboard's content above the live panel keeps only its decided minimum (issue #221: 2rem, 38 px
-      // here), lower than the 40 px control, so there the control is required within the viewport and every clipping
-      // ancestor but that region, which it overflows by its own height and nothing the notice adds.
       const endWait = panel.locator("button[name=end-wait]").first();
-      await endWait.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
-      const cramped = width === 640 && height === 400;
-      expect(await inView(endWait, cramped ? "[data-dashboard-above]" : null), `Try again now in view at ${size}`).toEqual([]);
       const link = notice.locator("a");
       await expect(link).toHaveAttribute("href", "https://chatgpt.com/codex/settings/usage");
       expect((await link.textContent())?.trim(), `the link's text at ${size}`).toBe("https://chatgpt.com/codex/settings/usage");
-      await link.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
-      expect(await inView(link), `the link in view at ${size}`).toEqual([]);
+      if (width >= 840) {
+        // W2-R1-S12-1: in the wide layout the control and the link are in view together, nothing scrolled, nothing exempt.
+        expect([...(await inView(endWait)), ...(await inView(link))], `Try again now and the link in view at ${size}`).toEqual([]);
+      } else {
+        // Below 840 px the dashboard does not start at the top of the run area and the region above the live panel keeps
+        // issue #221's 2rem minimum: the run area is scrolled once to the dashboard, and that region alone scrolls to reveal
+        // each of them. At 640 × 400 that region (38 px) is lower than the 40 px control, so there the control is required
+        // in view but for that one region, which it overflows by its own height.
+        await panel.evaluate((el) => el.scrollIntoView({ block: "start" }));
+        const above = panel.locator("[data-dashboard-above]");
+        const cramped = width === 640 && height === 400;
+        for (const [what, target, exempt] of [["Try again now", endWait, cramped ? "[data-dashboard-above]" : null], ["the link", link, null]] as const) {
+          const handle = await target.elementHandle();
+          await above.evaluate((region, el) => {
+            region.scrollTop += (el as Element).getBoundingClientRect().top - region.getBoundingClientRect().top;
+          }, handle);
+          expect(await inView(target, exempt), `${what} revealed by the region above the panel at ${size}`).toEqual([]);
+        }
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
       await page.locator("button[name=stop]").click();
       await confirmEnd(page);
