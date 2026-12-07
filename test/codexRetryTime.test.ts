@@ -75,6 +75,7 @@ test("a calendar date exists in its month, February 29 only in a leap year", () 
 // An ambiguous wall time is its earlier instant; a nonexistent one is read with the offset before the gap.
 const edgeCases: ReadonlyArray<readonly [TimeZoneName, string, string, string]> = [
   [NY, "try again at Nov 1st, 2026 1:30 AM", "2026-11-01", "2026-11-01T05:30:00.000Z"],
+  [NY, "try again at Mar 8th, 2026 2:30 AM", "2026-03-08", "2026-03-08T07:30:00.000Z"],
   [BERLIN, "try again at Oct 25th, 2026 2:30 AM", "2026-10-25", "2026-10-25T00:30:00.000Z"],
   [BERLIN, "try again at Mar 29th, 2026 2:30 AM", "2026-03-29", "2026-03-29T01:30:00.000Z"],
   [AUCKLAND, "try again at Apr 5th, 2026 2:30 AM", "2026-04-05", "2026-04-04T13:30:00.000Z"],
@@ -82,9 +83,6 @@ const edgeCases: ReadonlyArray<readonly [TimeZoneName, string, string, string]> 
 
 test("at the clocks' changes: the earlier of two instants, and the offset before a gap", () => {
   for (const [z, text, , iso] of edgeCases) assert.equal(instantOf(text, z), iso, `${z} ${text}`);
-  const gap = Date.parse(instantOf("try again at Mar 8th, 2026 2:30 AM", NY));
-  const start = Date.parse("2026-03-08T07:00:00Z");
-  assert.ok(gap >= start && gap < start + 3600_000, new Date(gap).toISOString());
 });
 
 test("instantOn resolves the same edges as instantOfLocal", () => {

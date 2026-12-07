@@ -3955,7 +3955,7 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
  * every refusal: how many, from when to when, and the next try.
  */
 export function limitRefusalsLine(agent: Agent, limitType: string | null, count: number, firstMs: number, latestMs: number, untilMs: number): string {
-  return `${agentName(agent)} refused the request ${count} times for its ${limitName(limitType)}, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
+  return `${agentName(agent)}: ${limitName(limitType)}; the request was refused ${count} times, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
 }
 /** Issue #264: the accessible name of the dashboard's notice of a long wait for a usage limit. */
 export const LONG_WAIT_NOTICE_LABEL = "Long wait for a usage limit";

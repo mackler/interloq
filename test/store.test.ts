@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -1155,6 +1156,40 @@ test("converseReplacing, issue #264: replaces the last occurrence of the previou
   assert.ok(!text.includes("L1"), text);
   assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "conversation.md"), "journaled, so a read-only call's records guard passes it");
   assert.deepEqual(fs.readdirSync(path.join(repo, "plan-review", TEST_ROOT)).filter((n) => n.includes(".tmp-")), []);
+});
+
+// W1-R1-S4-6: one isolated converseReplacing is one journal entry for conversation.md, whose preimage is the text before
+// it and whose result is the text after it, as the records guard reads them (the file's SHA-256).
+const entryOfText = (text: string): string => `file:${createHash("sha256").update(text).digest("hex")}`;
+
+test("converseReplacing, issue #264: one replacement is one journal entry of conversation.md, from the text before to the text after", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.converse("A\n\n"));
+  await run(store.converse("L1\n\n"));
+  await run(store.converse("B\n\n"));
+  const before = conversationOf(repo);
+  const mark = await run(store.journalMark);
+  await run(store.converseReplacing("L1\n\n", "L2\n\n"));
+  const after = conversationOf(repo);
+  assert.equal(after, before.replace("L1\n\n", "L2\n\n"));
+  const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
+  assert.deepEqual(own, [{ path: "conversation.md", before: entryOfText(before), after: entryOfText(after) }]);
+});
+
+test("converseReplacing, issue #264: an append through it with no previous line is one journal entry of conversation.md", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.converse("A\n\n"));
+  const before = conversationOf(repo);
+  const mark = await run(store.journalMark);
+  await run(store.converseReplacing(null, "L1\n\n"));
+  const after = conversationOf(repo);
+  assert.equal(after, `${before}L1\n\n`);
+  const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
+  assert.deepEqual(own, [{ path: "conversation.md", before: entryOfText(before), after: entryOfText(after) }]);
 });
 
 test("converseReplacing, issue #264: an append forked while a replacement's rename is held is kept, and the line appears once", async () => {

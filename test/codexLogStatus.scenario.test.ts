@@ -13,6 +13,7 @@ import * as prompts from "../src/prompts.ts";
 import { REVIEW_PURPOSE } from "../src/services.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { HALT, HALTED_TEXT } from "./codexHalt270.ts";
+import { limitEntries } from "./limitEntries.ts";
 import { fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, steppingClock, tempRepo, testWiring } from "./helpers.ts";
 
 /** Polls `done` every 10 ms in real time until it holds, failing with `why()` after `ms`. */
@@ -90,6 +91,30 @@ test("a code review whose two parts are refused with #261's halt waits for each,
   ]);
   assert.deepEqual(waits.map((w) => w.untilMs - w.fromMs), [interval, interval]);
   assert.deepEqual(sleeps(), [interval, interval]);
+});
+
+// Issue #264 (W1-R1-S4-3): one call refused twice with #261's halt, whose CLI exit text differs per try, is one run of
+// refusals of the same limit: its first wait's lines and one aggregate line, no second wait line or trying-again line.
+test("a plan review refused twice with #261's halt writes the first wait's lines and one aggregate line, and ends 0", async () => {
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
+    reviews: [{ issues: [], failure: HALT }, { issues: [], failure: HALT }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  const { clock } = steppingClock(START);
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  assert.equal(code, 0);
+  const interval = USAGE_LIMIT_RETRY_SECONDS * 1000;
+  const [first] = probe.ui.notified.filter((e): e is Waiting => e._tag === "UsageLimitWaiting");
+  assert.ok(first !== undefined);
+  const conversation = read(probe.dir, "conversation.md");
+  assert.deepEqual(limitEntries(conversation), [
+    prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, first.basis, first.untilMs, HALTED_TEXT),
+    prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE),
+    prompts.limitRefusalsLine("codex", CODEX_RATE_LIMIT_TYPE, 2, START, START + interval, START + 2 * interval),
+  ]);
+  assert.ok(!conversation.includes(prompts.limitRefusalLine("codex", HALTED_TEXT)), "a separate refusal line was written");
 });
 
 // Issue #270 (W1-R1-1): a plan review's recorded 503 whose CLI log names ENETDOWN carries no network code, so once its

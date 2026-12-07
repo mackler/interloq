@@ -10,6 +10,7 @@ import { CODEX_USAGE_LIMIT_TYPE, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_S
 import { exitCodeOf, program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
+import { limitEntries } from "./limitEntries.ts";
 import { finished, runDirOf, scriptedStart, steppingClock, tempRepo, testWiring, type ReviewStep } from "./helpers.ts";
 
 const START = Date.UTC(2026, 10, 10, 1, 10);
@@ -40,17 +41,13 @@ test("(1) three refusals with an unread text: the first's lines and one aggregat
   const aggregate = prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, 3, START, START + 2 * RETRY_MS, START + 3 * RETRY_MS);
   assert.ok(during !== null);
   const held: string = during;
-  assert.equal(occurrences(held, aggregate), 1, held);
-  assert.equal(occurrences(held, "refused the request 2 times"), 0, held);
-  const conversation = conversationAt(probe.project);
   const [first] = waitingOf(probe.ui.notified);
   assert.ok(first !== undefined);
   const firstLine = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, first.basis, first.untilMs, UNREAD);
   const tryingAgain = prompts.usageLimitTryingAgainLine("codex", CODEX_USAGE_LIMIT_TYPE);
-  assert.equal(occurrences(conversation, firstLine), 1);
-  assert.equal(occurrences(conversation, tryingAgain), 1, "a later wait's trying-again line was written");
-  assert.equal(occurrences(conversation, aggregate), 1);
-  assert.equal(occurrences(conversation, "Interloq makes try"), 1, "a later wait's line was written");
+  const expected = [firstLine, tryingAgain, aggregate];
+  assert.deepEqual(limitEntries(held), expected, "the limit's lines during the third wait");
+  assert.deepEqual(limitEntries(conversationAt(probe.project)), expected, "the limit's lines after the run");
   assert.equal(waitingOf(probe.ui.notified).length, 3, "every wait is still announced to the page");
   assert.ok(probe.ui.said.includes(aggregate), "the aggregate line was not said");
 });
@@ -94,6 +91,6 @@ test("(4) a refusal, a transport fault, then a refusal: two runs of one refusal 
   const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
   assert.equal(code, 0);
   const conversation = conversationAt(probe.project);
-  assert.equal(occurrences(conversation, "times for its"), 0, conversation);
+  assert.equal(occurrences(conversation, "the request was refused"), 0, conversation);
   assert.equal(occurrences(conversation, "Interloq makes try 1"), 2, conversation);
 });

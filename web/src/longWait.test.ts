@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import fc from "fast-check";
 import type { LimitWaitBasis, TimeZoneName } from "../../src/limitReset.ts";
 import type { UiEvent } from "../../src/uiEvents.ts";
+import { UNESTABLISHED } from "../../src/ending.ts";
 import { LONG_WAIT_MS, longWaitNoticeOf } from "./longWait.ts";
 import { emptyRun, foldEvent, type RunView } from "./state.ts";
 
@@ -13,6 +14,8 @@ const fold = (run: RunView, events: readonly UiEvent[]): RunView => events.reduc
 const started = (mode: "implementation" | "refinement"): RunView =>
   foldEvent(emptyRun(1), { time: T, event: { _tag: "Started", task: "t", project: "/p", location: "/p", mode, item: { id: "7", title: "t" } } as never });
 const waiting = (basis: LimitWaitBasis, untilMs: number, refusalUrl: string | null = URL): UiEvent => ({ _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, wait: 3, refusalUrl });
+// W1-R1-S5-2: the run's end, folded as the server sends it.
+const ended = (run: RunView): RunView => foldEvent(run, { time: T, event: { _tag: "Ended", code: 0, ending: UNESTABLISHED } });
 const RESET: LimitWaitBasis = { kind: "reset", assumedZone: "UTC" as TimeZoneName };
 
 describe("the notice of a long wait", () => {
@@ -31,12 +34,19 @@ describe("the notice of a long wait", () => {
     expect(longWaitNoticeOf(fold(s, [waiting(RESET, FROM + 2 * LONG_WAIT_MS), { _tag: "WaitEndedEarly", wait: 3 }]))).toBe(null);
   });
 
-  test("property: a notice exactly where the basis is a reset and the wait lasts more than an hour", () => {
+  test("the notice disappears when its run ends", () => {
+    const run = fold(started("implementation"), [waiting(RESET, FROM + 6 * 86_400_000)]);
+    expect(longWaitNoticeOf(run)).not.toBe(null);
+    expect(longWaitNoticeOf(ended(run))).toBe(null);
+  });
+
+  test("property: a notice exactly where the basis is a reset, the wait lasts more than an hour and the run has not ended", () => {
     const basis = fc.constantFrom<LimitWaitBasis>(RESET, { kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 0, assumedZone: null }, { kind: "noKnownEnd", attempt: 2 });
     fc.assert(
-      fc.property(basis, fc.integer({ min: 0, max: 30 * 86_400_000 }), (b, length) => {
-        const notice = longWaitNoticeOf(fold(started("implementation"), [waiting(b, FROM + length)]));
-        expect(notice !== null).toBe(b.kind === "reset" && length > LONG_WAIT_MS);
+      fc.property(basis, fc.integer({ min: 0, max: 30 * 86_400_000 }), fc.boolean(), (b, length, hasEnded) => {
+        const run = fold(started("implementation"), [waiting(b, FROM + length)]);
+        const notice = longWaitNoticeOf(hasEnded ? ended(run) : run);
+        expect(notice !== null).toBe(b.kind === "reset" && length > LONG_WAIT_MS && !hasEnded);
       }),
       { numRuns: 200 },
     );

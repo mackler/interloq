@@ -2537,6 +2537,32 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
   });
 });
 
+// Issue #264 (W1-R1-S5-3): the rectangles of an element that lie outside the viewport or outside an ancestor that
+// clips (overflow other than visible on either axis), each named with what it lies outside; an inline element is
+// checked line box by line box; an ancestor matching `exempt` is not checked. Empty where the element is wholly in view.
+const inView = (locator: Locator, exempt: string | null = null): Promise<string[]> =>
+  locator.evaluate((el, exempt) => {
+    const out: string[] = [];
+    const rects = [...el.getClientRects()];
+    if (rects.length === 0) return ["no box"];
+    const fmt = (r: DOMRect) => `[${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}×${Math.round(r.height)}]`;
+    const outside = (r: DOMRect, b: { left: number; top: number; right: number; bottom: number }) =>
+      r.left < b.left - 1 || r.top < b.top - 1 || r.right > b.right + 1 || r.bottom > b.bottom + 1;
+    const clipping: Element[] = [];
+    for (let a = el.parentElement; a !== null; a = a.parentElement) {
+      const style = getComputedStyle(a);
+      if ((style.overflowX !== "visible" || style.overflowY !== "visible") && (exempt === null || !a.matches(exempt))) clipping.push(a);
+    }
+    for (const r of rects) {
+      if (outside(r, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) out.push(`${fmt(r)} outside the viewport`);
+      for (const a of clipping) {
+        const b = a.getBoundingClientRect();
+        if (outside(r, b)) out.push(`${fmt(r)} outside <${a.tagName.toLowerCase()}${a.className ? ` class="${String(a.className)}"` : ""}> ${fmt(b)}`);
+      }
+    }
+    return out;
+  }, exempt);
+
 // Issue #264: a usage-limit wait whose stated end is two days away is announced by a notice directly under the status
 // line of the full dashboard, inside the dashboard's column, its link whole, with no sideways scroll, the status line's
 // Try again now still in view.
@@ -2557,13 +2583,21 @@ test.describe("the tests of the longLimitWait server, in order", () => {
       expect(n.y, `the notice below the status line at ${size}`).toBeGreaterThanOrEqual(s.y + s.height - 1);
       expect(await notice.evaluate((el) => el.previousElementSibling?.querySelector("[data-status]") !== null), `directly under the status line at ${size}`).toBe(true);
       expect(n.x >= p.x - 1 && n.x + n.width <= p.x + p.width + 1, `the notice inside the dashboard's column at ${size}`).toBe(true);
+      // W1-R1-S5-3: the status line's control, then the notice's link, each brought into view as a developer would and
+      // then in view: every line box within the viewport and within every ancestor that clips, on both axes. At
+      // 640 × 400 the dashboard's content above the live panel keeps only its decided minimum (issue #221: 2rem, 38 px
+      // here), lower than the 40 px control, so there the control is required within the viewport and every clipping
+      // ancestor but that region, which it overflows by its own height and nothing the notice adds.
+      const endWait = panel.locator("button[name=end-wait]").first();
+      await endWait.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+      const cramped = width === 640 && height === 400;
+      expect(await inView(endWait, cramped ? "[data-dashboard-above]" : null), `Try again now in view at ${size}`).toEqual([]);
       const link = notice.locator("a");
       await expect(link).toHaveAttribute("href", "https://chatgpt.com/codex/settings/usage");
-      const l = await box(link);
-      expect(l.x >= n.x - 1 && l.x + l.width <= n.x + n.width + 1, `the link inside the notice at ${size}`).toBe(true);
-      expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 || getComputedStyle(el).display === "inline"), `the link unclipped at ${size}`).toBe(true);
+      expect((await link.textContent())?.trim(), `the link's text at ${size}`).toBe("https://chatgpt.com/codex/settings/usage");
+      await link.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+      expect(await inView(link), `the link in view at ${size}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
-      await expect(panel.locator("button[name=end-wait]").first()).toBeVisible();
       await page.locator("button[name=stop]").click();
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");
