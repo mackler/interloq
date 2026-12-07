@@ -3,6 +3,7 @@
 
 import type { Agent } from "./agents.ts";
 import { ANSWERED, reportEarlyEnd, sayAndWrite, type WaitOutcome, waitOutLimit } from "./limitWait.ts";
+import { type RefusalRun, refusalRunAfter } from "./refusalRun.ts";
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Result } from "effect";
 import { AgentUnreachable, type ProcessEnded, type RunError, type TransportFault, type UsageLimited, type UserStopped } from "./errors.ts";
 import { parseTransportAnswer } from "./input.ts";
@@ -98,6 +99,8 @@ const retrying = <A, E, R>(
     let retried = 0;
     /** What the usage-limit waits of this call carry to its next refusal (issue #170); a transport fault clears it. */
     let limitState: LimitWaitState = NO_LIMIT_WAIT;
+    /** Issue #264: the run of refusals of the same limit this call is in, null after any other result. */
+    let refusals: RefusalRun | null = null;
     /** Whether the last failure was a transport fault, so that a success is a recovered connection. */
     let faulted = false;
     /** The background tries of this call since its retries were last used up (issue #184). */
@@ -175,12 +178,16 @@ const retrying = <A, E, R>(
         // Issues #68, #170, #179, #215, #233 and #251: a refusal for a limit, of any agent, is waited out by the one wait
         // of src/limitWait.ts; an answer that ended it, and a wait that ran out, both go on to the next attempt.
         faulted = false;
-        limitState = (yield* waitOutLimit(error, purpose, limitState, observedWait)).next;
+        refusals = refusalRunAfter(refusals, error, yield* Clock.currentTimeMillis);
+        const waited = yield* waitOutLimit(error, purpose, limitState, observedWait, refusals);
+        limitState = waited.next;
+        refusals = waited.run;
         yield* answeredNow(n, lastFault);
         yield* beforeRetry;
         continue;
       }
       limitState = NO_LIMIT_WAIT;
+      refusals = null;
       if (isUserStopped(error)) return yield* Effect.fail(error);
       const ended = isProcessEnded(error);
       if (!isFault(error) && !ended) return yield* Effect.fail(error as Exclude<E, TransportFault | UsageLimited>);

@@ -125,3 +125,17 @@ test("property: the quoted line holds the message verbatim and, without it, neve
     { numRuns: 200 },
   );
 });
+
+// Issue #264 (S4): the one line of a run of refusals of the same limit.
+test("the aggregate line of a run of refusals names the agent, the limit, the count, the times and the next try", () => {
+  const first = Date.UTC(2026, 10, 10, 1, 10);
+  const latest = first + 600_000;
+  assert.equal(
+    prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, 3, first, latest, latest + 300_000),
+    "Codex refused the request 3 times for its usage limit, from 2026-11-10 01:10 UTC to 2026-11-10 01:20 UTC, the latest try at 2026-11-10 01:20 UTC; next try at 2026-11-10 01:25 UTC",
+  );
+  assert.equal(
+    prompts.limitRefusalsLine("claude", "five_hour", 2, first, latest, latest + 300_000).replaceAll("Claude Code", "Codex"),
+    prompts.limitRefusalsLine("codex", "five_hour", 2, first, latest, latest + 300_000),
+  );
+});

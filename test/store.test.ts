@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { test } from "node:test";
-import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, PlatformError, Result, Schema } from "effect";
+import { Cause, Clock, Deferred, Effect, Exit, FileSystem, Fiber, Layer, Option, PlatformError, Result, Schema } from "effect";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -1135,4 +1135,67 @@ test("colon exclusion: writeBaseline, changeRecord and a second changeRecord suc
   write(repo, "a.txt", "x\nfirst change\nfurther change\n");
   await succeeds("second changeRecord", store.changeRecord(1, null));
   assert.match(changes(repo), /\+further change/);
+});
+
+// Issue #264: one line of conversation.md replaced in place, for the run of refusals of one limit.
+const conversationOf = (repo: string): string => fs.readFileSync(path.join(repo, "plan-review", TEST_ROOT, "conversation.md"), "utf8");
+
+test("converseReplacing, issue #264: replaces the last occurrence of the previous line, appends where there is none, and is journaled", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.converse("A\n\n"));
+  const mark = await run(store.journalMark);
+  await run(store.converseReplacing(null, "L1\n\n"));
+  await run(store.converse("B\n\n"));
+  await run(store.converseReplacing("L1\n\n", "L2\n\n"));
+  await run(store.converseReplacing("absent\n\n", "C\n\n"));
+  const text = conversationOf(repo);
+  assert.ok(text.endsWith("A\n\nL2\n\nB\n\nC\n\n"), text);
+  assert.ok(!text.includes("L1"), text);
+  assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "conversation.md"), "journaled, so a read-only call's records guard passes it");
+  assert.deepEqual(fs.readdirSync(path.join(repo, "plan-review", TEST_ROOT)).filter((n) => n.includes(".tmp-")), []);
+});
+
+test("converseReplacing, issue #264: an append forked while a replacement's rename is held is kept, and the line appears once", async () => {
+  const repo = tempRepo();
+  const reached = await run(Deferred.make<void>());
+  const release = await run(Deferred.make<void>());
+  // The hold is armed only after the store's own setup, which renames conversation.md into place too.
+  let armed = false;
+  const holding = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      return FileSystem.make({
+        ...live,
+        rename: (from, to) =>
+          armed && to.endsWith("conversation.md") ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(live.rename(from, to))) : live.rename(from, to),
+      });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  const platform: Layer.Layer<Platform> = Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(holding, NodePath.layer));
+  const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
+  await run(store.init("task"));
+  await run(store.converse("A\n\n"));
+  armed = true;
+  await run(
+    Effect.gen(function* () {
+      const first = yield* Effect.forkChild(store.converseReplacing(null, "L1\n\n"));
+      const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
+      assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
+      const append = yield* Effect.forkChild(store.converse("E\n\n"));
+      const second = yield* Effect.forkChild(store.converseReplacing("L1\n\n", "L2\n\n"));
+      yield* Effect.sleep("50 millis");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(append);
+      yield* Fiber.join(second);
+    }),
+  );
+  const text = conversationOf(repo);
+  assert.ok(text.includes("A\n\n"), text);
+  assert.ok(text.includes("E\n\n"), `the append was lost: ${text}`);
+  assert.equal(text.split("L2\n\n").length - 1, 1, text);
+  assert.ok(!text.includes("L1"), text);
 });

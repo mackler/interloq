@@ -380,6 +380,12 @@ export interface StoreShape {
   appendDecision(event: DecisionEvent): Effect.Effect<void, StoreError>;
   recordFeedback(subject: SubjectId, round: number, text: string): Effect.Effect<void, StoreError>;
   converse(markdown: string): Effect.Effect<void, StoreError>;
+  /**
+   * Issue #264: replaces the last occurrence of `previous` in conversation.md with `next`, or appends `next` where
+   * `previous` is null or not found; written through a temporary name and renamed into place, journaled, and serialized
+   * with `converse`, so that no append falls between the replacement's read and its rename.
+   */
+  converseReplacing(previous: string | null, next: string): Effect.Effect<void, StoreError>;
   recordUsage(line: UsageLine): Effect.Effect<void, StoreError>;
   usageLines(): Effect.Effect<UsageLines, StoreError>;
   /**

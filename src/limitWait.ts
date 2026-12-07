@@ -2,9 +2,10 @@
 // planned by planLimitWait from the refusal's reset (issues #68 and #170), recorded when it begins and when it ends
 // (issue #179), endable early (issue #215), the refusal's own text said first (issue #233). It reads the agent only as
 // data to put on its events, records and lines, and compares no agent by name, so adding an agent changes nothing here.
-import { Clock, Effect, Exit } from "effect";
+import { Clock, Effect, Exit, Ref } from "effect";
 import type { UsageLimited, UserStopped } from "./errors.ts";
 import { type LimitWaitState, planLimitWait } from "./limitReset.ts";
+import type { RefusalRun } from "./refusalRun.ts";
 import * as prompts from "./prompts.ts";
 import { Store, type StoreError, type StoreShape, Ui, type UiShape } from "./services.ts";
 import type { LimitWait, LimitWaitBegan } from "./usage.ts";
@@ -34,12 +35,27 @@ export const waitOutLimit = (
   purpose: string,
   state: LimitWaitState,
   observedWait: ObservedWait,
-): Effect.Effect<Readonly<{ next: LimitWaitState; answered: boolean }>, UserStopped | StoreError, Ui | Store> =>
+  run: RefusalRun,
+): Effect.Effect<Readonly<{ next: LimitWaitState; answered: boolean; run: RefusalRun }>, UserStopped | StoreError, Ui | Store> =>
   Effect.gen(function* () {
     const ui = yield* Ui;
     const store = yield* Store;
     const say = sayAndWrite(ui, store);
     const { agent, limitType } = error;
+    // Issue #264: only a run's first refusal writes its lines; a later one is said, and written as the run's one line.
+    const first = run.count === 1;
+    const sayFirst = (text: string) => (first ? say(text) : ui.say(text));
+    /** The run's one line, last written; a later refusal's line replaces it in place. */
+    const written = yield* Ref.make(run.written);
+    /** Issue #264: a later refusal's wait: the run's one line said, and written in place of the one it last wrote. */
+    const writeRunLine = (untilMs: number) =>
+      Effect.gen(function* () {
+        const line = prompts.limitRefusalsLine(agent, limitType, run.count, run.firstMs, run.latestMs, untilMs);
+        yield* ui.say(line);
+        const previous = yield* Ref.get(written);
+        yield* store.converseReplacing(previous === null ? null : `${previous}\n\n`, `${line}\n\n`);
+        yield* Ref.set(written, line);
+      });
     const fromMs = yield* Clock.currentTimeMillis;
     const { basis, untilMs, next } = planLimitWait(error.reset, fromMs, state);
     const ranOut = basis.kind === "reset" ? "lifted" : "elapsed";
@@ -51,9 +67,9 @@ export const waitOutLimit = (
         const handle = yield* ui.openWait;
         // Issues #233 and #251: the refusal's own text is said and written, so the real cause is seen, not only the wait.
         // Issue #264: a wait with no end read quotes it in its own line, so it is said once.
-        if (basis.kind !== "noKnownEnd") yield* say(prompts.limitRefusalLine(agent, error.message));
+        if (first && basis.kind !== "noKnownEnd") yield* say(prompts.limitRefusalLine(agent, error.message));
         yield* ui.notify({ _tag: "UsageLimitWaiting", agent, purpose, limitType, basis, fromMs, untilMs, wait: handle.id });
-        yield* say(prompts.usageLimitWaitLine(agent, limitType, basis, untilMs, error.message));
+        yield* first ? say(prompts.usageLimitWaitLine(agent, limitType, basis, untilMs, error.message)) : writeRunLine(untilMs);
         // One uninterruptible step from the begin record to the finalizer's attachment, so that an interruption between
         // them takes effect only in the sleep, and the finalizer always clears the checkpoint's note.
         const end = yield* Effect.uninterruptibleMask((restore) =>
@@ -65,13 +81,15 @@ export const waitOutLimit = (
     ));
     // An answer that ended the wait interrupted its sleep, which the finalizer recorded as interrupted; nothing says the
     // limit lifted, and the caller reads the answer before the next attempt.
-    if (observed._tag === "Answered") return { next, answered: true };
+    const after: RefusalRun = { ...run, written: yield* Ref.get(written) };
+    if (observed._tag === "Answered") return { next, answered: true, run: after };
     // A wait the developer ended was said above, and never said to lift the limit; a refusal after it is planned from
     // `next`, as any refusal is.
-    if (observed.value === "ranOut" && basis.kind === "reset") {
+    const end = observed.value;
+    if (end === "ranOut" && basis.kind === "reset") {
       const waitedMs = (yield* Clock.currentTimeMillis) - fromMs;
       yield* ui.notify({ _tag: "UsageLimitLifted", agent, limitType, waitedMs });
-      yield* say(prompts.usageLimitLiftedLine(agent, limitType, waitedMs));
-    } else if (observed.value === "ranOut") yield* say(prompts.usageLimitTryingAgainLine(agent, limitType));
-    return { next, answered: false };
+      yield* sayFirst(prompts.usageLimitLiftedLine(agent, limitType, waitedMs));
+    } else if (end === "ranOut") yield* sayFirst(prompts.usageLimitTryingAgainLine(agent, limitType));
+    return { next, answered: false, run: after };
   });

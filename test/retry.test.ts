@@ -375,7 +375,11 @@ test("Q2: no known end is tried every 5 minutes, each try counted and said, noth
   assert.equal(guards, 3);
   const waits = limitWaits(ui);
   assert.deepEqual(waits.map((e) => e.basis), [1, 2, 3].map((attempt) => ({ kind: "noKnownEnd", attempt })));
-  for (const e of waits) assert.ok(conversation().includes(prompts.usageLimitWaitLine("claude", null, e.basis, e.untilMs, "You've hit your session limit")), "a try is not in conversation.md");
+  // Issue #264 (S4): the first try's line, then one line for the run of refusals, naming the latest try.
+  const [first, , third] = waits;
+  assert.ok(first !== undefined && third !== undefined);
+  assert.ok(conversation().includes(prompts.usageLimitWaitLine("claude", null, first.basis, first.untilMs, "You've hit your session limit")), "the first try is not in conversation.md");
+  assert.ok(conversation().includes(prompts.limitRefusalsLine("claude", null, 3, first.fromMs, third.fromMs, third.untilMs)), "the run's line is not in conversation.md");
   assert.ok(!ui.notified.some((e) => e._tag === "UsageLimitLifted"), "a wait with no known end is not said to have lifted");
   assert.deepEqual(usage().filter((l) => l.kind === "usage_limit_wait").map((l) => [l.basis, l.outcome]), [1, 2, 3].map(() => ["noKnownEnd", "elapsed"]));
   assert.deepEqual(ui.asked, []);

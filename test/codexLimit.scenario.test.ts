@@ -47,13 +47,16 @@ test("(1) a plan review refused at capacity twice and then answered waits, tries
   const tryingAgain = prompts.usageLimitTryingAgainLine("codex", CODEX_CAPACITY_TYPE);
   // Issue #264: a wait with no known end quotes the refusal in its own line, with no separate refusal line.
   assert.ok(!conversation.includes(refusal) && !probe.ui.said.includes(refusal), "a separate refusal line was written");
-  for (const w of waits) {
-    const line = prompts.usageLimitWaitLine("codex", CODEX_CAPACITY_TYPE, w.basis, w.untilMs, CAPACITY);
-    for (const said of [line, tryingAgain]) {
-      assert.ok(probe.ui.said.includes(said), said);
-      assert.ok(conversation.includes(said), said);
-    }
+  // Issue #264 (S4): the first refusal's lines, then one line for the run of refusals of the same limit.
+  const [first, second] = waits;
+  assert.ok(first !== undefined && second !== undefined);
+  const firstLine = prompts.usageLimitWaitLine("codex", CODEX_CAPACITY_TYPE, first.basis, first.untilMs, CAPACITY);
+  const runLine = prompts.limitRefusalsLine("codex", CODEX_CAPACITY_TYPE, 2, first.fromMs, second.fromMs, second.untilMs);
+  for (const said of [firstLine, tryingAgain, runLine]) {
+    assert.ok(probe.ui.said.includes(said), said);
+    assert.ok(conversation.includes(said), said);
   }
+  assert.equal(conversation.split(tryingAgain).length - 1, 1, "the second wait's trying-again line was written");
   assert.deepEqual(usageWaits(probe.dir).map((w) => [w.agent, w.limit_type, w.outcome]), [
     ["codex", CODEX_CAPACITY_TYPE, "elapsed"],
     ["codex", CODEX_CAPACITY_TYPE, "elapsed"],

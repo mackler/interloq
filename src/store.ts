@@ -2,7 +2,7 @@
 // comparison of the project state (decoded and compared by src/snapshot.ts).
 // API names: docs/effect-v4-api.md.
 
-import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Path, type PlatformError, Ref, Result, type Schema, Stream } from "effect";
+import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Path, type PlatformError, Ref, Result, type Schema, Semaphore, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createHash } from "node:crypto";
 import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
@@ -184,7 +184,25 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const others = prefix === null ? [] : (yield* readLogFile(subject)).filter((e) => !e.id.startsWith(prefix));
         yield* saveRecord({ kind: "log", subject }, { version: VERSION, entries: [...others, ...log] });
       });
-    const converse = (markdown: string) => append(conversationFile, markdown);
+    /**
+     * Issue #264: conversation.md's writes under one permit, so that no append falls between a replacement's read and
+     * its rename, and two replacements never overwrite each other.
+     */
+    const conversationLock = yield* Semaphore.make(1);
+    const converse = (markdown: string) => conversationLock.withPermits(1)(append(conversationFile, markdown));
+    /**
+     * Issue #264: conversation.md with the last occurrence of `previous` replaced by `next`, or `next` appended where
+     * `previous` is null or absent, written through a temporary name and renamed into place.
+     */
+    const converseReplacing = (previous: string | null, next: string) =>
+      conversationLock.withPermits(1)(Effect.gen(function* () {
+        const text = (yield* exists(conversationFile)) ? yield* io("read", conversationFile, fs.readFileString(conversationFile)) : "";
+        const at = previous === null ? -1 : text.lastIndexOf(previous);
+        const replaced = at < 0 || previous === null ? text + next : text.slice(0, at) + next + text.slice(at + previous.length);
+        const temporary = yield* temporaryOf(conversationFile);
+        yield* writeText(temporary, replaced);
+        yield* renameInto(temporary, conversationFile);
+      }));
     /** The hash of the bytes of a subject's reviewed artifact; "" when it does not exist. */
     const recordHash = (subject: SubjectId): Effect.Effect<string, FileSystemError> =>
       Effect.gen(function* () {
@@ -623,6 +641,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       },
       recordFeedback: (subject, round, text) => append(feedbackFile, renderFeedback(subjectHeading(subject), round, text)),
       converse,
+      converseReplacing,
       /**
        * Appends one line to usage.jsonl: the usage an agent reported for one call, as a version-2 record
        * (Q5). The time is read when the effect runs, and it is the store's.

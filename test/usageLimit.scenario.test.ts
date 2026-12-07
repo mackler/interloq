@@ -147,9 +147,13 @@ test("no known end: three refusals with no reset are tried every 5 minutes, each
   assert.equal(code, 0);
   assert.deepEqual(probe.ui.asked, []);
   assert.deepEqual(sleeps, [1, 2, 3].map(() => USAGE_LIMIT_RETRY_SECONDS * 1000));
-  for (const [i, attempt] of [1, 2, 3].entries()) {
-    const line = prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt }, REFUSED + (i + 1) * USAGE_LIMIT_RETRY_SECONDS * 1000, "Claude Code returned an error result: You've hit your session limit");
-    assert.ok(conversation.includes(line) && probe.ui.said.includes(line), `try ${attempt} not said and recorded`);
+  // Issue #264 (S4): the first try's line, then one line for the run, naming the latest try, replaced in place.
+  const firstLine = prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 1 }, REFUSED + USAGE_LIMIT_RETRY_SECONDS * 1000, "Claude Code returned an error result: You've hit your session limit");
+  assert.ok(conversation.includes(firstLine) && probe.ui.said.includes(firstLine), "try 1 not said and recorded");
+  for (const count of [2, 3]) {
+    const line = prompts.limitRefusalsLine("claude", null, count, REFUSED, REFUSED + (count - 1) * USAGE_LIMIT_RETRY_SECONDS * 1000, REFUSED + count * USAGE_LIMIT_RETRY_SECONDS * 1000);
+    assert.ok(probe.ui.said.includes(line), `the run's line of ${count} refusals not said`);
+    assert.equal(conversation.includes(line), count === 3, `the run's line of ${count} refusals in conversation.md`);
   }
   assert.deepEqual(waits.map((w) => [w.basis, w.outcome]), [1, 2, 3].map(() => ["noKnownEnd", "elapsed"]));
 });

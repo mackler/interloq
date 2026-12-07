@@ -3950,6 +3950,13 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
     }
   }
 }
+/**
+ * Issue #264: the one line of a run of refusals of the same limit, from its second refusal on, replaced in place at
+ * every refusal: how many, from when to when, and the next try.
+ */
+export function limitRefusalsLine(agent: Agent, limitType: string | null, count: number, firstMs: number, latestMs: number, untilMs: number): string {
+  return `${agentName(agent)} refused the request ${count} times for its ${limitName(limitType)}, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
+}
 /** The end of a wait for a usage limit whose end was not stated (issue #170): a try, with no claim that the limit lifted. */
 export function usageLimitTryingAgainLine(agent: Agent, limitType: string | null): string {
   return `${agentName(agent)}: trying again after the wait for the ${waitedLimitNoun(limitType)}`;
