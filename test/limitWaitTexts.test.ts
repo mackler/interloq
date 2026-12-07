@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitWaitBasis } from "../src/limitReset.ts";
+import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitWaitBasis, type TimeZoneName } from "../src/limitReset.ts";
 import * as prompts from "../src/prompts.ts";
 import { decodeServer } from "../src/protocol.ts";
 import { emptyRun, foldEvent, statusText } from "../web/src/state.ts";
@@ -23,7 +23,7 @@ test("every Codex wait line names Codex and the limit, and none names Claude", (
   for (const limitType of CODEX_TYPES) {
     const name = prompts.limitName(limitType);
     const lines = [
-      ...BASES.map((b) => prompts.usageLimitWaitLine("codex", limitType, b, UNTIL)),
+      ...BASES.map((b) => prompts.usageLimitWaitLine("codex", limitType, b, UNTIL, "M")),
       prompts.usageLimitTryingAgainLine("codex", limitType),
       prompts.usageLimitLiftedLine("codex", limitType, 600_000),
       prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType }),
@@ -61,12 +61,12 @@ test("Claude Code's wait lines are unchanged", () => {
 test("property: a Codex line is Claude Code's with the agent's name replaced, for every limit type and message", () => {
   const types = fc.constantFrom<string | null>(null, "five_hour", "seven_day", "overage", ...CODEX_TYPES);
   fc.assert(
-    fc.property(types, fc.string(), fc.nat({ max: 10_000_000 }), (limitType, message, waitedMs) => {
+    fc.property(types, fc.string().filter((m) => !m.includes("Claude Code") && !m.includes("Codex")), fc.nat({ max: 10_000_000 }), (limitType, message, waitedMs) => {
       const same = (claude: string, codex: string) => assert.equal(claude.replaceAll("Claude Code", "Codex"), codex);
       // A Claude Code limit is never of a Codex type, so only the type's name in a Codex line differs from the noun
       // "usage limit" Claude Code's lines keep; both are given the same type here, as the seam test does.
       same(prompts.limitRefusalLine("claude", message), prompts.limitRefusalLine("codex", message));
-      for (const b of BASES) same(prompts.usageLimitWaitLine("claude", limitType, b, UNTIL), prompts.usageLimitWaitLine("codex", limitType, b, UNTIL));
+      for (const b of [...BASES, { kind: "reset" as const, assumedZone: "UTC" as TimeZoneName }]) same(prompts.usageLimitWaitLine("claude", limitType, b, UNTIL, message), prompts.usageLimitWaitLine("codex", limitType, b, UNTIL, message));
       same(prompts.usageLimitTryingAgainLine("claude", limitType), prompts.usageLimitTryingAgainLine("codex", limitType));
       same(prompts.usageLimitLiftedLine("claude", limitType, waitedMs), prompts.usageLimitLiftedLine("codex", limitType, waitedMs));
       same(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType }), prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType }));
@@ -82,4 +82,46 @@ test("a UsageLimitLifted record without limitType decodes with null", () => {
   const message = decoded.success;
   assert.ok(message.type === "event" && message.event._tag === "Notified" && message.event.event._tag === "UsageLimitLifted");
   assert.equal(message.event.event.limitType, null);
+});
+
+// Issue #264: a time read in an assumed zone names the zone and why; a refusal whose end cannot be read is quoted, and no
+// line says there is no stated end.
+const UTC_ZONE = "UTC" as TimeZoneName;
+const NO_END: LimitWaitBasis = { kind: "noKnownEnd", attempt: 2 };
+
+test("a reset read in an assumed zone names the zone and why; an instant's names none", () => {
+  const zoned = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: UTC_ZONE }, UNTIL, "M");
+  assert.equal(zoned, "Codex: usage limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times");
+  const past = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: UTC_ZONE }, UNTIL, "M");
+  assert.ok(past.endsWith("; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times"), past);
+  const plain = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL, "M");
+  assert.equal(plain, "Claude Code: five-hour session limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues");
+});
+
+test("a wait with no known end quotes the refusal, saying its message did not match a form Interloq reads", () => {
+  assert.equal(
+    prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "Quota exceeded."),
+    'Codex: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "Quota exceeded.". Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request',
+  );
+  assert.equal(
+    prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, null),
+    "Codex: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
+  );
+  const quoting = prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "no stated end");
+  assert.ok(quoting.includes('"no stated end"'), quoting);
+  assert.ok(!prompts.usageLimitActivity(CODEX_QUOTA_TYPE, NO_END, UNTIL).includes("no stated end"));
+});
+
+test("property: the quoted line holds the message verbatim and, without it, never says no stated end", () => {
+  fc.assert(
+    fc.property(fc.string(), fc.constantFrom<string | null>(null, CODEX_USAGE_LIMIT_TYPE, "five_hour"), fc.constantFrom("claude" as const, "codex" as const), (message, limitType, agent) => {
+      const line = prompts.usageLimitWaitLine(agent, limitType, NO_END, UNTIL, message);
+      const at = line.indexOf(`"${message}"`);
+      assert.ok(at >= 0, line);
+      const rest = line.slice(0, at) + line.slice(at + message.length + 2);
+      assert.ok(!rest.includes("no stated end"), rest);
+      for (const b of BASES.filter((x) => x.kind !== "noKnownEnd")) assert.ok(!prompts.usageLimitWaitLine(agent, limitType, b, UNTIL, null).includes("no stated end"));
+    }),
+    { numRuns: 200 },
+  );
 });

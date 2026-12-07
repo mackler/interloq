@@ -43,8 +43,10 @@ test("(1) a plan review refused with a stated time waits once until it, says and
   const conversation = read(probe.dir, "conversation.md");
   const [wait] = waits;
   assert.ok(wait !== undefined);
-  const line = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, wait.basis, UNTIL);
+  const line = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, wait.basis, UNTIL, REFUSAL_261);
   assert.ok(line.includes("2026-11-11 10:04 UTC"), line);
+  // Issue #264 (S3): the line names the zone Interloq assumed for the stated time.
+  assert.ok(line.includes("Interloq read it in UTC"), line);
   const lifted = prompts.usageLimitLiftedLine("codex", CODEX_USAGE_LIMIT_TYPE, UNTIL - START);
   for (const said of [line, lifted]) {
     assert.ok(probe.ui.said.includes(said), said);

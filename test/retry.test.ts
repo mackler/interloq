@@ -238,7 +238,7 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
     { _tag: "UsageLimitWaiting", agent: "claude", purpose: "review", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: START, untilMs: until, wait: 1 },
     { _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: until - START },
   ]);
-  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until);
+  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null);
   const liftedLine = prompts.usageLimitLiftedLine("claude", "five_hour", until - START);
   assert.ok(ui.said.includes(waitLine), "the wait line was not said");
   assert.ok(conversation().includes(waitLine) && conversation().includes(liftedLine), "the wait is not in conversation.md");
@@ -252,7 +252,7 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
 
 test("the wait lines name the limit and the instant it lifts in UTC, and the time waited", () => {
   const until = Date.UTC(2026, 8, 30, 8, 11);
-  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until), "Claude Code: five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
+  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null), "Claude Code: five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
   assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Claude Code: the usage limit has lifted after 2:31:00; continuing");
   assert.equal(prompts.limitName("seven_day"), "weekly limit");
   assert.equal(prompts.limitName(null), "usage limit");
@@ -375,7 +375,7 @@ test("Q2: no known end is tried every 5 minutes, each try counted and said, noth
   assert.equal(guards, 3);
   const waits = limitWaits(ui);
   assert.deepEqual(waits.map((e) => e.basis), [1, 2, 3].map((attempt) => ({ kind: "noKnownEnd", attempt })));
-  for (const e of waits) assert.ok(conversation().includes(prompts.usageLimitWaitLine("claude", null, e.basis, e.untilMs)), "a try is not in conversation.md");
+  for (const e of waits) assert.ok(conversation().includes(prompts.usageLimitWaitLine("claude", null, e.basis, e.untilMs, "You've hit your session limit")), "a try is not in conversation.md");
   assert.ok(!ui.notified.some((e) => e._tag === "UsageLimitLifted"), "a wait with no known end is not said to have lifted");
   assert.deepEqual(usage().filter((l) => l.kind === "usage_limit_wait").map((l) => [l.basis, l.outcome]), [1, 2, 3].map(() => ["noKnownEnd", "elapsed"]));
   assert.deepEqual(ui.asked, []);
@@ -666,7 +666,7 @@ for (const kind of ["ask", "fail", "background"] as const) {
 import { CODEX_RATE_LIMIT_TYPE } from "../src/limitReset.ts";
 test("texts: Codex's rate limit is named as such, and Claude's texts are unchanged", () => {
   assert.equal(prompts.limitName(CODEX_RATE_LIMIT_TYPE), "rate limit (429 Too Many Requests)");
-  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START), /^Codex: rate limit \(429 Too Many Requests\) reached with no stated end; /);
+  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START, "M"), /^Codex: rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
   assert.equal(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE), "Codex: trying again after the wait for the rate limit (429 Too Many Requests)");
   assert.match(prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType: CODEX_RATE_LIMIT_TYPE }), /rate limit \(429 Too Many Requests\)/);
   assert.equal(prompts.limitRefusalLine("codex", "M"), "Codex refused the request: M");
@@ -676,7 +676,7 @@ test("texts: Codex's rate limit is named as such, and Claude's texts are unchang
   }
 });
 
-test("a Codex 429: the refusal's text is said and written before the wait line; a Claude limit says no such line", async () => {
+test("a Codex 429: the refusal's text is quoted in the wait line, with no separate refusal line; a Claude limit names no Codex refusal", async () => {
   const M = "exceeded retry limit, last status: 429 Too Many Requests";
   const { layer, ui, conversation, usage, checkpoint } = await setup([]);
   const { clock } = steppingClock(START);
@@ -685,9 +685,10 @@ test("a Codex 429: the refusal's text is said and written before the wait line; 
   assert.deepEqual(exit, Exit.succeed("reply 2"));
   assert.deepEqual(calls, [1, 2]);
   const refusal = prompts.limitRefusalLine("codex", M);
-  const waitLine = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START + 300_000);
-  assert.ok(ui.said.includes(refusal), "the refusal was not said");
-  assert.ok(conversation().indexOf(refusal) >= 0 && conversation().indexOf(refusal) < conversation().indexOf(waitLine), "the refusal does not precede the wait line in conversation.md");
+  const waitLine = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }, START + 300_000, M);
+  assert.ok(ui.said.includes(waitLine), "the wait line quoting the refusal was not said");
+  assert.ok(!ui.said.includes(refusal) && !conversation().includes(refusal), "a separate refusal line was written");
+  assert.ok(conversation().includes(waitLine), "the wait line is not in conversation.md");
   assert.ok(conversation().includes(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE)));
   assert.deepEqual(usage().filter((l) => l.kind === "usage_limit_wait").map((l) => [l.agent, l.limit_type, l.outcome]), [["codex", CODEX_RATE_LIMIT_TYPE, "elapsed"]]);
   assert.equal(checkpoint().waiting, null);

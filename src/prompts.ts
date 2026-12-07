@@ -3924,19 +3924,30 @@ export function utcMinute(ms: number): string {
 /** The interval of the tries at a usage limit with no known end, in words (issue #170). */
 const RETRY_INTERVAL_TEXT = `${USAGE_LIMIT_RETRY_SECONDS / 60} minutes`;
 /**
- * The start of a wait for a usage limit, as the page and conversation.md show it (issue #68), by what the wait rests on
- * (issue #170): a stated reset; a stated reset already past, tried again a minute later; or no stated end, tried every
- * 5 minutes. Only a stated reset is said to end the limit.
+ * Issue #264: the clause naming the zone Interloq assumed for a time the agent stated with no zone, and why; nothing
+ * where the reset named its zone or was an instant.
  */
-export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis: LimitWaitBasis, untilMs: number): string {
+function assumedZoneClause(agent: Agent, zone: string | null): string {
+  return zone === null ? "" : `; ${agentName(agent)} stated the time with no time zone, and Interloq read it in ${zone}, the local time zone of the container the ${agentName(agent)} CLI runs in, where it writes its times`;
+}
+/**
+ * The start of a wait for a usage limit, as the page and conversation.md show it (issue #68), by what the wait rests on
+ * (issue #170): a stated reset; a stated reset already past, tried again a minute later; or no end Interloq could read,
+ * tried every 5 minutes. Only a stated reset is said to end the limit. Issue #264: a time read in an assumed zone names
+ * the zone and why, and a wait with no end read quotes the refusal's `message` (none where the caller has none) and
+ * says its message did not match a form Interloq reads, never that there is no stated end.
+ */
+export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis: LimitWaitBasis, untilMs: number, message: string | null): string {
   const reached = `${agentName(agent)}: ${limitName(limitType)} reached`;
   switch (basis.kind) {
     case "reset":
-      return `${reached}; Interloq waits until ${utcMinute(untilMs)}, then continues`;
+      return `${reached}; Interloq waits until ${utcMinute(untilMs)}, then continues${assumedZoneClause(agent, basis.assumedZone)}`;
     case "pastReset":
-      return `${reached}; its stated reset, ${utcMinute(basis.namedMs)}, has already passed; Interloq tries again at ${utcMinute(untilMs)}`;
-    case "noKnownEnd":
-      return `${reached} with no stated end; Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
+      return `${reached}; its stated reset, ${utcMinute(basis.namedMs)}, has already passed; Interloq tries again at ${utcMinute(untilMs)}${assumedZoneClause(agent, basis.assumedZone)}`;
+    case "noKnownEnd": {
+      const quoted = message === null ? "" : `: "${message}"`;
+      return `${reached}; its message did not match a form Interloq reads, so Interloq does not know when the limit ends${quoted}. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
+    }
   }
 }
 /** The end of a wait for a usage limit whose end was not stated (issue #170): a try, with no claim that the limit lifted. */
@@ -4010,7 +4021,7 @@ export function usageLimitActivity(limitType: string | null, basis: LimitWaitBas
     case "pastReset":
       return `${limitName(limitType)} reached — its stated reset ${utcMinute(basis.namedMs)} has passed; trying again at ${utcMinute(untilMs)}`;
     case "noKnownEnd":
-      return `${limitName(limitType)} reached, no stated end — try ${basis.attempt} at ${utcMinute(untilMs)}, every ${RETRY_INTERVAL_TEXT}`;
+      return `${limitName(limitType)} reached, no time read from its message — try ${basis.attempt} at ${utcMinute(untilMs)}, every ${RETRY_INTERVAL_TEXT}`;
   }
 }
 /** The time remaining of a wait whose end is known, beside its indicator on the page: a usage limit's (issue #68), a retry's (issue #63). */

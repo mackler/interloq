@@ -211,7 +211,8 @@ export const describeEvent = (event: UiEvent): string => {
     case "TrackerRecovered":
       return trackerRecoveredLine(event.tracker);
     case "UsageLimitWaiting":
-      return usageLimitWaitLine(event.agent, event.limitType, event.basis, event.untilMs);
+      // Issue #264: the event carries no refusal text, so its line quotes none.
+      return usageLimitWaitLine(event.agent, event.limitType, event.basis, event.untilMs, null);
     case "UsageLimitLifted":
       return usageLimitLiftedLine(event.agent, event.limitType, event.waitedMs);
     case "WaitEndedEarly":

@@ -41,13 +41,12 @@ test("an implementation run whose plan review is refused with 429 twice waits, t
     ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1 }],
     ["codex", REVIEW_PURPOSE, CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2 }],
   ]);
-  let from = 0;
+  // Issue #264: a wait with no known end quotes the refusal in its own line, with no separate refusal line before it.
+  assert.ok(!conversation.includes(refusal) && !probe.ui.said.includes(refusal), "a separate refusal line was written");
   for (const w of waits) {
-    const line = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, w.basis, w.untilMs);
-    const at = conversation.indexOf(refusal, from);
-    assert.ok(at >= 0 && at < conversation.indexOf(line, at), `the refusal does not precede wait ${JSON.stringify(w.basis)}`);
-    from = conversation.indexOf(line, at) + line.length;
-    for (const said of [refusal, line, tryingAgain]) assert.ok(probe.ui.said.includes(said), said);
+    const line = prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, w.basis, w.untilMs, M);
+    assert.ok(conversation.includes(line), line);
+    for (const said of [line, tryingAgain]) assert.ok(probe.ui.said.includes(said), said);
   }
   assert.ok(conversation.includes(tryingAgain));
   assert.deepEqual(usageWaits(probe.dir).map((w) => [w.agent, w.limit_type, w.outcome]), [

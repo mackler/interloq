@@ -114,11 +114,12 @@ test("foreseenPhases: each iteration's suite run follows its Code review, number
 test("describeEvent of a usage limit's wait is usageLimitWaitLine for each basis", () => {
   for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 3 }] as const) {
     const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: 0, untilMs: 300_000 };
-    assert.equal(describeEvent(event), prompts.usageLimitWaitLine("claude", null, basis, 300_000));
+    assert.equal(describeEvent(event), prompts.usageLimitWaitLine("claude", null, basis, 300_000, null));
+    assert.ok(!describeEvent(event).includes("no stated end"));
   }
-  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, 300_000), /stated reset, 1970-01-01 00:30 UTC, has already passed; Interloq tries again at 1970-01-01 00:05 UTC$/);
-  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000), /no stated end; Interloq makes try 3 at 1970-01-01 00:05 UTC/);
-  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000), /every 5 minutes/);
+  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, 300_000, null), /stated reset, 1970-01-01 00:30 UTC, has already passed; Interloq tries again at 1970-01-01 00:05 UTC$/);
+  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000, null), /did not match a form Interloq reads, so Interloq does not know when the limit ends\. Interloq makes try 3 at 1970-01-01 00:05 UTC/);
+  assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3 }, 300_000, null), /every 5 minutes/);
 });
 
 // The seam of the model lines: the event describes itself with modelLine, which is the text the run said before ModelNamed.

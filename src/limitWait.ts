@@ -50,9 +50,10 @@ export const waitOutLimit = (
       Effect.gen(function* () {
         const handle = yield* ui.openWait;
         // Issues #233 and #251: the refusal's own text is said and written, so the real cause is seen, not only the wait.
-        yield* say(prompts.limitRefusalLine(agent, error.message));
+        // Issue #264: a wait with no end read quotes it in its own line, so it is said once.
+        if (basis.kind !== "noKnownEnd") yield* say(prompts.limitRefusalLine(agent, error.message));
         yield* ui.notify({ _tag: "UsageLimitWaiting", agent, purpose, limitType, basis, fromMs, untilMs, wait: handle.id });
-        yield* say(prompts.usageLimitWaitLine(agent, limitType, basis, untilMs));
+        yield* say(prompts.usageLimitWaitLine(agent, limitType, basis, untilMs, error.message));
         // One uninterruptible step from the begin record to the finalizer's attachment, so that an interruption between
         // them takes effect only in the sleep, and the finalizer always clears the checkpoint's note.
         const end = yield* Effect.uninterruptibleMask((restore) =>

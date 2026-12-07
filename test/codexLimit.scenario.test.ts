@@ -45,9 +45,11 @@ test("(1) a plan review refused at capacity twice and then answered waits, tries
   const conversation = read(probe.dir, "conversation.md");
   const refusal = prompts.limitRefusalLine("codex", CAPACITY);
   const tryingAgain = prompts.usageLimitTryingAgainLine("codex", CODEX_CAPACITY_TYPE);
+  // Issue #264: a wait with no known end quotes the refusal in its own line, with no separate refusal line.
+  assert.ok(!conversation.includes(refusal) && !probe.ui.said.includes(refusal), "a separate refusal line was written");
   for (const w of waits) {
-    const line = prompts.usageLimitWaitLine("codex", CODEX_CAPACITY_TYPE, w.basis, w.untilMs);
-    for (const said of [refusal, line, tryingAgain]) {
+    const line = prompts.usageLimitWaitLine("codex", CODEX_CAPACITY_TYPE, w.basis, w.untilMs, CAPACITY);
+    for (const said of [line, tryingAgain]) {
       assert.ok(probe.ui.said.includes(said), said);
       assert.ok(conversation.includes(said), said);
     }
@@ -81,6 +83,11 @@ test("(3) a usage limit with a recorded reset waits until it plus the margin, is
   assert.ok(probe.ui.notified.some((e) => e._tag === "UsageLimitLifted" && e.agent === "codex" && e.limitType === CODEX_USAGE_LIMIT_TYPE));
   const lifted = prompts.usageLimitLiftedLine("codex", CODEX_USAGE_LIMIT_TYPE, until - START);
   assert.ok(probe.ui.said.includes(lifted), lifted);
+  // Issue #264: a wait with a stated reset keeps the refusal line before its wait line.
+  const conversation = read(probe.dir, "conversation.md");
+  const refusalLine = prompts.limitRefusalLine("codex", "You've hit your usage limit. Try again later.");
+  const waitLine = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: null }, until, "You've hit your usage limit. Try again later.");
+  assert.ok(conversation.indexOf(refusalLine) >= 0 && conversation.indexOf(refusalLine) < conversation.indexOf(waitLine), "the refusal line does not precede the wait line");
   assert.ok(read(probe.dir, "conversation.md").includes(lifted));
   assert.deepEqual(usageWaits(probe.dir).map((w) => [w.agent, w.limit_type, w.outcome]), [["codex", CODEX_USAGE_LIMIT_TYPE, "lifted"]]);
 });

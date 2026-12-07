@@ -31,7 +31,7 @@ test("a plan write that hits a five-hour limit waits until it lifts, resumes, an
   assert.deepEqual(sleeps, [UNTIL - START]);
   assert.equal(probe.planner.prompts.length, 2);
   const conversation = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
-  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL);
+  const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL, null);
   const liftedLine = prompts.usageLimitLiftedLine("claude", "five_hour", UNTIL - START);
   assert.ok(conversation.indexOf(waitLine) >= 0 && conversation.indexOf(waitLine) < conversation.indexOf(liftedLine), "the wait and its end are not in conversation.md in order");
   const waits = fs.readFileSync(path.join(probe.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.kind === "usage_limit_wait");
@@ -126,7 +126,7 @@ test("the regression of 15 Oct 2026: a reset named only in the error text is wai
   assert.deepEqual(probe.ui.asked, []);
   const until = Date.parse("2026-10-15T23:11:00Z");
   assert.deepEqual(sleeps, [until - REFUSED]);
-  const waitLine = prompts.usageLimitWaitLine("claude", null, { kind: "reset", assumedZone: null }, until);
+  const waitLine = prompts.usageLimitWaitLine("claude", null, { kind: "reset", assumedZone: null }, until, null);
   const liftedLine = prompts.usageLimitLiftedLine("claude", null, until - REFUSED);
   assert.ok(conversation.indexOf(waitLine) >= 0 && conversation.indexOf(waitLine) < conversation.indexOf(liftedLine), "the wait and its end are not in conversation.md in order");
   assert.deepEqual(waits.map((w) => [w.basis, w.outcome]), [["reset", "lifted"]]);
@@ -148,7 +148,7 @@ test("no known end: three refusals with no reset are tried every 5 minutes, each
   assert.deepEqual(probe.ui.asked, []);
   assert.deepEqual(sleeps, [1, 2, 3].map(() => USAGE_LIMIT_RETRY_SECONDS * 1000));
   for (const [i, attempt] of [1, 2, 3].entries()) {
-    const line = prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt }, REFUSED + (i + 1) * USAGE_LIMIT_RETRY_SECONDS * 1000);
+    const line = prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt }, REFUSED + (i + 1) * USAGE_LIMIT_RETRY_SECONDS * 1000, "Claude Code returned an error result: You've hit your session limit");
     assert.ok(conversation.includes(line) && probe.ui.said.includes(line), `try ${attempt} not said and recorded`);
   }
   assert.deepEqual(waits.map((w) => [w.basis, w.outcome]), [1, 2, 3].map(() => ["noKnownEnd", "elapsed"]));

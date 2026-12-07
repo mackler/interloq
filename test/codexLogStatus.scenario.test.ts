@@ -77,7 +77,9 @@ test("a code review whose two parts are refused with #261's halt waits for each,
   );
   const conversation = read(probe.dir, "conversation.md");
   const refusal = prompts.limitRefusalLine("codex", HALTED_TEXT);
-  for (const said of [refusal, ...waits.map((w) => prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, w.basis, w.untilMs))]) {
+  // Issue #264: each wait with no known end quotes the refusal in its own line, with no separate refusal line.
+  assert.ok(!conversation.includes(refusal), "a separate refusal line was written");
+  for (const said of waits.map((w) => prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, w.basis, w.untilMs, HALTED_TEXT))) {
     assert.ok(probe.ui.said.includes(said), said);
     assert.ok(conversation.includes(said), said);
   }
