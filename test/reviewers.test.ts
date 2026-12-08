@@ -25,8 +25,10 @@ test("the default reviewer is Codex with its model, and has no fallback", async 
 });
 
 test("a Claude Code reviewer's sessions name it and its model", async () => {
-  const session = await Effect.runPromise((await reviewerOf({ reviewer: SONNET })).startPhase);
+  const reviewer = await reviewerOf({ reviewer: SONNET });
+  const session = await Effect.runPromise(reviewer.startPhase);
   assert.deepEqual([session.agent, session.model], ["claudeReviewer", SONNET.model]);
+  assert.equal(reviewer.fallback, null);
 });
 
 test("Codex with a fallback reviewer: Codex's sessions, and the fallback's are the Claude Code reviewer's", async () => {

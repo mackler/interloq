@@ -29,4 +29,6 @@ test("a refinement run reviewed by a Claude Code reviewer names it and its model
   const models = named(probe.ui.notified);
   assert.ok(models.some((m) => m.agent === "claudeReviewer" && m.name === MODEL), JSON.stringify(models));
   assert.ok(!models.some((m) => m.agent === "codex"), JSON.stringify(models));
+  assert.doesNotMatch(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8"), /Codex declined/);
+  assert.ok(usageAgents(probe.dir).includes("claudeReviewer"));
 });
