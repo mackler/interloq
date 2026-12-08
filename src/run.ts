@@ -18,7 +18,7 @@ import { type PreparationFound, preparationOf } from "./preparedComments.ts";
 import { renderQuestions } from "./render.ts";
 import { type EarlierPlan, undonePlan } from "./earlierPlan.ts";
 import { issueObsoleteLine, issueUpdatedLine, PREPARED_TERMS_CHOICE_LINE, preparationCleanupFailedLine, preparationUsedLine, continuingLine, earlierPlanPrompt, type FirstPlanCause, parkedBranchFirstStepRule, planAfterVerdictPrompt, verdictGivenLine, verdictStandsLine, verdictWithdrawnLine, earlierParkingIncompleteLine, earlierPlanSetAsideLine, earlierPlanTakenLine, earlierRunParkedLine, parkedMergedLine, parkedMergeConflictLine, executionContinuingPrompt, itemStartedLine, NOTHING_TO_SETTLE, refinementInvalidText, refinementWrittenLine, requirementsKeptText, type TrackerStep, processEndedQuestion, processEndedRemaining, processEndedSummary, executePrompt, implementationBeganLine, implementationEndedLine, initialPlanPrompt, planningBeganLine, planNotEndedLine, workReviewBeganLine, revisePlanAfterExecutionPrompt, type ExecStop, execStopRevisionLine, type RevisionCause, suiteBeganLine, suiteCountsLineDroppedLine, suitePartsLine, fallenCountsText, suiteFailedLine, suiteFailureText, suitePassedLine, suiteRepeatLine, suiteStoppedDetails, suiteStoppedFacts, SUITE_OUTPUT_NAME,
-  suiteStoppedHistory, suiteStoppedLine, suiteStoppedQuestion, transportPrompt, uncommittedLine, type WorkExecution, suiteAnswerLine, suiteRunningAgainLine, disputeAnsweredLine, disputesRevisionLine, disputeSettledWithoutYouLine, DISPUTE_SENT_BACK_NOTE } from "./prompts.ts";
+  suiteStoppedHistory, suiteStoppedLine, suiteStoppedQuestion, transportPrompt, uncommittedLine, type WorkExecution, suiteAnswerLine, suiteRunningAgainLine, disputeAnsweredLine, disputesRevisionLine, disputeSettledWithoutYouLine, DISPUTE_SENT_BACK_NOTE, type NamedModel } from "./prompts.ts";
 import { appendUserDecision } from "./issueLog.ts";
 import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
 import {
@@ -44,8 +44,6 @@ import { parseTransportAnswer } from "./input.ts";
 import { attachedOf, type QuestionOrigin } from "./question.ts";
 import * as S from "./schema.ts";
 import { Decider, OpenQuestions, Planner, type PlannerShape, RunConfig, type Services, type StepReporter, Store, type StoreError, SuiteRunner, Tracker, type TrackerShape, Ui } from "./services.ts";
-import type { Config } from "./schema.ts";
-import type { NamedModel } from "./prompts.ts";
 import { readCommentsWithRetry, runTrackerEnv, type TrackerRetryEnv, type TrackerWrite, unattendedTrackerEnv, writeWithRetry } from "./trackerRetry.ts";
 import { countOfKind, foreseenPhases as foreseen, type Iteration, iterationsOf, type NumberedPhaseKind, type Phase, phaseName } from "./uiEvents.ts";
 import { SUITE_TAIL_LINES, type SuiteResult, type SuiteStop, suiteOutcomeOf, suiteStatusOf, suiteVerdictOf, tailLines } from "./suite.ts";
@@ -60,11 +58,11 @@ import { type SentBack, sendBack } from "./sendBack.ts";
  * stays unrefined.
  */
 /** The preparation a refinement run uses (issue #131): a current, complete, unspent one, as preparationOf found it. */
-/** Issue #276: the configured reviewer's model line: Codex's configured model, or the Claude Code reviewer's. */
-const reviewerModel = (config: Config): NamedModel =>
-  config.reviewer.agent === "claude" ? { agent: "claudeReviewer", name: config.reviewer.model } : { agent: "codex", name: config.codexModel };
-
 export type UsedPreparation = Extract<PreparationFound, { _tag: "Prepared" }>;
+
+/** Issue #276: the configured reviewer's model line: Codex's configured model, or the Claude Code reviewer's. */
+const reviewerModel = (config: S.Config): NamedModel =>
+  config.reviewer.agent === "claude" ? { agent: "claudeReviewer", name: config.reviewer.model } : { agent: "codex", name: config.codexModel };
 
 /**
  * Issue #131: the question phase of a prepared item. The questions and terms Codex reviewed are written as this run's

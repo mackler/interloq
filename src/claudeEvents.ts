@@ -113,7 +113,6 @@ export const reduceMessages = (messages: readonly SDKMessage[], streamError: str
 const decodeExecReport = Schema.decodeUnknownResult(S.ExecReport);
 /** Issue #186: why a not_refined report with nothing in 'missing' is treated as no report. */
 export const NOT_REFINED_BLANK_REASON = "the status report is 'not_refined' with nothing in 'missing'";
-/** The status report of an execution call, or null if there is none or it does not match its schema. */
 /** Issue #276: a result's input tokens with its cached input, the figure that corresponds to Codex's input_tokens; null without usage. */
 const inputTokensOf = (message: { usage?: unknown }): number | null => {
   const usage = message.usage as Readonly<{ input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown }> | undefined;
@@ -122,6 +121,7 @@ const inputTokensOf = (message: { usage?: unknown }): number | null => {
   return usage.input_tokens + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
 };
 
+/** The status report of an execution call, or null if there is none or it does not match its schema. */
 export const execReport = (structured: unknown): ExecReport | null => {
   const decoded = decodeExecReport(structured);
   // Issue #39: the checks normalized here, so a recorded stop's outcome and a report's both carry them so.

@@ -1,7 +1,7 @@
 // The usage summary as a pure fold over the lines of usage.jsonl (findings 9 and 27 of the functional design
 // review; decision Q8). The store reads the lines; program.ts renders the summary.
 
-import type { Agent, ClaudeAgent } from "./agents.ts";
+import { AGENT_DISPLAY, type Agent, type ClaudeAgent } from "./agents.ts";
 import type { LimitWaitBasis } from "./limitReset.ts";
 import type { LIMIT_WAIT_OUTCOMES } from "./schema.ts";
 import { durationText } from "./prompts.ts";
@@ -168,5 +168,5 @@ export const renderUsage = (s: UsageSummary, details: string): string => {
   const unidentified = s.unidentifiedCalls > 0 ? `, ${s.unidentifiedCalls} calls without a session id` : "";
   const waited =
     s.limitWaits === 0 ? "" : ` Waited for Claude Code's usage limits: ${s.limitWaits} ${s.limitWaits === 1 ? "time" : "times"}, ${durationText(s.waitedMs)} in all${s.lastInterrupted ? " (the last interrupted)" : ""}.`;
-  return `Claude Code: ${s.claudeCalls} calls in ${s.claudeSessions} sessions${unidentified}, total_cost_usd = ${s.costUsd.toFixed(2)} (the sessions' last reported running totals, an estimate by the client). ${s.reviewerCalls === 0 ? "" : `Claude Code reviewer: ${s.reviewerCalls} calls in ${s.reviewerSessions} sessions, total_cost_usd = ${s.reviewerCostUsd.toFixed(2)}. `}Codex: ${s.codexTurns} turns, ${s.inputTokens} input tokens, ${s.outputTokens} output tokens. Details: ${details}${waited}`;
+  return `Claude Code: ${s.claudeCalls} calls in ${s.claudeSessions} sessions${unidentified}, total_cost_usd = ${s.costUsd.toFixed(2)} (the sessions' last reported running totals, an estimate by the client). ${s.reviewerCalls === 0 ? "" : `${AGENT_DISPLAY.claudeReviewer.name}: ${s.reviewerCalls} calls in ${s.reviewerSessions} sessions, total_cost_usd = ${s.reviewerCostUsd.toFixed(2)}. `}Codex: ${s.codexTurns} turns, ${s.inputTokens} input tokens, ${s.outputTokens} output tokens. Details: ${details}${waited}`;
 };
