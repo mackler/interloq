@@ -530,6 +530,35 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const sayAndWrite = (line: string) => Effect.andThen(ui.say(line), store.converse(line));
 
     /**
+     * Issue #276 (requirements Q1): whether Codex declined a request of this loop for a limit while a fallback reviewer is
+     * configured; from then on every request of the loop, every part and every later cycle, goes to the fallback. The
+     * next loop starts with Codex again.
+     */
+    const fellBack = yield* Ref.make(false);
+    const announced = yield* Ref.make(false);
+    /** A new session from the reviewer this loop now uses: the fallback once the loop fell back, the configured one before. */
+    const newSession = Effect.gen(function* () {
+      return (yield* Ref.get(fellBack)) && reviewer.fallback !== null ? yield* reviewer.fallback : yield* reviewer.startPhase;
+    });
+    /**
+     * Issue #276: moves a part onto a fallback session, its inputs counted afresh; the first time in the loop, says and
+     * writes the switch and names the fallback reviewer's model. `declined` is Codex's message where this part's own
+     * request was declined, null where another part's was.
+     */
+    const toFallback = (part: PartThread, round: number, declined: string | null) =>
+      Effect.gen(function* () {
+        if (reviewer.fallback === null) return;
+        yield* Ref.set(fellBack, true);
+        const session = yield* reviewer.fallback;
+        yield* Ref.set(part.session, session);
+        yield* Ref.set(part.inputs, []);
+        if (!(yield* Ref.getAndSet(announced, true))) {
+          yield* sayAndWrite(prompts.fallbackReviewerLine(heading, round, declined ?? "", session.model ?? "", pass));
+          yield* ui.notify({ _tag: "ModelNamed", model: { agent: "claudeReviewer", name: session.model ?? "" } });
+        }
+      });
+
+    /**
      * One review turn, the review or a repair turn of it, under one transport retry (issue #26). Issue #262: a turn whose
      * thread Codex could not resume starts a new thread for its part at once and is repeated there, within the same
      * attempt, with the round's new-thread prompt, said on the page and written to conversation.md, asking nothing; the
@@ -540,6 +569,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null) =>
       Effect.gen(function* () {
         const projectBefore = yield* store.projectSnapshot();
+        // Issue #276: the records guard of a read-only call over a turn a Claude Code reviewer makes (behavior 3); taken
+        // wherever a fallback may take the turn over within this call.
+        const recordsGuarded = reviewer.fallback !== null || (yield* Ref.get(thread.session)).agent !== "codex";
+        const recordsBefore = recordsGuarded ? yield* store.recordsSnapshot() : null;
+        const mark = yield* store.journalMark;
         const fileBefore = yield* store.fileHash(id);
         // The bytes of the reviewed artifact too: a work review's fileHash is recomputed from the project and
         // does not see an edit of changes.diff itself (P1-R2-2).
@@ -555,6 +589,10 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           const fileChanged = recordChanged || ((yield* store.fileHash(id)) !== fileBefore && changes.length === 0);
           if (fileChanged) return yield* Effect.fail(new ReviewedFileChanged({ fileLabel, changes: [...changes, { kind: "content_changed", path: fileLabel }] }));
           if (reviewProjectGuarded && changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "review", fileLabel, changes }));
+          if (recordsBefore !== null && (yield* Ref.get(thread.session)).agent !== "codex") {
+            const records = compareJournaled(recordsBefore, yield* store.ownWritesSince(mark), yield* store.recordsSnapshot());
+            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
+          }
         });
         const current = yield* Ref.make(text);
         const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
@@ -564,8 +602,15 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             yield* check;
             if (Result.isFailure(reply)) {
               const failure = reply.failure;
+              // Issue #276 (requirements Q1): Codex declined for a limit and a fallback reviewer is configured: the turn
+              // is made again at once on a fallback session, with the round's new-thread prompt, inside this attempt.
+              if (failure._tag === "UsageLimited" && session.agent === "codex" && reviewer.fallback !== null) {
+                yield* toFallback(thread, round, failure.message);
+                yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+                return yield* turn;
+              }
               if (failure._tag !== "CodexThreadNotResumable" && failure._tag !== "ReviewSessionTooLong") return yield* Effect.fail(failure);
-              yield* Ref.set(thread.session, yield* reviewer.startPhase);
+              yield* Ref.set(thread.session, yield* newSession);
               yield* Ref.set(thread.inputs, []);
               // Issue #276: a Claude Code reviewer's session refused as too long after its first turn is replaced as a
               // thread that cannot be resumed is (issue #262), its line naming the cause.
@@ -582,7 +627,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             return accepted;
           }),
         );
-        return yield* withTransportRetry("codex", REVIEW_PURPOSE, transportReviewWhat(heading, prompts.passNoun(subject.id)), () => turn, check);
+        return yield* withTransportRetry(Ref.get(thread.session).pipe(Effect.map((session) => session.agent)), REVIEW_PURPOSE, transportReviewWhat(heading, prompts.passNoun(subject.id)), () => turn, check);
       });
 
     /**
@@ -596,7 +641,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         if (round === 1) return "new" satisfies ReviewThread;
         const thread = threadAfter(inputs, config.reviewTurnInputLimit);
         if (thread === "new") {
-          yield* Ref.set(part.session, yield* reviewer.startPhase);
+          yield* Ref.set(part.session, yield* newSession);
           yield* sayAndWrite(prompts.threadRestartLine(heading, round, largestInput(inputs) ?? 0, config.reviewTurnInputLimit, single ? null : part.part));
         }
         return thread;
@@ -747,11 +792,18 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               parts,
               (part, i) =>
                 Effect.gen(function* () {
+                  // Issue #276: once the loop fell back, a part still on Codex moves to the fallback before its round's
+                  // first request, which is then the round's new-thread prompt; its repair turns stay on the session that
+                  // produced the reply they repair.
+                  const moved = (yield* Ref.get(fellBack)) && (yield* Ref.get(part.session)).agent === "codex";
+                  if (moved) yield* toFallback(part, command.round, null);
                   // Issue #208: the previous response's unexplained change, which this review examines, follows the prompt.
-                  const prompt = promptFor(part, command.round, threads[i]!, command.unexplained, note);
+                  const prompt = promptFor(part, command.round, moved ? "new" : threads[i]!, command.unexplained, note);
                   const call = (text: string) => reviewCall(part, text, command.round, command.unexplained, note).pipe(Effect.map((reply) => reply.text));
-                  // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first.
-                  const { value } = yield* decodeValidating("codex", reviewText, yield* call(prompt), (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
+                  const first = yield* call(prompt);
+                  // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first;
+                  // issue #276: under the agent of the session that produced it.
+                  const { value } = yield* decodeValidating((yield* Ref.get(part.session)).agent, reviewText, first, (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
                   return { part, call, review: value };
                 }),
               { concurrency: "unbounded" },
@@ -763,7 +815,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             for (const { part, call, review } of replies) {
               const collides = review.issues.some((i) => !logIds.has(i.id) && used.has(i.id));
               const repaired = collides
-                ? (yield* decodeValidating("codex", reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
+                ? (yield* decodeValidating((yield* Ref.get(part.session)).agent, reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
                 : review;
               for (const i of repaired.issues) if (!logIds.has(i.id)) used.add(i.id);
               merged.push({ key: part.key, review: repaired });

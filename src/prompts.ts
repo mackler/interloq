@@ -147,6 +147,12 @@ export const threadResumeFailedLine = (heading: string, round: number, thread: s
  * Issue #276: a Claude Code reviewer's session refused as too long after its first turn: the round goes on in a new
  * session, which reads the issue log instead of the earlier conversation.
  */
+/**
+ * Issue #276 (requirements Q1): Codex declined a request of a check or review for a limit, and the fallback reviewer
+ * makes the rest of it; the next check or review starts with Codex again.
+ */
+export const fallbackReviewerLine = (heading: string, round: number, declined: string, model: string, pass: PassNoun): string =>
+  `${heading}, cycle ${round}: Codex declined (${declined.trim() === "" ? "a limit" : declined.trim()}); the Claude Code reviewer (${model}) makes the rest of this ${pass}, and the next one starts with Codex again.`;
 export const reviewSessionTooLongLine = (heading: string, round: number, session: string, message: string, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: the Claude Code reviewer's session ${session} is too long (${message.trim()}); round ${round} goes on in a new session, which reads the issue log instead of the earlier conversation.`;
 

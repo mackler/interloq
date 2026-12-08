@@ -67,7 +67,8 @@ const isLimited = (e: unknown): e is UsageLimited => typeof e === "object" && e 
  * (W4-R2-1 of issue #184).
  */
 export const withTransportRetry = <A, E, R>(
-  agent: Agent,
+  /** Issue #276: the agent, or an Effect read after every attempt, since a review turn may move to the fallback reviewer within one call. */
+  agent: Agent | Effect.Effect<Agent>,
   purpose: string,
   what: string,
   attempt: (n: number) => Effect.Effect<A, E | TransportFault | UsageLimited, R>,
@@ -81,7 +82,7 @@ export const withTransportRetry = <A, E, R>(
   });
 
 const retrying = <A, E, R>(
-  agent: Agent,
+  firstAgent: Agent | Effect.Effect<Agent>,
   purpose: string,
   what: string,
   attempt: (n: number) => Effect.Effect<A, E | TransportFault | UsageLimited, R>,
@@ -93,6 +94,12 @@ const retrying = <A, E, R>(
     const config = yield* RunConfig;
     const ui = yield* Ui;
     const store = yield* Store;
+    /**
+     * Issue #276: the agent of the latest failure, which every line, wait and question of the retry names: a review turn
+     * may move to the fallback reviewer within one call, and its failures carry the agent that made them.
+     */
+    const agentNow: Effect.Effect<Agent> = Effect.isEffect(firstAgent) ? firstAgent : Effect.succeed(firstAgent);
+    let agent: Agent = yield* agentNow;
     const delays = retryDelays(config);
     const say = sayAndWrite(ui, store);
     const earlyEnd = reportEarlyEnd(ui, store);
@@ -174,6 +181,7 @@ const retrying = <A, E, R>(
         return result.success;
       }
       const error = result.failure;
+      agent = yield* agentNow;
       if (isLimited(error)) {
         // Issues #68, #170, #179, #215, #233 and #251: a refusal for a limit, of any agent, is waited out by the one wait
         // of src/limitWait.ts; an answer that ended it, and a wait that ran out, both go on to the next attempt.

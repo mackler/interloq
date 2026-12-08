@@ -1,0 +1,119 @@
+// Issue #276 (requirements Q1): Codex declines a review for a limit and a fallback reviewer is configured: the Claude
+// Code reviewer makes that request and the rest of that check or review at once, nothing waited for; the next one
+// starts with Codex again. Without a fallback the refusal is waited out as before. A Claude Code reviewer's session
+// refused as too long after its first turn is replaced; on its first turn the run halts.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { test } from "node:test";
+import { Clock, Effect } from "effect";
+import { program } from "../src/program.ts";
+import * as prompts from "../src/prompts.ts";
+import type { UiEvent } from "../src/uiEvents.ts";
+import { finished, issue, respond, runTask, scriptedStart, steppingClock, tempRepo, testLayer, testWiring, type ReviewStep } from "./helpers.ts";
+
+const START = Date.UTC(2026, 11, 8, 20, 0);
+const USAGE_LIMIT = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again later.";
+const declined: ReviewStep = { issues: [], failure: USAGE_LIMIT };
+const noQuestions = { questions_for_user: [] };
+const read = (dir: string, file: string) => fs.readFileSync(path.join(dir, file), "utf8");
+const named = (events: readonly UiEvent[]) => events.flatMap((e) => (e._tag === "ModelNamed" ? [e.model] : []));
+const waits = (events: readonly UiEvent[]) => events.filter((e) => e._tag === "UsageLimitWaiting");
+const runWiring = async (options: Parameters<typeof testWiring>[1]) => {
+  const { wiring, probe } = testWiring(tempRepo(), options);
+  const { clock, sleeps } = steppingClock(START);
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  return { code, probe, sleeps };
+};
+
+test("(1) a plan review declined for a usage limit is finished by the fallback at once; the code review starts with Codex", async () => {
+  const { code, probe, sleeps } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined, { issues: [] }], fallbackReviews: [{ issues: [] }], execs: [finished] });
+  assert.equal(code, 0);
+  assert.deepEqual(probe.ui.asked, []);
+  assert.deepEqual(waits(probe.ui.notified), []);
+  assert.deepEqual(sleeps, []);
+  assert.equal(probe.reviewer.fallbackPrompts.length, 1);
+  assert.match(probe.reviewer.fallbackPrompts[0]!, /plan\.json/);
+  // The code review's request went to Codex: the scripted Codex reviews were both taken.
+  assert.ok(probe.reviewer.prompts.some((p) => p.includes("work-review-1/changes.diff")));
+  const line = prompts.fallbackReviewerLine("Planning phase 1", 1, USAGE_LIMIT, "claude-sonnet-fallback", "review");
+  assert.ok(probe.ui.said.includes(line), probe.ui.said.join("\n"));
+  assert.equal(read(probe.dir, "conversation.md").split(line).length - 1, 1);
+  assert.deepEqual(named(probe.ui.notified).filter((m) => m.agent === "claudeReviewer"), [{ agent: "claudeReviewer", name: "claude-sonnet-fallback" }]);
+  const usage = read(probe.dir, "usage.jsonl").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+  assert.ok(usage.some((l) => l.agent === "claudeReviewer"), "the fallback's turn left no usage line");
+});
+
+test("(1b) a fallback finishes the review over several cycles: round 2 goes to it too", async () => {
+  const { code, probe } = await runWiring({
+    steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["P1-R1-1", "accepted"]]), plan: "v2" }],
+    reviews: [declined, { issues: [] }],
+    fallbackReviews: [{ issues: [issue("P1-R1-1")] }, { issues: [] }],
+    execs: [finished],
+  });
+  assert.equal(code, 0);
+  assert.equal(probe.reviewer.fallbackPrompts.length, 2);
+});
+
+test("(2) a code review of two parts: the declined part and every part of the next cycle go to the fallback, the other part's Codex answer stands", async () => {
+  const twoSteps = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }] }] };
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [{ output: { ...noQuestions, plan: twoSteps } }, { output: respond([["W1-R1-1", "accepted"]]) }, { output: { ...noQuestions, plan: twoSteps } }],
+    reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }, { issues: [] }, { issues: [] }],
+    partReviews: { "step-S1": [declined] },
+    fallbackReviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
+    execs: [finished, finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, { reports: [] }],
+  });
+  await runTask(layer);
+  const review1 = (p: string) => p.includes("work-review-1/");
+  // Cycle 1: the whole-work part on Codex, the step part on the fallback; cycle 2: both parts on the fallback.
+  assert.equal(probe.reviewer.fallbackPrompts.filter(review1).length, 3);
+  assert.equal(probe.reviewer.prompts.filter(review1).length, 1, "Codex: cycle 1's whole-work request alone");
+  // The next review, planning phase 2's, starts with Codex again.
+  assert.ok(probe.reviewer.prompts.some((p) => !review1(p)), "the next review did not go to Codex");
+});
+
+test("(3) with no fallback configured, the refusal is waited out as before", async () => {
+  const { code, probe, sleeps } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined, { issues: [] }, { issues: [] }], execs: [finished] });
+  assert.equal(code, 0);
+  assert.equal(waits(probe.ui.notified).length, 1);
+  assert.equal(sleeps.length, 1);
+});
+
+test("(4) a Claude Code reviewer's session refused as too long after its first turn is replaced, the turn repeated", async () => {
+  const { code, probe } = await runWiring({
+    reviewer: { model: "claude-sonnet-5-5[1m]" },
+    steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["P1-R1-1", "accepted"]]), plan: "v2" }],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [], sessionTooLong: true }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  assert.equal(code, 0);
+  assert.ok(probe.ui.said.some((l) => l.includes("the Claude Code reviewer's session") && l.includes("too long")), probe.ui.said.join("\n"));
+});
+
+test("(4b) a Claude Code reviewer's first turn refused as too long halts the run", async () => {
+  const { code, probe } = await runWiring({ reviewer: { model: "claude-sonnet-5-5[1m]" }, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], sessionTooLong: true }], execs: [finished] });
+  assert.equal(code, 1);
+  assert.match(read(probe.dir, "conversation.md"), /Halted \(exit code 1\)/);
+});
+
+test("(5) a transport fault on the fallback session, after the switch within one attempt, is retried as the Claude Code reviewer's", async () => {
+  const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined, { issues: [] }], fallbackReviews: [{ issues: [], fault: "socket hang up" }, { issues: [] }], execs: [finished] });
+  assert.equal(code, 0);
+  const retrying = probe.ui.notified.filter((e) => e._tag === "TransportRetrying");
+  assert.deepEqual(retrying.map((e) => (e._tag === "TransportRetrying" ? e.agent : null)), ["claudeReviewer"]);
+});
+
+test("(5b) an invalid reply of the fallback is repaired on the fallback session", async () => {
+  const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined, { issues: [] }], fallbackReviews: [{ issues: [], raw: "not json" }, { issues: [] }], execs: [finished] });
+  assert.equal(code, 0);
+  assert.equal(probe.reviewer.fallbackPrompts.length, 2);
+  assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).some((f) => f.includes("claudeReviewer")), "the invalid reply was not saved under the Claude Code reviewer");
+});
+
+test("(7) a fallback turn that changes a guarded record halts with RecordsChanged", async () => {
+  const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined], fallbackReviews: [{ issues: [], editRecord: "plan.md" }], execs: [finished] });
+  assert.equal(code, 1);
+  assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
+});
