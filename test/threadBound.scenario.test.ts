@@ -6,7 +6,7 @@ import { newThreadSentence, reviewPartLine, threadRestartLine } from "../src/pro
 import { subjectHeading } from "../src/render.ts";
 import { finished, issue, respond, runTask, tempRepo, testLayer, TEST_ROOT } from "./helpers.ts";
 
-// Issue #165 (requirements Q1): a review loop keeps one Codex thread until a turn's input passes codexTurnInputLimit,
+// Issue #165 (requirements Q1): a review loop keeps one Codex thread until a turn's input passes reviewTurnInputLimit,
 // and the next round of that loop starts a new thread, asking nothing.
 const noQuestions = { questions_for_user: [] };
 const conversation = (dir: string): string => fs.readFileSync(path.join(dir, "conversation.md"), "utf8");
@@ -56,7 +56,7 @@ test("a loop whose turns stay under the limit keeps one thread", async () => {
 
 test("a configured limit: a new thread whose own turn passes it is replaced again", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
-    config: { codexTurnInputLimit: 150_000 },
+    config: { reviewTurnInputLimit: 150_000 },
     steps: [
       { output: noQuestions, plan: "v1" },
       { output: respond([["P1-R1-1", "accepted"]]), plan: "v2" },

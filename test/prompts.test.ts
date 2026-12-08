@@ -1096,7 +1096,7 @@ test("issue #156: the corrective prompt names the mark, and correctiveValidation
   });
   test("threadRestartLine names the heading, the round, the turn's input, the limit and the setting", () => {
     const line = prompts.threadRestartLine("Plan review", 4, 826_111, 500_000);
-    for (const part of ["Plan review", "826,111", "500,000", "codexTurnInputLimit", "round 4"]) assert.ok(line.includes(part), `the line lacks ${part}`);
+    for (const part of ["Plan review", "826,111", "500,000", "reviewTurnInputLimit", "round 4"]) assert.ok(line.includes(part), `the line lacks ${part}`);
   });
 }
 

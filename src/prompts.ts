@@ -135,7 +135,7 @@ const byThread = (round: number, thread: ReviewThread, logFile: string, root: Ru
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
 const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `step ${part.id}`})`);
 export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, part: ReviewPart | null = null): string =>
-  `${heading}${partSuffix(part)}: Codex's last turn took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by codexTurnInputLimit; round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
+  `${heading}${partSuffix(part)}: Codex's last turn took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
 
 /**
  * Issue #262: the line said and written when Codex could not resume a review thread, and the round's turn is repeated on

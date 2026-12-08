@@ -774,6 +774,19 @@ export const SUITE_TIMEOUT_MAX_MINUTES = 35_791;
 export const TermsMode = Schema.Literals(TERMS_MODES);
 export type TermsMode = typeof TermsMode.Type;
 
+/**
+ * Issue #276: the reasoning effort of a Claude Code reviewer, the Agent SDK's `Options.effort` levels, and the
+ * reviewer a project chooses: Codex, as before, or Claude Code with a model and an effort level. A model is a string
+ * with a character other than whitespace, as the Agent SDK passes it (`claude-sonnet-5-5[1m]` included).
+ */
+export const REVIEWER_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const ReviewerEffort = Schema.Literals(REVIEWER_EFFORTS);
+export type ReviewerEffort = typeof ReviewerEffort.Type;
+export const ClaudeReviewerSetting = Schema.Struct({ agent: Schema.Literal("claude"), model: Schema.String.check(Schema.isPattern(/\S/u)), effort: ReviewerEffort });
+export type ClaudeReviewerSetting = typeof ClaudeReviewerSetting.Type;
+export const ReviewerSetting = Schema.Union([Schema.Struct({ agent: Schema.Literal("codex") }), ClaudeReviewerSetting]);
+export type ReviewerSetting = typeof ReviewerSetting.Type;
+
 export const Config = Schema.Struct({
   /** Paths relative to the project that the change detection ignores. A directory covers everything below it. */
   ignorePaths: Schema.Array(Schema.String),
@@ -796,11 +809,16 @@ export const Config = Schema.Struct({
    */
   costWarningUsd: Schema.Finite.check(Schema.isGreaterThan(0)),
   /**
-   * Issue #165 (requirements Q1): the input tokens of one Codex review turn (the `input_tokens` Codex reports for the
-   * turn, the figure usage.jsonl records with its thread id) above which the next round of that review loop starts a new
-   * Codex thread.
+   * Issue #165 (requirements Q1): the input tokens of one review turn (the `input_tokens` Codex reports for the turn, the
+   * figure usage.jsonl records with its thread id) above which the next round of that review loop starts a new thread.
+   * Issue #276: renamed from `codexTurnInputLimit`, which a config file may still name (`decodeConfigText`), and bounding
+   * a Claude Code reviewer's session too, its input counted with its cached input.
    */
-  codexTurnInputLimit: PositiveInt,
+  reviewTurnInputLimit: PositiveInt,
+  /** Issue #276: the reviewer, Codex (the default) or Claude Code with a model and an effort level. */
+  reviewer: ReviewerSetting,
+  /** Issue #276 (requirements Q1): the reviewer that finishes a check or review Codex declines for a limit, or null; only beside Codex. */
+  fallbackReviewer: Schema.NullOr(ClaudeReviewerSetting),
   /**
    * Issue #181 (requirements Q3, Q4): the time limit of the whole suite Interloq runs at the end of an implementation run,
    * in minutes, apart from COMMAND_CEILING_MS, which bounds one shell command a step runs.
@@ -872,7 +890,11 @@ export const stepChecksOf = (raw: Readonly<{ checkCommands: unknown; suiteComman
   return Result.succeed({ commands: commands.success, suite: suite.success, endToEnd: endToEnd.success });
 };
 
-/** A config file: any subset of the keys of Config. Unknown keys are rejected where it is decoded. */
+/**
+ * A config file: any subset of the keys of Config. Unknown keys are rejected where it is decoded. Issue #276: it may
+ * name `codexTurnInputLimit`, the old name of `reviewTurnInputLimit`, which `decodeConfigText` reads as the new one.
+ */
+export const PartialConfigFile = Config.mapFields(Struct.map(Schema.optionalKey)).mapFields((fields) => ({ ...fields, codexTurnInputLimit: Schema.optionalKey(PositiveInt) }));
 export const PartialConfig = Config.mapFields(Struct.map(Schema.optionalKey));
 
 /** plan-review/questions.json: the task and the agreed list. Unlike the agent schema, an entry's id must not be empty. */
@@ -1079,7 +1101,9 @@ export const defaultConfig: Config = {
   maxTrackerRetries: 5,
   trackerRetryDelaySeconds: 15,
   costWarningUsd: 5,
-  codexTurnInputLimit: 500_000,
+  reviewTurnInputLimit: 500_000,
+  reviewer: { agent: "codex" },
+  fallbackReviewer: null,
   suiteTimeoutMinutes: 40,
   answerTimeoutSeconds: 120,
   countMinor: true,

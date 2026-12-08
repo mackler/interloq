@@ -8,7 +8,7 @@ import * as S from "./schema.ts";
 import type { Config } from "./schema.ts";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const decodeConfigFile = Schema.decodeUnknownResult(S.PartialConfig, { onExcessProperty: "error" });
+const decodeConfigFile = Schema.decodeUnknownResult(S.PartialConfigFile, { onExcessProperty: "error" });
 
 /** The content of one config file. Invalid JSON, a wrong type and an unknown key are ConfigInvalid. */
 export const decodeConfigText = (file: string, text: string): Result.Result<Partial<Config>, ConfigInvalid> => {
@@ -19,8 +19,27 @@ export const decodeConfigText = (file: string, text: string): Result.Result<Part
     return Result.fail(new ConfigInvalid({ file, path: "", message: message(e) }));
   }
   const decoded = decodeConfigFile(json);
-  return Result.isSuccess(decoded) ? Result.succeed(decoded.success) : Result.fail(new ConfigInvalid({ file, ...S.firstIssue(decoded.failure) }));
+  if (Result.isFailure(decoded)) return Result.fail(new ConfigInvalid({ file, ...S.firstIssue(decoded.failure) }));
+  return renamedKeys(file, decoded.success);
 };
+
+/**
+ * Issue #276: a file's `codexTurnInputLimit`, the old name of `reviewTurnInputLimit`, read as the new key before the
+ * sources are merged, so a later source's key, old or new, wins; a file naming both is ConfigInvalid.
+ */
+const renamedKeys = (file: string, read: typeof S.PartialConfigFile.Type): Result.Result<Partial<Config>, ConfigInvalid> => {
+  const { codexTurnInputLimit, ...rest } = read;
+  if (codexTurnInputLimit === undefined) return Result.succeed(rest);
+  if (rest.reviewTurnInputLimit !== undefined)
+    return Result.fail(new ConfigInvalid({ file, path: "codexTurnInputLimit", message: "codexTurnInputLimit is the old name of reviewTurnInputLimit; name one of them" }));
+  return Result.succeed({ ...rest, reviewTurnInputLimit: codexTurnInputLimit });
+};
+
+/** Issue #276: a fallback reviewer only beside Codex; the two keys may come from two files, so the merged configuration is checked. */
+const reviewersChecked = (sourced: SourcedConfig): Result.Result<SourcedConfig, ConfigInvalid> =>
+  sourced.config.fallbackReviewer !== null && sourced.config.reviewer.agent !== "codex"
+    ? Result.fail(new ConfigInvalid({ file: fileOf(sourced, "fallbackReviewer") ?? "", path: "fallbackReviewer", message: "a fallback reviewer may be named only where the reviewer is Codex" }))
+    : Result.succeed(sourced);
 
 /** The configuration from its three sources, each later one replacing the keys it sets (decided behaviour 9). */
 export const mergeConfig = (shared: Partial<Config>, own: Partial<Config>): Config => ({ ...S.defaultConfig, ...shared, ...own });
@@ -58,7 +77,7 @@ export const loadSourcedConfig = (project: string, sharedFile: string): Effect.E
     const ownFile = path.join(path.resolve(project), RECORDS_DIR, pathOf({ kind: "config" }));
     const shared = yield* read(sharedFile);
     const own = yield* read(ownFile);
-    return { config: mergeConfig(shared, own), files: { shared: sharedFile, own: ownFile }, shared, own };
+    return yield* Effect.fromResult(reviewersChecked({ config: mergeConfig(shared, own), files: { shared: sharedFile, own: ownFile }, shared, own }));
   });
 
 /**

@@ -444,7 +444,7 @@ test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input 
   const ref: { project: string } = { project: "" };
   const A = "W1-R1-S1-1";
   const { probe, code } = runProgram({
-    config: { ...config, codexTurnInputLimit: 1000 },
+    config: { ...config, reviewTurnInputLimit: 1000 },
     steps: [
       { output: noQuestions, plan: "v1" },
       response(disposition(A, "trivial")),

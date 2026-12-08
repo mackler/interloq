@@ -1,7 +1,7 @@
 /**
  * Which Codex thread the next round of a review loop uses (pure; issue #165, requirements Q1).
  *
- * Codex keeps one thread per review loop until a turn's input passes `codexTurnInputLimit`; the next round of that loop
+ * Codex keeps one thread per review loop until a turn's input passes `reviewTurnInputLimit`; the next round of that loop
  * starts a new thread. A new thread whose own turn passes the limit is replaced again for the following round, with no
  * bound on how often (the requirements' open point).
  */

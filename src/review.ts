@@ -485,7 +485,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     /** The number in the subject's generated ids: the decision's or the verdict's number, the phase otherwise. */
     const idNumber = typeof id === "object" && "decision" in id ? id.decision : typeof id === "object" && "verdict" in id ? id.verdict : phase;
     // One thread per review loop (behaviour 5): the session is held by this loop, not by the adapter. Issue #165: until a
-    // turn's input passes codexTurnInputLimit, after which the next round starts a new thread.
+    // turn's input passes reviewTurnInputLimit, after which the next round starts a new thread.
     // Issue #252: the parts of each cycle, resolved once, since the plan does not change during a code review; each part
     // holds its own thread and the input tokens of its current round's turns (issue #165).
     const partPrompts: readonly ReviewPartPrompt[] = subject.reviewParts === null ? [{ part: { _tag: "Whole" }, prompt: subject.reviewPrompt }] : yield* subject.reviewParts;
@@ -588,10 +588,10 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
       Effect.gen(function* () {
         const inputs = yield* Ref.getAndSet(part.inputs, []);
         if (round === 1) return "new" satisfies ReviewThread;
-        const thread = threadAfter(inputs, config.codexTurnInputLimit);
+        const thread = threadAfter(inputs, config.reviewTurnInputLimit);
         if (thread === "new") {
           yield* Ref.set(part.session, yield* reviewer.startPhase);
-          yield* sayAndWrite(prompts.threadRestartLine(heading, round, largestInput(inputs) ?? 0, config.codexTurnInputLimit, single ? null : part.part));
+          yield* sayAndWrite(prompts.threadRestartLine(heading, round, largestInput(inputs) ?? 0, config.reviewTurnInputLimit, single ? null : part.part));
         }
         return thread;
       });
