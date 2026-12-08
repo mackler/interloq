@@ -713,6 +713,8 @@ export class ScriptedReviewer implements ReviewerShape {
     this.state = state;
     this.reviews = [...reviews];
   }
+  /** Issue #276: no fallback reviewer unless a test scripts one. */
+  readonly fallback: ReviewerShape["fallback"] = null;
   /** Each start is a new "thread": the session remembers its phase number so that a test can see which calls shared one. */
   readonly startPhase: Effect.Effect<ReviewSession> = Effect.sync(() => {
     const phase = ++this.phases;
@@ -730,6 +732,8 @@ export class ScriptedReviewer implements ReviewerShape {
     // a turn after the first resumes the thread `scripted-thread-<phase>`, and the first resumes nothing.
     let turns = 0;
     return {
+      agent: "codex" as const,
+      model: null,
       /** Returns the reply text as Codex would: the caller decodes it. */
       review: (prompt: string): Effect.Effect<ReviewReply, TransportFault | UsageLimited | CodexCallFailed | CodexThreadNotResumable> =>
         Effect.suspend(() => {

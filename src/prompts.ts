@@ -143,6 +143,12 @@ export const threadRestartLine = (heading: string, round: number, inputTokens: n
  */
 export const threadResumeFailedLine = (heading: string, round: number, thread: string, message: string, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: Codex could not resume thread ${thread} (${message.trim()}); round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
+/**
+ * Issue #276: a Claude Code reviewer's session refused as too long after its first turn: the round goes on in a new
+ * session, which reads the issue log instead of the earlier conversation.
+ */
+export const reviewSessionTooLongLine = (heading: string, round: number, session: string, message: string, part: ReviewPart | null = null): string =>
+  `${heading}${partSuffix(part)}: the Claude Code reviewer's session ${session} is too long (${message.trim()}); round ${round} goes on in a new session, which reads the issue log instead of the earlier conversation.`;
 
 /** The heading of the explanations of terms: in conversation.md (decision Q6) and in a relayed question's text (S13). */
 export const TERMS_HEADING = "Terms:";
@@ -4191,6 +4197,14 @@ export function transportWhat(purpose: "planning" | "clarification" | "context" 
 export function transportReviewWhat(heading: string, pass: PassNoun): string {
   return `the ${pass} in ${heading}`;
 }
+
+/**
+ * Issue #276 (the developer's scope decision of 8 Dec 2026): the sentence every prompt to a Claude Code reviewer begins
+ * with, since the review prompts still name Codex as the reviewer.
+ */
+export const CLAUDE_REVIEWER_ROLE = "In this run you take the place of Codex, the reviewing agent: every instruction addressed to Codex is addressed to you.";
+/** Issue #276: why a Claude Code reviewer's call never decides: its permission callback denies every request without asking. */
+export const REVIEWER_DECIDES_NOTHING = "A Claude Code reviewer's turn asks no question and takes no decision.";
 
 /** What a retried execution call is, as the exhaustion pause names it. */
 export const TRANSPORT_WHAT_EXECUTION = "the implementation";

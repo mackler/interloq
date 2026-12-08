@@ -531,7 +531,8 @@ test("the server's fault during a Codex turn halts the run with 1 and its record
   const reached = new Promise<void>((resolve) => (reach = resolve));
   let ended = false;
   const hanging = Layer.succeed(Reviewer, {
-    startPhase: Effect.succeed({ review: () => Effect.sync(reach).pipe(Effect.andThen(Effect.never), Effect.onInterrupt(() => Effect.sync(() => void (ended = true)))) }),
+    fallback: null,
+    startPhase: Effect.succeed({ agent: "codex" as const, model: null, review: () => Effect.sync(reach).pipe(Effect.andThen(Effect.never), Effect.onInterrupt(() => Effect.sync(() => void (ended = true)))) }),
   });
   const exit = await faultWhen(probe, { ...wiring, agents: Layer.merge(wiring.agents, hanging) }, reached);
   assertServerFault(probe, exit);
@@ -562,7 +563,7 @@ const interruptedFromOutside = async (faulted: boolean) => {
   let reach = (): void => undefined;
   const reached = new Promise<void>((resolve) => (reach = resolve));
   const release = Effect.runSync(Deferred.make<void>());
-  const holding = Layer.succeed(Reviewer, { startPhase: Effect.succeed({ review: () => Effect.sync(reach).pipe(Effect.andThen(Effect.uninterruptible(Deferred.await(release))), Effect.andThen(Effect.never)) }) });
+  const holding = Layer.succeed(Reviewer, { fallback: null, startPhase: Effect.succeed({ agent: "codex" as const, model: null, review: () => Effect.sync(reach).pipe(Effect.andThen(Effect.uninterruptible(Deferred.await(release))), Effect.andThen(Effect.never)) }) });
   const signal = Effect.runSync(makeFaultSignal);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), { ...wiring, agents: Layer.merge(wiring.agents, holding) }, signal)));
   await Promise.race([reached, sleep(30_000).then(() => assert.fail("the Codex turn was not reached within 30 s"))]);

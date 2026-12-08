@@ -61,6 +61,12 @@ export class CodexCallFailed extends Data.TaggedError("CodexCallFailed")<{ reado
  */
 export class CodexThreadNotResumable extends Data.TaggedError("CodexThreadNotResumable")<{ readonly thread: string; readonly message: string }> {}
 /**
+ * Issue #276: a Claude Code reviewer's request refused as too long for its session, on a session that had answered
+ * before. Not a RunError: the review loop ends that session and repeats the turn in a new one, as for a Codex thread that
+ * cannot be resumed. A request refused so on a session's first turn is ClaudeSessionTooLong, which halts.
+ */
+export class ReviewSessionTooLong extends Data.TaggedError("ReviewSessionTooLong")<{ readonly session: string; readonly message: string }> {}
+/**
  * A failure of an agent call that src/transport.ts identifies as a dropped connection, a reset, a timeout or a 5xx
  * (issue #26). Not a RunError: the callers retry it (src/retry.ts), and only AgentUnreachable leaves a run.
  */

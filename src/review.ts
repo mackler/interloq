@@ -5,7 +5,7 @@
 import { Effect, Fiber, Ref, Result, Schema } from "effect";
 import { type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
 import { AGENT_DISPLAY, type Agent } from "./agents.ts";
-import { AgentReplyInvalid, type CodexThreadNotResumable, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
+import { AgentReplyInvalid, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
 import type { LoopResult } from "./uiEvents.ts";
 import { largestInput, threadAfter, type ReviewThread } from "./reviewThread.ts";
 import { attachedOf, pauseOriginOf, type Question, taskDisputeOf, type QuestionOrigin, validateQuestions } from "./question.ts";
@@ -557,17 +557,23 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           if (reviewProjectGuarded && changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "review", fileLabel, changes }));
         });
         const current = yield* Ref.make(text);
-        const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable> | Effect.Error<typeof check>> = Effect.suspend(() =>
+        const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
           Effect.gen(function* () {
             const session = yield* Ref.get(thread.session);
             const reply = yield* Effect.result(session.review(yield* Ref.get(current), subject.reviewSchema));
             yield* check;
             if (Result.isFailure(reply)) {
               const failure = reply.failure;
-              if (failure._tag !== "CodexThreadNotResumable") return yield* Effect.fail(failure);
+              if (failure._tag !== "CodexThreadNotResumable" && failure._tag !== "ReviewSessionTooLong") return yield* Effect.fail(failure);
               yield* Ref.set(thread.session, yield* reviewer.startPhase);
               yield* Ref.set(thread.inputs, []);
-              yield* sayAndWrite(prompts.threadResumeFailedLine(heading, round, failure.thread, failure.message, single ? null : thread.part));
+              // Issue #276: a Claude Code reviewer's session refused as too long after its first turn is replaced as a
+              // thread that cannot be resumed is (issue #262), its line naming the cause.
+              yield* sayAndWrite(
+                failure._tag === "CodexThreadNotResumable"
+                  ? prompts.threadResumeFailedLine(heading, round, failure.thread, failure.message, single ? null : thread.part)
+                  : prompts.reviewSessionTooLongLine(heading, round, failure.session, failure.message, single ? null : thread.part),
+              );
               yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
               return yield* turn;
             }

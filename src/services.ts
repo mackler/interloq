@@ -6,7 +6,7 @@ import { Context, Effect } from "effect";
 import type { Brand, Fiber, Option, Schema, Scope } from "effect";
 import type { Answered, DisputeOwner, OpenDispute, Withdrawn } from "./openDisputes.ts";
 import type { BesideKey } from "./reviewState.ts";
-import type { AgentUnreachable, CodexCallFailed, CodexThreadNotResumable, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
+import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, CodexThreadNotResumable, ReviewSessionTooLong, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
 import type { RunRoot, SubjectId } from "./artifacts.ts";
 import type { Figure } from "./figure.ts";
 import type { RunMode } from "./runMode.ts";
@@ -52,7 +52,10 @@ export type PlannerError = RunError;
 export type StepReply = Readonly<{ text: string; isError: boolean }>;
 /** Records one report of report_step during an execution call; a failure to write the plan ends the call. */
 export type StepReporter = (id: string, status: "started" | "done") => Effect.Effect<StepReply, RunError>;
-export type ReviewerError = CodexCallFailed | StoreError;
+/** Issue #276: a Claude Code reviewer's failures beside Codex's. */
+export type ReviewerError = CodexCallFailed | ClaudeCallFailed | ClaudeSessionTooLong | StoreError;
+/** Issue #276: why a reviewer's session could not start; a Claude Code session's start cannot fail, since `fresh` is infallible. */
+export type ReviewerStartError = CodexCallFailed;
 
 /**
  * Issue #153: how the answer to a question is read: a one-line prompt (`parseAskLine`, "q" ends the run) or a clarification
@@ -172,12 +175,20 @@ export type ReviewReply = Readonly<{ text: string; inputTokens: number | null }>
 /** The output schema of a review turn (issue #183): the plan's and the work's reviews state each issue's effect on the work. */
 export type ReviewSchema = typeof SchemaModule.Review | typeof SchemaModule.EffectReview | typeof SchemaModule.WorkReview;
 export interface ReviewSession {
+  /** Issue #276: the agent that makes this session's turns, and its model (null: the Codex login's default). */
+  readonly agent: Agent;
+  readonly model: string | null;
   /** One review turn. Returns the reply with the turn's input tokens; the caller decodes the text. */
-  review(prompt: string, schema: ReviewSchema): Effect.Effect<ReviewReply, ReviewerError | TransportFault | UsageLimited | CodexThreadNotResumable>;
+  review(prompt: string, schema: ReviewSchema): Effect.Effect<ReviewReply, ReviewerError | TransportFault | UsageLimited | CodexThreadNotResumable | ReviewSessionTooLong>;
 }
 export interface ReviewerShape {
   /** Starts a new thread and returns the session bound to it. Called at the start of every review loop. A start failure is a typed error (finding 11). */
-  readonly startPhase: Effect.Effect<ReviewSession, CodexCallFailed>;
+  readonly startPhase: Effect.Effect<ReviewSession, ReviewerStartError>;
+  /**
+   * Issue #276 (requirements Q1): a session of the fallback reviewer, the Claude Code reviewer that finishes a check or
+   * review Codex declines for a limit; null where none is configured.
+   */
+  readonly fallback: Effect.Effect<ReviewSession, ReviewerStartError> | null;
 }
 export class Reviewer extends Context.Service<Reviewer, ReviewerShape>()("plan-review/Reviewer") {}
 

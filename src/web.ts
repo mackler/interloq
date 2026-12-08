@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { claudePlannerLayer } from "./claude.ts";
 import { identify, parseMountinfo } from "./hostDir.ts";
-import { codexReviewerLayer } from "./codex.ts";
+import { reviewerLayer } from "./reviewers.ts";
 import { platformLayer } from "./platform.ts";
 import type { Wiring } from "./program.ts";
 import { liveTracker } from "./trackerLive.ts";
@@ -48,7 +48,7 @@ const wiringOf = (ui: UiShape): Wiring => ({
   ui: Effect.succeed(ui),
   platform: platformLayer,
   sdk,
-  agents: Layer.mergeAll(claudePlannerLayer, codexReviewerLayer),
+  agents: Layer.mergeAll(claudePlannerLayer, reviewerLayer),
   sharedConfig: fileURLToPath(new URL("../config.json", import.meta.url)),
   tracker: liveTracker,
   suite: suiteRunner(process.env),

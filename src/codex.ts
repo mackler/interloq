@@ -52,7 +52,9 @@ const turnFailedWith = (e: unknown, thread: string | null, zone: TimeZoneName | 
  * A turn is streamed and its events consumed inside the Effect, as the Claude Code messages are: the tool uses
  * go to the activity line as they arrive, and on every early exit the turn is aborted and the stream closed.
  */
-const session = (store: StoreShape, ui: UiShape, thread: SdkThread, nextCallId: Effect.Effect<string>, zone: TimeZoneName | null): ReviewSession => ({
+const session = (store: StoreShape, ui: UiShape, thread: SdkThread, nextCallId: Effect.Effect<string>, zone: TimeZoneName | null, model: string | null): ReviewSession => ({
+  agent: "codex",
+  model,
   review: (prompt, schema) =>
     nextCallId.pipe(Effect.flatMap((callId) => Effect.gen(function* () {
       yield* ui.notify({ _tag: "AgentCallStarted", agent: "codex", purpose: REVIEW_PURPOSE, callId });
@@ -128,7 +130,8 @@ export const makeCodexReviewer: Effect.Effect<ReviewerShape, never, Sdk | Store 
           ...(config.codexModel !== null ? { model: config.codexModel } : {}),
         }),
       catch: (e: unknown) => new CodexCallFailed({ message: e instanceof Error ? e.message : String(e) }),
-    }).pipe(Effect.map((thread) => session(store, ui, thread, nextCallId, zone))),
+    }).pipe(Effect.map((thread) => session(store, ui, thread, nextCallId, zone, config.codexModel))),
+    fallback: null,
   };
 });
 
