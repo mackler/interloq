@@ -101,3 +101,15 @@ test("the reply's text decodes in the schema given", async () => {
   const reply = await Effect.runPromise((await Effect.runPromise(start)).review("a", S.Review));
   assert.ok(Schema.decodeUnknownExit(Schema.fromJsonString(S.Review))(reply.text)._tag === "Success");
 });
+
+const throwing = (error: unknown): Script => () => (async function* () {
+  yield init("r-1");
+  throw error;
+})();
+
+test("a transport fault of the reviewer's request is TransportFault with the agent claudeReviewer", async () => {
+  const { start } = await sessions([throwing(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }))]);
+  const e = await failureOf((await Effect.runPromise(start)).review("a", S.Review));
+  assert.equal(e._tag, "TransportFault");
+  assert.equal((e as unknown as { agent: string }).agent, "claudeReviewer");
+});

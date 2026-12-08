@@ -631,3 +631,13 @@ test("a checkpoint write held at its rename and a wait's end forked after it lea
   await ending;
   assert.equal(checkpointOf(s).waiting, null, "a stale checkpoint write left the ended wait's note");
 });
+
+// Issue #276: a Claude Code reviewer's failed request and rate-limit notice are written and read back under its agent.
+test("a claude_call_failed and a rate_limit_event line of the Claude Code reviewer read back with its agent", async () => {
+  const s = await initialised();
+  await Effect.runPromise(s.recordCallFailure({ agent: "claudeReviewer", session: "r-1", purpose: "review", callId: "claudeReviewer-1", message: "failed", failure: null }));
+  await Effect.runPromise(s.recordRateLimit({ agent: "claudeReviewer", session: "r-1", info: { status: "allowed" } }));
+  const read = await Effect.runPromise(s.usageLines());
+  assert.deepEqual(read.failures.map((f) => [f.agent, f.purpose, f.callId]), [["claudeReviewer", "review", "claudeReviewer-1"]]);
+  assert.deepEqual(read.notices.map((n) => n.agent), ["claudeReviewer"]);
+});

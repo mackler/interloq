@@ -1,3 +1,4 @@
+import { CLAUDE_AGENTS, type ClaudeAgent } from "../src/agents.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
@@ -9,7 +10,10 @@ const RUNS = { numRuns: 200, seed: 20260925 };
 const record = <T>(shape: { [K in keyof T]: fc.Arbitrary<T[K]> }): fc.Arbitrary<T> => fc.record(shape, { noNullPrototype: true }) as fc.Arbitrary<T>;
 const cost = fc.double({ min: 0, max: 100, noNaN: true, noDefaultInfinity: true });
 const arbClaude = (sessions: readonly string[]): fc.Arbitrary<UsageLine> =>
-  record({ agent: fc.constant("claude" as const), session: fc.oneof(fc.constantFrom(...sessions), fc.constant(null)), turns: fc.integer({ min: 0, max: 20 }), totalCostUsd: fc.option(cost, { nil: null }) });
+  // Issue #276: either Claude agent; a reviewer's sessions are its own ids, as no session is shared between two agents.
+  fc.constantFrom(...CLAUDE_AGENTS).chain((agent) =>
+    record<UsageLine>({ agent: fc.constant(agent), session: fc.oneof(fc.constantFrom(...sessions.map((id) => (agent === "claude" ? id : `r-${id}`))), fc.constant(null)), turns: fc.integer({ min: 0, max: 20 }), totalCostUsd: fc.option(cost, { nil: null }) } as never),
+  );
 const arbCodex: fc.Arbitrary<UsageLine> = record({ agent: fc.constant("codex" as const), thread: fc.option(fc.string(), { nil: null }), inputTokens: fc.nat(1e6), outputTokens: fc.nat(1e6) });
 const arbLines = fc.array(fc.oneof(arbClaude(["s-1", "s-2", "s-3"]), arbCodex), { maxLength: 12 });
 const close = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -18,16 +22,24 @@ test("property: the cost is the sum of each identified session's last numeric to
   fc.assert(
     fc.property(arbLines, (lines) => {
       const summary = summarizeUsage({ calls: lines, waits: [] });
-      const claude = lines.flatMap((l) => (l.agent === "claude" ? [l] : []));
-      const last = new Map<string, number>();
-      let unidentified = 0;
-      for (const l of claude) {
-        if (l.session === null) unidentified += l.totalCostUsd ?? 0;
-        else if (l.totalCostUsd !== null) last.set(l.session, l.totalCostUsd);
-      }
-      close(summary.costUsd, [...last.values()].reduce((a, b) => a + b, 0) + unidentified);
-      assert.equal(summary.claudeCalls, claude.length);
-      assert.equal(summary.unidentifiedCalls, claude.filter((l) => l.session === null).length);
+      // Issue #276: each Claude agent's totals are those of its own lines.
+      const totals = (agent: ClaudeAgent) => {
+        const own = lines.flatMap((l) => (l.agent === agent ? [l] : []));
+        const last = new Map<string, number>();
+        let unidentified = 0;
+        for (const l of own) {
+          if (l.session === null) unidentified += l.totalCostUsd ?? 0;
+          else if (l.totalCostUsd !== null) last.set(l.session, l.totalCostUsd);
+        }
+        return { calls: own.length, unidentified: own.filter((l) => l.session === null).length, cost: [...last.values()].reduce((a, b) => a + b, 0) + unidentified };
+      };
+      const claude = totals("claude");
+      const reviewer = totals("claudeReviewer");
+      close(summary.costUsd, claude.cost);
+      assert.equal(summary.claudeCalls, claude.calls);
+      assert.equal(summary.unidentifiedCalls, claude.unidentified);
+      close(summary.reviewerCostUsd, reviewer.cost);
+      assert.equal(summary.reviewerCalls, reviewer.calls);
       const codex = lines.flatMap((l) => (l.agent === "codex" ? [l] : []));
       assert.equal(summary.codexTurns, codex.length);
       assert.equal(summary.inputTokens, codex.reduce((s, l) => s + l.inputTokens, 0));
@@ -101,7 +113,11 @@ test("property: with non-decreasing totals, a session's call costs sum to its la
 
 test("property (seam): the call costs of any lines sum to the summary's cost", () => {
   fc.assert(
-    fc.property(arbLines, (lines) => close(callCosts(lines).reduce((sum, c) => sum + (c.costUsd ?? 0), 0), summarizeUsage({ calls: lines, waits: [] }).costUsd)),
+    fc.property(arbLines, (lines) => {
+      const summary = summarizeUsage({ calls: lines, waits: [] });
+      // Issue #276: the calls of both Claude agents, Claude Code's own cost and the reviewer's.
+      close(callCosts(lines).reduce((sum, c) => sum + (c.costUsd ?? 0), 0), summary.costUsd + summary.reviewerCostUsd);
+    }),
     RUNS,
   );
 });

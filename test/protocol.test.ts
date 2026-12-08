@@ -1,3 +1,4 @@
+import { AGENTS, CLAUDE_AGENTS } from "../src/agents.ts";
 import type { TimeZoneName } from "../src/limitReset.ts";
 import { ENDINGS, endedEvent } from "./endingFixtures.ts";
 import { PREPARATION_VIEW_OFF } from "../src/preparationSwitch.ts";
@@ -34,7 +35,7 @@ const nat = fc.nat({ max: 10_000 });
 const text = fc.string({ maxLength: 20 });
 const subject = fc.oneof(fc.constant("questions" as const), fc.constant("questionReading" as const), fc.constant("requirements" as const), nat.map((plan) => ({ plan })), nat.map((work) => ({ work })), nat.map((decision) => ({ decision })));
 const phase = fc.oneof(fc.constant({ kind: "questions" as const }), fc.record({ kind: fc.constantFrom("planning" as const, "execution" as const, "work" as const), n: nat }));
-const agent = fc.constantFrom("claude" as const, "codex" as const);
+const agent = fc.constantFrom(...AGENTS);
 const reviewIssue = fc.record({ id: fc.string({ minLength: 1, maxLength: 8 }), severity: fc.constantFrom("blocking" as const, "major" as const, "minor" as const), location: text, problem: text, evidence: text, concern: fc.constant("c"), remedy: fc.constant("r") });
 // Issue #269: the three reviews a review loop notifies: the plain one, the plan's (with each issue's work_effect) and the
 // code review's (with its correction_scope too, every kind read from the schema).
@@ -136,7 +137,7 @@ const uiEvent: fc.Arbitrary<UiEvent> = fc.oneof(
   fc.record({ _tag: fc.constant("QuestionsAgreed" as const), count: nat }),
   // The dashboard's model lines: an agent's model as data, not a line of text.
   fc.oneof(
-    fc.record({ _tag: fc.constant("ModelNamed" as const), model: fc.record({ agent: fc.constant("claude" as const), name: text }) }),
+    fc.record({ _tag: fc.constant("ModelNamed" as const), model: fc.record({ agent: fc.constantFrom(...CLAUDE_AGENTS), name: text }) }),
     fc.record({ _tag: fc.constant("ModelNamed" as const), model: fc.record({ agent: fc.constant("codex" as const), name: fc.option(text, { nil: null }) }) }),
   ),
   fc.constant({ _tag: "AnswerRejected" as const }),

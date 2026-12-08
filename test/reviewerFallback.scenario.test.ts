@@ -117,3 +117,25 @@ test("(7) a fallback turn that changes a guarded record halts with RecordsChange
   assert.equal(code, 1);
   assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
 });
+
+test("(6) a repair turn of a Codex reply stays on Codex in a cycle where another part fell back", async () => {
+  const oneStep = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }] }] };
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [{ output: { ...noQuestions, plan: oneStep } }],
+    reviews: [{ issues: [] }, { issues: [], raw: "not json" }, { issues: [] }],
+    partReviews: { "step-S1": [declined] },
+    fallbackReviews: [{ issues: [] }],
+    execs: [finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+  });
+  await runTask(layer);
+  // Codex: the plan review, the whole-work request and its repair turn (a repair prompt names no changes.diff).
+  assert.equal(probe.reviewer.prompts.length, 3, probe.reviewer.prompts.map((p) => p.slice(0, 80)).join("\n"));
+  assert.deepEqual(probe.reviewer.fallbackPrompts.map((p) => p.includes("work-review-1/")), [true], "the declined step part alone");
+});
+
+test("(7b) a configured Claude Code reviewer whose turn changes a guarded record halts the run", async () => {
+  const { code, probe } = await runWiring({ reviewer: { model: "claude-sonnet-5-5[1m]" }, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], editRecord: "plan.md" }], execs: [finished] });
+  assert.equal(code, 1);
+  assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
+});

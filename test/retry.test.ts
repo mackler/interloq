@@ -888,3 +888,16 @@ for (const [name, policy] of [["FAIL", () => FAIL], ["background", () => backgro
     assert.deepEqual(ui.asked, []);
   });
 }
+
+// Issue #276: the agent is read after every attempt, so a turn that moved to the Claude Code reviewer is named as its.
+test("an agent read after every attempt: codex before the fault, claudeReviewer after it, names the retry by the reviewer", async () => {
+  const { layer, ui, conversation } = await setup([]);
+  const { attempt } = scripted(["fault", "ok"]);
+  let current: "codex" | "claudeReviewer" = "codex";
+  const moving = (n: number) => attempt(n).pipe(Effect.tap(() => Effect.void), Effect.tapError(() => Effect.sync(() => void (current = "claudeReviewer"))));
+  const exit = await exitOf(withTransportRetry(Effect.sync(() => current), "review", "the review", moving, Effect.void), layer);
+  assert.deepEqual(exit, Exit.succeed("reply 2"));
+  const retrying = ui.notified.flatMap((e) => (e._tag === "TransportRetrying" ? [e.agent] : []));
+  assert.deepEqual(retrying, ["claudeReviewer"]);
+  assert.ok(conversation().includes(prompts.transportRetryLine("claudeReviewer", 1, 2, 0.01, "stream disconnected before completion")));
+});
