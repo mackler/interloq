@@ -141,3 +141,11 @@ test("(7b) a configured Claude Code reviewer whose turn changes a guarded record
   assert.equal(code, 1);
   assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
 });
+
+test("(8) a Codex reply invalid, its repair turn declined and the fallback's reply invalid: each saved under its own agent", async () => {
+  const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], raw: "not json" }, declined], fallbackReviews: [{ issues: [], raw: "still not json" }], execs: [finished] });
+  assert.equal(code, 1);
+  const saved = fs.readdirSync(path.join(probe.dir, "invalid-replies")).sort();
+  assert.equal(saved.filter((f) => f.includes("claudeReviewer")).length, 1, saved.join(", "));
+  assert.equal(saved.filter((f) => f.includes("codex")).length, 1, saved.join(", "));
+});

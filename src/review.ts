@@ -238,7 +238,8 @@ export const decodeWithRepair = <Out extends Schema.Decoder<unknown>, E, R>(
  * accepted value are returned, not recorded.
  */
 export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
-  agent: Agent,
+  /** Issue #276: the agent, or an Effect read as each reply is kept or refused, since a repair turn may move to the fallback reviewer. */
+  agentOf: Agent | Effect.Effect<Agent>,
   schema: Out,
   reply: unknown,
   repair: (repair: Repair) => Effect.Effect<unknown, E, R>,
@@ -247,6 +248,7 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
 ): Effect.Effect<Readonly<{ value: Out["Type"]; notes: readonly string[] }>, E | RunError, R | Store> =>
   Effect.gen(function* () {
     const store = yield* Store;
+    const agentNow: Effect.Effect<Agent> = Effect.isEffect(agentOf) ? agentOf : Effect.succeed(agentOf);
     const decode = (value: unknown): { ok: true; value: Out["Type"] } | { ok: false; issue: string } => {
       try {
         return { ok: true, value: Schema.decodeUnknownSync(schema, { errors: "all" })(value) };
@@ -255,7 +257,7 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
         throw e;
       }
     };
-    const keep = (value: unknown): Effect.Effect<string, StoreError> => store.saveInvalidReply(agent, serializeReply(value));
+    const keep = (value: unknown): Effect.Effect<string, StoreError> => agentNow.pipe(Effect.flatMap((agent) => store.saveInvalidReply(agent, serializeReply(value))));
     // At most three steps: the reply, one schema repair and one validation repair.
     const step = (value: unknown, schemaFile: string | null, validationUsed: boolean): Effect.Effect<Readonly<{ value: Out["Type"]; notes: readonly string[] }>, E | RunError, R | Store> =>
       Effect.gen(function* () {
@@ -263,7 +265,7 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
         const decoded = decode(value);
         if (!decoded.ok) {
           const file = yield* keep(value);
-          if (schemaFile !== null) return yield* Effect.fail(new AgentReplyInvalid({ agent: AGENT_DISPLAY[agent].name, issue: decoded.issue, files: [schemaFile, file] }));
+          if (schemaFile !== null) return yield* Effect.fail(new AgentReplyInvalid({ agent: AGENT_DISPLAY[yield* agentNow].name, issue: decoded.issue, files: [schemaFile, file] }));
           return yield* step(yield* repair({ kind: "schema", prompt: repairReplyPrompt(decoded.issue) }), file, validationUsed);
         }
         if (validate === null) return { value: decoded.value, notes: [] };
@@ -803,7 +805,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                   const first = yield* call(prompt);
                   // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first;
                   // issue #276: under the agent of the session that produced it.
-                  const { value } = yield* decodeValidating((yield* Ref.get(part.session)).agent, reviewText, first, (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
+                  const { value } = yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, first, (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
                   return { part, call, review: value };
                 }),
               { concurrency: "unbounded" },
@@ -815,7 +817,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             for (const { part, call, review } of replies) {
               const collides = review.issues.some((i) => !logIds.has(i.id) && used.has(i.id));
               const repaired = collides
-                ? (yield* decodeValidating((yield* Ref.get(part.session)).agent, reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
+                ? (yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
                 : review;
               for (const i of repaired.issues) if (!logIds.has(i.id)) used.add(i.id);
               merged.push({ key: part.key, review: repaired });
