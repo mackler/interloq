@@ -1,3 +1,4 @@
+import { AGENT_DISPLAY } from "../src/agents.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { callCosts, costWarningOf, renderUsage, summarizeUsage, type LimitWait, type UsageLine, type UsageLines } from "../src/usage.ts";
@@ -20,7 +21,7 @@ test("summarizeUsage: a Claude Code reviewer's sessions count apart from Claude 
   assert.equal(summary.claudeCalls, 1);
   assert.equal(summary.costUsd, 1);
   assert.deepEqual([summary.reviewerCalls, summary.reviewerSessions, summary.reviewerCostUsd], [3, 2, 1]);
-  assert.match(renderUsage(summary, "u"), /Claude Code reviewer: 3 calls in 2 sessions, total_cost_usd = 1\.00/);
+  assert.ok(renderUsage(summary, "u").includes(`${AGENT_DISPLAY.claudeReviewer.name}: 3 calls in 2 sessions, total_cost_usd = 1.00`));
   assert.doesNotMatch(renderUsage(summarizeUsage(only([claude("s-1", 1)])), "u"), /reviewer/);
 });
 test("costWarningOf: a Claude Code reviewer's request is warned about by its own session", () => {

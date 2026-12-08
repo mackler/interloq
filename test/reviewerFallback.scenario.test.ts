@@ -34,6 +34,8 @@ test("(1) a plan review declined for a usage limit is finished by the fallback a
   assert.deepEqual(sleeps, []);
   assert.equal(probe.reviewer.fallbackPrompts.length, 1);
   assert.match(probe.reviewer.fallbackPrompts[0]!, /plan\.json/);
+  // The round's new-thread prompt, which in round 1 is the round's own first prompt, the one Codex declined.
+  assert.equal(probe.reviewer.fallbackPrompts[0], probe.reviewer.prompts[0]);
   // The code review's request went to Codex: the scripted Codex reviews were both taken.
   assert.ok(probe.reviewer.prompts.some((p) => p.includes("work-review-1/changes.diff")));
   const line = prompts.fallbackReviewerLine("Planning phase 1", 1, USAGE_LIMIT, "claude-sonnet-fallback", "review");
@@ -95,7 +97,7 @@ test("(4) a Claude Code reviewer's session refused as too long after its first t
 test("(4b) a Claude Code reviewer's first turn refused as too long halts the run", async () => {
   const { code, probe } = await runWiring({ reviewer: { model: "claude-sonnet-5-5[1m]" }, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], sessionTooLong: true }], execs: [finished] });
   assert.equal(code, 1);
-  assert.match(read(probe.dir, "conversation.md"), /Halted \(exit code 1\)/);
+  assert.ok(read(probe.dir, "conversation.md").includes(`**Halted (exit code 1):** ${prompts.sessionTooLongText("Prompt is too long")}`), read(probe.dir, "conversation.md"));
 });
 
 test("(5) a transport fault on the fallback session, after the switch within one attempt, is retried as the Claude Code reviewer's", async () => {

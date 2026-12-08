@@ -273,3 +273,11 @@ test("a command of a Claude Code reviewer's call is keyed claudeReviewer:<id>, a
   const [, own] = claudeOutputOf(EMPTY_CLAUDE_OUTPUT, bash);
   assert.deepEqual(own.flatMap((c) => (c._tag === "Emit" && c.event._tag === "Started" ? [c.event.key] : [])), ["claude:tu-1"]);
 });
+
+test("a Read of either agent's call is one Touched line, with no key", () => {
+  const read = { type: "assistant", message: { content: [{ type: "tool_use", id: "tu-2", name: "Read", input: { file_path: "/p/a.ts" } }] } } as unknown as SDKMessage;
+  for (const start of [emptyClaudeOutput("claudeReviewer"), EMPTY_CLAUDE_OUTPUT]) {
+    const [, commands] = claudeOutputOf(start, read);
+    assert.deepEqual(commands.map((c) => (c._tag === "Emit" ? c.event._tag : c._tag)), ["Touched"]);
+  }
+});

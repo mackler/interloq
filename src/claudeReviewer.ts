@@ -37,6 +37,10 @@ const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Eff
                   case "TransportFault":
                   case "UsageLimited":
                   case "ClaudeCallFailed":
+                  // A record that could not be written keeps its own typed error, which ReviewerError admits.
+                  case "FileSystemError":
+                  case "StateFileInvalid":
+                  case "GitError":
                     return yield* Effect.fail(e);
                   case "ClaudeSessionTooLong":
                     if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(e);
