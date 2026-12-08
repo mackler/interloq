@@ -44,6 +44,8 @@ import { parseTransportAnswer } from "./input.ts";
 import { attachedOf, type QuestionOrigin } from "./question.ts";
 import * as S from "./schema.ts";
 import { Decider, OpenQuestions, Planner, type PlannerShape, RunConfig, type Services, type StepReporter, Store, type StoreError, SuiteRunner, Tracker, type TrackerShape, Ui } from "./services.ts";
+import type { Config } from "./schema.ts";
+import type { NamedModel } from "./prompts.ts";
 import { readCommentsWithRetry, runTrackerEnv, type TrackerRetryEnv, type TrackerWrite, unattendedTrackerEnv, writeWithRetry } from "./trackerRetry.ts";
 import { countOfKind, foreseenPhases as foreseen, type Iteration, iterationsOf, type NumberedPhaseKind, type Phase, phaseName } from "./uiEvents.ts";
 import { SUITE_TAIL_LINES, type SuiteResult, type SuiteStop, suiteOutcomeOf, suiteStatusOf, suiteVerdictOf, tailLines } from "./suite.ts";
@@ -58,6 +60,10 @@ import { type SentBack, sendBack } from "./sendBack.ts";
  * stays unrefined.
  */
 /** The preparation a refinement run uses (issue #131): a current, complete, unspent one, as preparationOf found it. */
+/** Issue #276: the configured reviewer's model line: Codex's configured model, or the Claude Code reviewer's. */
+const reviewerModel = (config: Config): NamedModel =>
+  config.reviewer.agent === "claude" ? { agent: "claudeReviewer", name: config.reviewer.model } : { agent: "codex", name: config.codexModel };
+
 export type UsedPreparation = Extract<PreparationFound, { _tag: "Prepared" }>;
 
 /**
@@ -132,7 +138,7 @@ export const refinementRun = (source: RefinementSource, item: ItemId, terms: S.T
     yield* store.init(filed);
     yield* converseHeld(held);
     yield* store.converse(`${itemStartedLine("refinement", item, source.text.title)}\n\n`);
-    yield* ui.notify({ _tag: "ModelNamed", model: { agent: "codex", name: config.codexModel } });
+    yield* ui.notify({ _tag: "ModelNamed", model: reviewerModel(config) });
     yield* ui.notify({ _tag: "PhasesForeseen", phases: foreseen("refinement", iterationsOf(1)) });
     // Issue #186 (requirements Q5): whether the developer was presented any question, which the item's record keeps.
     const asked = yield* Ref.make(false);
@@ -519,8 +525,9 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         }
       }
     });
-    // The SDK does not report which model answered a Codex turn; the configured one is all that can be said.
-    yield* ui.notify({ _tag: "ModelNamed", model: { agent: "codex", name: config.codexModel } });
+    // The SDK does not report which model answered a Codex turn; the configured one is all that can be said. Issue #276:
+    // a Claude Code reviewer is named with its configured model; a fallback is named when it first reviews.
+    yield* ui.notify({ _tag: "ModelNamed", model: reviewerModel(config) });
     // Issue #6: the run's shape is known from the start, and each further iteration as soon as it is known.
     let known = 1;
     // Issue #162: the suite runs so far, in order, each with its iteration and whether it passed (run n is the n-th);
