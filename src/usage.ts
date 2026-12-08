@@ -89,7 +89,6 @@ export type UsageSummary = Readonly<{
   lastInterrupted: boolean;
 }>;
 
-/** The summary of the calls and the waits; the rate-limit notices count for nothing in it (issue #170). */
 type ClaudeLine = Extract<UsageLine, { agent: ClaudeAgent }>;
 /**
  * The calls, sessions and cost of one Claude agent's lines. The Agent SDK's total is the running total of a session, so a
@@ -111,6 +110,7 @@ const claudeTotals = (lines: readonly ClaudeLine[]): Readonly<{ calls: number; s
   return { calls: lines.length, sessions: sessions.size, unidentifiedCalls, costUsd: [...lastOfSession.values()].reduce((sum, v) => sum + v, 0) + unidentifiedCost };
 };
 
+/** The summary of the calls and the waits; the rate-limit notices count for nothing in it (issue #170). */
 export const summarizeUsage = ({ calls: lines, waits }: Pick<UsageLines, "calls" | "waits">): UsageSummary => {
   const of = (agent: ClaudeAgent): readonly ClaudeLine[] => lines.flatMap((l) => (l.agent === agent ? [l] : []));
   const codex = lines.flatMap((l) => (l.agent === "codex" ? [l] : []));

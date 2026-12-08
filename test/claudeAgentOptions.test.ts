@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { Effect, Exit, Layer } from "effect";
+import { Clock, Effect, Exit, Layer } from "effect";
 import { type ClaudePlannerOptions, makeClaudePlannerWith } from "../src/claude.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
@@ -11,7 +11,7 @@ import { Decider, RunConfig, RunKind, Sdk, Store, Ui } from "../src/services.ts"
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { FakeSdk, failure, init, limitError, limitResult, messages, type Script, success, successWithUsage } from "./fakeSdk.ts";
-import { noDecider, noReporter, ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
+import { noDecider, noReporter, ScriptedUi, steppingClock, tempRepo, TEST_ROOT } from "./helpers.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Decider>): Promise<A> => Effect.runPromise(effect.pipe(Effect.provideService(Decider, noDecider)));
 const REVIEWER: Partial<ClaudePlannerOptions> = { agent: "claudeReviewer", model: "claude-sonnet-5-5[1m]", effort: "high" };
@@ -100,4 +100,13 @@ test("an execution call of a reviewer's planner whose process ends names its age
   const fake = await planner([throwingOnce(ended()), throwingOnce(ended()), throwingOnce(ended())], REVIEWER, FAST);
   await run(fake.planner.executing("implement", noReporter));
   assert.deepEqual(retryingAgents(fake.ui.notified), ["claudeReviewer", "claudeReviewer"]);
+});
+
+// W4-R1-1: callFailure's agent, observed through the usage-limit wait an execution call of a reviewer's planner announces.
+test("an execution call of a reviewer's planner refused for a usage limit announces its wait under its agent", async () => {
+  const fake = await planner([messages(init("x-1"), limitError(), limitResult("You've hit your session limit · resets 11:10pm (UTC)")), messages(init("x-1"), success(FINISHED))], REVIEWER, FAST);
+  const { clock } = steppingClock(Date.UTC(2026, 11, 8, 20, 0));
+  await Effect.runPromise(fake.planner.executing("implement", noReporter).pipe(Effect.provideService(Decider, noDecider), Effect.provideService(Clock.Clock, clock)));
+  const waits = fake.ui.notified.flatMap((e) => (e._tag === "UsageLimitWaiting" ? [e.agent] : []));
+  assert.deepEqual(waits, ["claudeReviewer"]);
 });

@@ -11,6 +11,7 @@ new name. Material online describes v3 in most cases and is not a source.
 
 | Name | Line | Signature (abridged) |
 |---|---|---|
+| `Effect.isEffect` | Effect.d.ts:182 | `(u: unknown) => u is Effect<unknown, unknown, unknown>`: `withTransportRetry` (src/retry.ts) and `decodeValidating` (src/review.ts) read an agent given as a value or as an Effect (issue #276) |
 | `Effect.gen` | 1892 | `gen(f: () => Generator<Eff, AEff, never>): Effect<AEff, E of Eff, R of Eff>`; also `gen({ self }, f)` |
 | `Effect.succeed` | 1414 | `<A>(value: A) => Effect<A>` |
 | `Effect.fail` | 2056 | `<E>(error: E) => Effect<never, E>` |
