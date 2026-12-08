@@ -230,3 +230,9 @@ test("a Started already taken keeps its Finished through a stalled delivery", ()
   assert.ok(b.some((e) => e.event._tag === "Finished" && e.event.key === key));
   assert.ok(b.length <= 21);
 });
+
+// Issue #276: a Claude Code reviewer's process key.
+test("a claudeReviewer source is keyed claudeReviewer:<id>, a blank id refused", () => {
+  assert.equal(Result.getOrThrow(processKeyOf({ kind: "claudeReviewer", id: "tu-9" })), "claudeReviewer:tu-9");
+  assert.ok(Result.isFailure(processKeyOf({ kind: "claudeReviewer", id: " " })));
+});

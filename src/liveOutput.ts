@@ -15,6 +15,8 @@ export type ProcessKey = Brand.Branded<string, "ProcessKey">;
 export type ProcessSource =
   | Readonly<{ kind: "suite"; run: number }>
   | Readonly<{ kind: "claude"; id: string }>
+  /** Issue #276: a command of a Claude Code reviewer's call, keyed apart from Claude Code's own. */
+  | Readonly<{ kind: "claudeReviewer"; id: string }>
   | Readonly<{ kind: "task"; id: string }>
   | Readonly<{ kind: "codex"; callId: string; item: string }>
   | Readonly<{ kind: "reasoning"; callId: string; item: string }>;
@@ -34,6 +36,7 @@ const partsOf = (source: ProcessSource): readonly string[] | null => {
     case "suite":
       return Number.isSafeInteger(source.run) && source.run > 0 ? [String(source.run)] : null;
     case "claude":
+    case "claudeReviewer":
     case "task":
       return [source.id];
     case "codex":

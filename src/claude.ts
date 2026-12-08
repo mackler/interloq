@@ -6,7 +6,7 @@ import { Clock, Deferred, Duration, Effect, Exit, Layer, Ref, Result } from "eff
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { pathOf } from "./artifacts.ts";
-import { type BackgroundState, type CallOutcome, checkBackground, claudeOpenProcesses, claudeOutputOf, claudeRunningNames, EMPTY_CLAUDE_OUTPUT, type OutputCommand, toolTarget, decodeQuestions, decodeToolTarget, execReport, foldBackground, interpretExecution, nameTasks, NO_BACKGROUND, type Question, reduceMessages, type Stop, type NamedEnd, taskName, waitingOn } from "./claudeEvents.ts";
+import { type BackgroundState, type CallOutcome, checkBackground, claudeOpenProcesses, claudeOutputOf, claudeRunningNames, emptyClaudeOutput, type OutputCommand, toolTarget, decodeQuestions, decodeToolTarget, execReport, foldBackground, interpretExecution, nameTasks, NO_BACKGROUND, type Question, reduceMessages, type Stop, type NamedEnd, taskName, waitingOn } from "./claudeEvents.ts";
 import { sanitizedOutput } from "./liveOutput.ts";
 import { ClaudeCallFailed, ClaudeSessionTooLong, limitRefusedBy, ProcessEnded, type RunError, TransportFault, UsageLimited } from "./errors.ts";
 import { type ClaudeFailure, classifyClaude, errorCode, networkCodeOf, type ProcessEnd, processEndOf } from "./transport.ts";
@@ -414,7 +414,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           ),
         );
       // Issue #49: the call's live output, folded per message; every process left open is ended with the call.
-      const output = yield* Ref.make(EMPTY_CLAUDE_OUTPUT);
+      const output = yield* Ref.make(emptyClaudeOutput(agent));
       const live = (command: OutputCommand): Effect.Effect<void> =>
         command._tag === "Emit"
           ? ui.output(command.event)

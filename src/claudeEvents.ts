@@ -9,6 +9,7 @@ import type { ExecContinuation, ExecOutcome, ExecReport } from "./schema.ts";
 import { checkRunOf, normalizeReport } from "./schemaNormalize.ts";
 import { type ClaudeFailure, type ProcessEnd, rejectionOf } from "./transport.ts";
 import { backgroundKilledText } from "./prompts.ts";
+import type { ClaudeAgent } from "./agents.ts";
 import { type OutputEvent, sanitizedOutput, type ProcessKey, processKeyOf, processNameOf, type ProcessStatus } from "./liveOutput.ts";
 
 export type Question = Readonly<{ question: string; options: readonly Readonly<{ label: string; description: string }>[] }>;
@@ -240,13 +241,17 @@ export type OutputCommand = Readonly<{ _tag: "Emit"; event: OutputEvent }> | Rea
  * description (a foreground task may move to the background later); and the tasks started on the panel and not ended.
  */
 export type ClaudeOutputState = Readonly<{
+  /** Issue #276: the agent whose call is folded, by which its commands are keyed. */
+  agent: ClaudeAgent;
   commands: ReadonlyMap<string, string>;
   background: BackgroundState;
   names: ReadonlyMap<string, string>;
   seenTasks: ReadonlyMap<string, string>;
   openTasks: ReadonlyMap<string, string>;
 }>;
-export const EMPTY_CLAUDE_OUTPUT: ClaudeOutputState = { commands: new Map(), background: NO_BACKGROUND, names: new Map(), seenTasks: new Map(), openTasks: new Map() };
+/** Issue #276: the output state of a call of the given agent, before its first message. */
+export const emptyClaudeOutput = (agent: ClaudeAgent): ClaudeOutputState => ({ agent, commands: new Map(), background: NO_BACKGROUND, names: new Map(), seenTasks: new Map(), openTasks: new Map() });
+export const EMPTY_CLAUDE_OUTPUT: ClaudeOutputState = { agent: "claude", commands: new Map(), background: NO_BACKGROUND, names: new Map(), seenTasks: new Map(), openTasks: new Map() };
 
 const emit = (event: OutputEvent): OutputCommand => ({ _tag: "Emit", event });
 const withEntry = (m: ReadonlyMap<string, string>, k: string, v: string): ReadonlyMap<string, string> => new Map([...m, [k, v]]);
@@ -280,14 +285,14 @@ export const claudeOutputOf = (state: ClaudeOutputState, message: SDKMessage): r
         if (input.run_in_background === true) continue;
         const name = processNameOf(String(input.command ?? ""));
         const id = block.id;
-        out.push(...keyed({ kind: "claude", id }, (key) => ((s = { ...s, commands: withEntry(s.commands, id, name) }), [emit({ _tag: "Started", key, name })])));
+        out.push(...keyed({ kind: state.agent, id }, (key) => ((s = { ...s, commands: withEntry(s.commands, id, name) }), [emit({ _tag: "Started", key, name })])));
       } else out.push(emit({ _tag: "Touched", name: processNameOf(`${block.name} ${toolTarget(input)}`) }));
     }
     return [s, out];
   }
   if (message.type === "tool_progress") {
     const name = state.commands.get(message.tool_use_id);
-    return name === undefined ? [state, []] : [state, keyed({ kind: "claude", id: message.tool_use_id }, (key) => [emit({ _tag: "Progress", key, name, seconds: message.elapsed_time_seconds })])];
+    return name === undefined ? [state, []] : [state, keyed({ kind: state.agent, id: message.tool_use_id }, (key) => [emit({ _tag: "Progress", key, name, seconds: message.elapsed_time_seconds })])];
   }
   if (message.type === "user") {
     const content = message.message.content;
@@ -301,7 +306,7 @@ export const claudeOutputOf = (state: ClaudeOutputState, message: SDKMessage): r
       s = { ...s, commands: withoutEntry(s.commands, block.tool_use_id) };
       const text = sanitizedOutput(resultText(block.content));
       const status: ProcessStatus = block.is_error === true ? { _tag: "Failed" } : { _tag: "Succeeded" };
-      out.push(...keyed({ kind: "claude", id: block.tool_use_id }, (key) => [...(text === "" ? [] : [emit({ _tag: "Printed", key, name, text })]), emit({ _tag: "Finished", key, name, status })]));
+      out.push(...keyed({ kind: s.agent, id: block.tool_use_id }, (key) => [...(text === "" ? [] : [emit({ _tag: "Printed", key, name, text })]), emit({ _tag: "Finished", key, name, status })]));
     }
     return [s, out];
   }
@@ -338,7 +343,7 @@ export const claudeOutputOf = (state: ClaudeOutputState, message: SDKMessage): r
 
 /** Every command and task of the call open on the panel, with its key, in the order the panel registered them by kind. */
 const openEntries = (state: ClaudeOutputState): readonly (readonly [ProcessKey, string])[] => [
-  ...[...state.commands].flatMap(([id, name]) => keyedName({ kind: "claude", id }, name)),
+  ...[...state.commands].flatMap(([id, name]) => keyedName({ kind: state.agent, id }, name)),
   ...[...state.openTasks].flatMap(([id, name]) => keyedName({ kind: "task", id }, name)),
 ];
 const keyedName = (source: Parameters<typeof processKeyOf>[0], name: string): readonly (readonly [ProcessKey, string])[] => {

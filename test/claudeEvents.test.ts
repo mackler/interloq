@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { claudeOpenProcesses, claudeOutputOf, type ClaudeOutputState, decodeQuestions, decodeToolTarget, EMPTY_CLAUDE_OUTPUT, interpretExecution, NOT_REFINED_BLANK_REASON, type OutputCommand, reduceMessages } from "../src/claudeEvents.ts";
+import { claudeOpenProcesses, claudeOutputOf, type ClaudeOutputState, decodeQuestions, decodeToolTarget, EMPTY_CLAUDE_OUTPUT, emptyClaudeOutput, interpretExecution, NOT_REFINED_BLANK_REASON, type OutputCommand, reduceMessages } from "../src/claudeEvents.ts";
 import { changed, notification, started } from "./backgroundMessages.ts";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { assistantText, failure, init, limitError, limitResult, rateLimit, success } from "./fakeSdk.ts";
@@ -261,4 +261,15 @@ test("an ambient task is ignored; a Read is one Touched line; an open command en
   const { out, state } = commandsOf([started("a1", { ambient: true }), notification("a1", "completed", "/tmp/a"), toolUse("r1", "Read", { file_path: "src/a.ts" }), toolUse("t3", "Bash", { command: "sleep 9" })]);
   assert.deepEqual(out.map(brief), ["Touched Read src/a.ts", "Started claude:t3 sleep 9"]);
   assert.deepEqual(claudeOpenProcesses(state), [{ _tag: "Finished", key: "claude:t3", name: "sleep 9", status: { _tag: "Unknown" } }]);
+});
+
+// Issue #276: a Claude Code reviewer's commands are keyed claudeReviewer:<id>, started and ended alike.
+test("a command of a Claude Code reviewer's call is keyed claudeReviewer:<id>, and its open end uses that key", () => {
+  const bash = { type: "assistant", message: { content: [{ type: "tool_use", id: "tu-1", name: "Bash", input: { command: "ls" } }] } } as unknown as SDKMessage;
+  const [state, commands] = claudeOutputOf(emptyClaudeOutput("claudeReviewer"), bash);
+  const started = commands.flatMap((c) => (c._tag === "Emit" && c.event._tag === "Started" ? [c.event.key] : []));
+  assert.deepEqual(started, ["claudeReviewer:tu-1"]);
+  assert.deepEqual(claudeOpenProcesses(state).map((e) => ("key" in e ? e.key : null)), ["claudeReviewer:tu-1"]);
+  const [, own] = claudeOutputOf(EMPTY_CLAUDE_OUTPUT, bash);
+  assert.deepEqual(own.flatMap((c) => (c._tag === "Emit" && c.event._tag === "Started" ? [c.event.key] : [])), ["claude:tu-1"]);
 });
