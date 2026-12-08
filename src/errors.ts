@@ -4,7 +4,7 @@ import { Data, Result, Schema } from "effect";
 import { type Change, renderChange } from "./snapshot.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { LimitRefusal, LimitReset } from "./limitReset.ts";
-import type { Agent } from "./agents.ts";
+import { AGENTS, type Agent } from "./agents.ts";
 import type { RateLimitReset } from "./trackerRateLimit.ts";
 import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
@@ -65,7 +65,7 @@ export class CodexThreadNotResumable extends Data.TaggedError("CodexThreadNotRes
  * (issue #26). Not a RunError: the callers retry it (src/retry.ts), and only AgentUnreachable leaves a run.
  */
 /** The retries of a transport fault were exhausted and the user chose to stop (issue #26, Q2). */
-export class AgentUnreachable extends Data.TaggedError("AgentUnreachable")<{ readonly agent: "claude" | "codex"; readonly attempts: number; readonly lastFault: string }> {}
+export class AgentUnreachable extends Data.TaggedError("AgentUnreachable")<{ readonly agent: Agent; readonly attempts: number; readonly lastFault: string }> {}
 /**
  * A Claude Code call rejected for a usage limit that states when it lifts (issue #68): not a RunError, since its caller
  * waits until the reset and calls again (src/retry.ts). A limit without a stated reset is not this error.
@@ -89,7 +89,7 @@ export class ProcessEnded extends Data.TaggedError("ProcessEnded")<{ readonly ag
  * A failed agent call that a retry could fix (issue #26). `networkCode` is the network code the failure carried, the
  * evidence that no answer was reached (issue #201), or null.
  */
-export class TransportFault extends Data.TaggedError("TransportFault")<{ readonly agent: "claude" | "codex"; readonly message: string; readonly status: number | null; readonly networkCode: NetworkCode | null }> {}
+export class TransportFault extends Data.TaggedError("TransportFault")<{ readonly agent: Agent; readonly message: string; readonly status: number | null; readonly networkCode: NetworkCode | null }> {}
 // The tracker's failures (issue #120, part 1). None is a RunError: a failed tracker step of a run is TrackerStepFailed. No field
 // ever holds a credential: the adapter builds them from statuses and its own words, never from a request.
 /**
@@ -500,7 +500,7 @@ const RunErrorData = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("RecordsAmendmentInvalid"), problems: Schema.Array(Schema.Struct({ kind: Schema.Literals(AMENDMENT_PROBLEM_KINDS), id: Schema.String })) }),
   Schema.Struct({ _tag: Schema.Literal("InPlaceCorrectionInvalid"), problems: Schema.Array(Schema.Struct({ kind: Schema.Literals(IN_PLACE_PROBLEM_KINDS), id: Schema.String })) }),
   Schema.Struct({ _tag: Schema.Literal("ClarificationTurnInvalid"), problems: Schema.Array(TurnProblemSchema) }),
-  Schema.Struct({ _tag: Schema.Literal("AgentUnreachable"), agent: Schema.Literals(["claude", "codex"]), attempts: Schema.Number, lastFault: Schema.String }),
+  Schema.Struct({ _tag: Schema.Literal("AgentUnreachable"), agent: Schema.Literals(AGENTS), attempts: Schema.Number, lastFault: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("TrackerStepFailed"), item: Schema.String, step: Schema.Literals(TRACKER_STEPS), cause: Schema.String, done: Schema.NullOr(Schema.String), check: Schema.NullOr(WriteCheckSchema) }),
   Schema.Struct({ _tag: Schema.Literal("ServerFault"), message: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("SuiteStopped"), command: Schema.String, suite: Schema.Number, stops: Schema.Number, reason: Schema.String }),

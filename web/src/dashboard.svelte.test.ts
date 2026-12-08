@@ -60,8 +60,15 @@ describe("the dashboard", () => {
 
   test("the model lines are shown once named", () => {
     expect(mountDashboard(runWith({})).target.querySelector("[data-models]")).toBe(null);
-    const { target } = mountDashboard(runWith({ models: { claude: "Claude Code model: x", codex: "Codex model: y" } }));
+    const { target } = mountDashboard(runWith({ models: { claude: "Claude Code model: x", codex: "Codex model: y", claudeReviewer: null } }));
     expect(target.querySelector("[data-models]")?.textContent).toMatch(/Claude Code model: x.*Codex model: y/s);
+    expect(target.querySelector("[data-models]")?.textContent).not.toMatch(/reviewer/);
+  });
+
+  // Issue #276: the Claude Code reviewer's model line, once named.
+  test("the Claude Code reviewer's model line is shown once named", () => {
+    const { target } = mountDashboard(runWith({ models: { claude: "Claude Code model: x", codex: null, claudeReviewer: "Claude Code reviewer model: z" } }));
+    expect(target.querySelector("[data-models]")?.textContent).toMatch(/Claude Code model: x.*Claude Code reviewer model: z/s);
   });
 
   test("the status's text, Idle's text, and the countdown of each wait", () => {
@@ -126,7 +133,7 @@ describe("the dashboard", () => {
   });
 
   test("compact: the status, ellipsized with its whole text as its title, and the heading of every answer, nothing else", () => {
-    const run = runWith({ status: { _tag: "Interloq", text: "A long line" }, models: { claude: "m", codex: null }, claude: { heading: null, body: "c", running: [] }, clarificationHelp: "h", answers: [entry(1), entry(2)] });
+    const run = runWith({ status: { _tag: "Interloq", text: "A long line" }, models: { claude: "m", codex: null, claudeReviewer: null }, claude: { heading: null, body: "c", running: [] }, clarificationHelp: "h", answers: [entry(1), entry(2)] });
     const { target } = mountDashboard(run, { compact: true });
     const status = target.querySelector("[data-status]");
     expect(status?.textContent).toBe("A long line");

@@ -74,8 +74,8 @@
   <div class="above" data-dashboard-above>
   {#if !compact}
     <h2 class="header">{run.item === null ? NAME : itemHeadline(run.item.id, run.item.title)}</h2>
-    {#if d.models.claude !== null || d.models.codex !== null}
-      <p class="models" data-models>{#if d.models.claude !== null}<span>{d.models.claude}</span>{/if}{#if d.models.codex !== null}<span>{d.models.codex}</span>{/if}</p>
+    {#if d.models.claude !== null || d.models.codex !== null || d.models.claudeReviewer !== null}
+      <p class="models" data-models>{#if d.models.claude !== null}<span>{d.models.claude}</span>{/if}{#if d.models.codex !== null}<span>{d.models.codex}</span>{/if}{#if d.models.claudeReviewer !== null}<span>{d.models.claudeReviewer}</span>{/if}</p>
     {/if}
   {/if}
   <StatusLine status={d.status} retry={run.retry?.wait ?? null} wait={shownLimitWait(run)} {compact} {onEndWait} {endWaitSent} />

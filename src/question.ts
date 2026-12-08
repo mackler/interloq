@@ -1,6 +1,7 @@
 // A question put to the user (S2 and following): its parts, and the mechanical part of the rules of QUESTION_RULES in
 // src/prompts.ts. Issue #36 (30 Sep 2026): a question's text is a sequence of pieces, and the explanations a list the
 // pieces refer to; the checks are on data alone, and nothing reads Markdown. Pure; also imported by the browser.
+import type { Agent } from "./agents.ts";
 import { type Figure, figureOf, figureProblems, sameFigure } from "./figure.ts";
 import { type Brand, Result, Schema } from "effect";
 import { QuestionInvalid } from "./errors.ts";
@@ -345,7 +346,7 @@ export type QuestionOrigin =
   | (Readonly<{ kind: "pause"; heading: string; pass: PassNoun }> & PauseOrigin)
   | Readonly<{ kind: "limit"; heading: string; pass: PassNoun; limit: number }>
   | Readonly<{ kind: "unchanged"; heading: string; pass: PassNoun; fileLabel: string; accepted: readonly string[] }>
-  | Readonly<{ kind: "transport"; agent: "claude" | "codex"; what: string; attempts: number; fault: string }>
+  | Readonly<{ kind: "transport"; agent: Agent; what: string; attempts: number; fault: string }>
   /** Issue #171: a request to the project's issue tracker whose repeats are used up. */
   | Readonly<{ kind: "tracker"; tracker: string; what: string; attempts: number; fault: string }>
   /** Issue #181: the final suite was stopped outside the work (its limit, or a failed start) after the one automatic repeat. */

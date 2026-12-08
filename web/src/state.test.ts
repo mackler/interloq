@@ -75,7 +75,7 @@ describe("the dashboard (issue #22)", () => {
   test("a fresh run and a run after Started hold the empty dashboard", () => {
     expect(emptyRun(3).dashboard).toEqual(emptyDashboard);
     expect(runOf(fold(live([started])), "implementation")?.dashboard).toEqual(emptyDashboard);
-    expect(emptyDashboard).toEqual({ models: { claude: null, codex: null }, status: { _tag: "Idle" }, claude: null, clarificationHelp: null, answers: [], document: null, preparing: null, draft: null });
+    expect(emptyDashboard).toEqual({ models: { claude: null, codex: null, claudeReviewer: null }, status: { _tag: "Idle" }, claude: null, clarificationHelp: null, answers: [], document: null, preparing: null, draft: null });
     expect(statusText(emptyDashboard.status)).toBe("");
     expect(lastAnswer(emptyDashboard)).toBe(null);
   });
@@ -319,8 +319,16 @@ describe("Claude Code's latest message and the answers on the dashboard (issue #
     const named = (model: prompts.NamedModel) => notified({ _tag: "ModelNamed", model });
     const events: RunEvent[] = [started, named({ agent: "codex", name: null }), named({ agent: "claude", name: "a" }), named({ agent: "claude", name: "b" })];
     for (const s of both(events)) {
-      expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: prompts.modelLine({ agent: "claude", name: "b" }), codex: prompts.modelLine({ agent: "codex", name: null }) });
+      expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: prompts.modelLine({ agent: "claude", name: "b" }), codex: prompts.modelLine({ agent: "codex", name: null }), claudeReviewer: null });
     }
+  });
+
+  // Issue #276: a Claude Code reviewer's model is a model line of its own, beside Claude's and Codex's.
+  test("ModelNamed of the Claude Code reviewer sets its own model line, leaving Claude's and Codex's", () => {
+    const named = (model: prompts.NamedModel) => notified({ _tag: "ModelNamed", model });
+    const events: RunEvent[] = [started, named({ agent: "claude", name: "opus" }), named({ agent: "codex", name: null }), named({ agent: "claudeReviewer", name: "sonnet" })];
+    for (const s of both(events))
+      expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: prompts.modelLine({ agent: "claude", name: "opus" }), codex: prompts.modelLine({ agent: "codex", name: null }), claudeReviewer: prompts.modelLine({ agent: "claudeReviewer", name: "sonnet" }) });
   });
 
   test("property: the answers are the Answered events in order, lastAnswer the last, and the replay folds as the live page does", () => {
@@ -1130,7 +1138,7 @@ describe("a replay of a question phase", () => {
     expect(right[1]).toMatch(/^claude:.*\[Q-R1-1\]\*\* accepted: Added the database question\./s);
     expect(runOf(s, "implementation")?.dashboard.clarificationHelp).toBe(prompts.clarificationHelp("Clarification"));
     expect(claudeOf(s)).toEqual({ heading: "Clarification", body: "Which database should the service use?\n1. PostgreSQL\n2. SQLite", running: [] });
-    expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: null, codex: prompts.modelLine({ agent: "codex", name: null }) });
+    expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: null, codex: prompts.modelLine({ agent: "codex", name: null }), claudeReviewer: null });
     expect(runOf(s, "implementation")?.pending?.asked.kind).toBe("clarificationMessage");
     expect(runOf(s, "implementation")?.pending?.options.map((c) => `${c.label}=${c.sends}`)).toEqual(["PostgreSQL=1", "SQLite=2"]);
     expect(runOf(s, "implementation")?.pending?.choices.map((c) => `${c.label}=${c.sends}`)).toEqual([`${prompts.END_CLARIFICATION}=/done`, `${prompts.END_RUN_LABEL}=/quit`]);

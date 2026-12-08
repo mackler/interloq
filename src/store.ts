@@ -683,8 +683,8 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         Effect.gen(function* () {
           const time = yield* now;
           const record: UsageRecord =
-            line.agent === "claude"
-              ? { version: VERSION, agent: "claude", time, session: line.session, num_turns: line.turns, total_cost_usd: line.totalCostUsd }
+            line.agent !== "codex"
+              ? { version: VERSION, agent: line.agent, time, session: line.session, num_turns: line.turns, total_cost_usd: line.totalCostUsd }
               : { version: VERSION, agent: "codex", time, thread: line.thread, input_tokens: line.inputTokens, output_tokens: line.outputTokens };
           yield* append(usageFile, (yield* serialize(usageFile, record)) + "\n");
         }),
@@ -703,8 +703,8 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const calls = records.flatMap((r): UsageLine[] =>
             "kind" in r
               ? []
-              : r.agent === "claude"
-                ? [{ agent: "claude", session: r.session, turns: r.num_turns, totalCostUsd: r.total_cost_usd }]
+              : r.agent !== "codex"
+                ? [{ agent: r.agent, session: r.session, turns: r.num_turns, totalCostUsd: r.total_cost_usd }]
                 : [{ agent: "codex", thread: r.thread, inputTokens: r.input_tokens, outputTokens: r.output_tokens }],
           );
           const began = records.flatMap((r): LimitWaitBegan[] =>

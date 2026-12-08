@@ -1,7 +1,7 @@
 // The messages between the web page and the server (plan step 3.1), as Effect schemas so that both sides decode
 // the same way. Pure: no Node import (the browser imports this module).
 
-import { AGENTS } from "./agents.ts";
+import { AGENTS, CLAUDE_AGENTS } from "./agents.ts";
 import { FigureSchema } from "./figure.ts";
 import { CommandReportSchema, SuitePartSchema } from "./testCounts.ts";
 import { type Ending, EndingSchema, UNESTABLISHED } from "./ending.ts";
@@ -352,7 +352,7 @@ export const UiEventSchema = Schema.Union([
   tagged("AnswerRejected", {}),
   // Issue #86: the document under review of a review loop, in the form the page renders it.
   tagged("DocumentShown", { subject: SubjectIdSchema, document: ShownDocumentSchema }),
-  tagged("ModelNamed", { model: Schema.Union([Schema.Struct({ agent: Schema.Literal("claude"), name: Str }), Schema.Struct({ agent: Schema.Literal("codex"), name: Schema.NullOr(Str) })]) }),
+  tagged("ModelNamed", { model: Schema.Union([Schema.Struct({ agent: Schema.Literals(CLAUDE_AGENTS), name: Str }), Schema.Struct({ agent: Schema.Literal("codex"), name: Schema.NullOr(Str) })]) }),
   tagged("AnalysisProgress", { decision: Int, question: Schema.NullOr(Int), check: Int }),
   tagged("DecisionAnalyzed", { decision: Int, question: Str, presented: PresentedQuestionSchema, options: Schema.Array(Schema.Struct({ label: Str, description: Str })), analysis: S.DecisionAnalysis }),
   tagged("PhasesForeseen", { phases: Schema.Array(PhaseSchema) }),

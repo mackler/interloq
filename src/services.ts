@@ -1,6 +1,7 @@
 // The services of the procedure. Every method returns an Effect with its errors in the error channel.
 // Tests provide scripted layers; src/web.ts provides the live ones. API names: docs/effect-v4-api.md.
 
+import type { Agent } from "./agents.ts";
 import { Context, Effect } from "effect";
 import type { Brand, Fiber, Option, Schema, Scope } from "effect";
 import type { Answered, DisputeOwner, OpenDispute, Withdrawn } from "./openDisputes.ts";
@@ -439,7 +440,7 @@ export interface StoreShape {
   readChangeRecord(phase: number): Effect.Effect<string, StoreError>;
   /** The text of user-decisions.md, for the prompt of a read-only work response (issue #122; "" when it does not exist). */
   readUserDecisions(): Effect.Effect<string, StoreError>;
-  saveInvalidReply(agent: "claude" | "codex", content: string): Effect.Effect<string, StoreError>;
+  saveInvalidReply(agent: Agent, content: string): Effect.Effect<string, StoreError>;
   projectSnapshot(): Effect.Effect<Snapshot, StoreError>;
   /** The guarded records under plan-review/ (src/artifacts.ts guardedRecord): the second check of a read-only call. */
   recordsSnapshot(): Effect.Effect<RecordsSnapshot, StoreError>;

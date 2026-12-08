@@ -189,7 +189,7 @@ export type AnsweredEntry = Readonly<{ key: string; asked: AskedShown; answer: s
  * question is its last entry, derived by `lastAnswer`, never stored twice. The header is the run's item, not stored here.
  */
 export type Dashboard = Readonly<{
-  models: Readonly<{ claude: string | null; codex: string | null }>;
+  models: Readonly<{ claude: string | null; codex: string | null; claudeReviewer: string | null }>;
   status: Status;
   claude: ClaudeLatest | null;
   /** The clarification's opening and its help while the clarification lasts. */
@@ -208,7 +208,7 @@ export type Dashboard = Readonly<{
    */
   draft: Readonly<{ decision: number; question: number | null; analysis: DecisionAnalysis }> | null;
 }>;
-export const emptyDashboard: Dashboard = { models: { claude: null, codex: null }, status: { _tag: "Idle" }, claude: null, clarificationHelp: null, answers: [], document: null, preparing: null, draft: null };
+export const emptyDashboard: Dashboard = { models: { claude: null, codex: null, claudeReviewer: null }, status: { _tag: "Idle" }, claude: null, clarificationHelp: null, answers: [], document: null, preparing: null, draft: null };
 /** The status line's text: empty while nothing happens. */
 export const statusText = (status: Status): string => (status._tag === "Idle" ? "" : status.text);
 /** The last answer the developer gave, or null before the first. */

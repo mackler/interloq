@@ -132,6 +132,7 @@ test("describeEvent of ModelNamed is modelLine of its model, the text the run sa
     [{ agent: "claude", name: "claude-test-1" }, "Claude Code model: claude-test-1"],
     [{ agent: "codex", name: "gpt-test" }, "Codex model: gpt-test"],
     [{ agent: "codex", name: null }, "Codex model: the default of the Codex login"],
+    [{ agent: "claudeReviewer", name: "claude-sonnet-5-5[1m]" }, "Claude Code reviewer model: claude-sonnet-5-5[1m]"],
   ];
   for (const [model, said] of cases) {
     assert.equal(prompts.modelLine(model), said);

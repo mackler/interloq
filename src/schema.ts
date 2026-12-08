@@ -2,7 +2,7 @@
 // (`typeof X.Type`), the JSON Schema for the agents (src/jsonSchema.ts) and runtime validation.
 // Replaces src/types.ts and src/schemas.ts. API names: docs/effect-v4-api.md.
 
-import { AGENTS } from "./agents.ts";
+import { AGENTS, CLAUDE_AGENTS } from "./agents.ts";
 import { type Brand, Effect, Result, Schema, SchemaIssue, Struct } from "effect";
 import { type ItemState, type StageLabels } from "./tracker.ts";
 import type { ProcessEnd } from "./transport.ts";
@@ -911,7 +911,7 @@ export const QuestionsFile = Schema.Struct({
 /** One line of plan-review/usage.jsonl, version 2: the fields the program reads, per agent (finding 9; Q5). */
 export const ClaudeUsage = Schema.Struct({
   version: Schema.Literal(2),
-  agent: Schema.Literal("claude"),
+  agent: Schema.Literals(CLAUDE_AGENTS),
   time: Schema.String,
   session: Schema.NullOr(Schema.String),
   num_turns: Schema.NullOr(NonNegativeInt),
@@ -968,7 +968,7 @@ export const LimitWaitBeganUsage = Schema.Struct({
 export const RateLimitNoticeUsage = Schema.Struct({
   version: Schema.Literal(2),
   kind: Schema.Literal("rate_limit_event"),
-  agent: Schema.Literal("claude"),
+  agent: Schema.Literals(CLAUDE_AGENTS),
   time: Schema.String,
   session: Schema.NullOr(Schema.String),
   rate_limit_info: Schema.Record(Schema.String, Schema.Unknown),
@@ -984,7 +984,7 @@ export const CLAUDE_PURPOSES = ["planning", "clarification", "context", "executi
 export const ClaudeCallFailedUsage = Schema.Struct({
   version: Schema.Literal(2),
   kind: Schema.Literal("claude_call_failed"),
-  agent: Schema.Literal("claude"),
+  agent: Schema.Literals(CLAUDE_AGENTS),
   time: Schema.String,
   session: Schema.NullOr(Schema.String),
   purpose: Schema.Literals(CLAUDE_PURPOSES),

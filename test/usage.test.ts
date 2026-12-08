@@ -5,12 +5,26 @@ import { callCosts, costWarningOf, renderUsage, summarizeUsage, type LimitWait, 
 // Findings 9 and 27 of docs/functional-design-review.md; decision Q8 (unknown sessions counted separately).
 const claude = (session: string | null, totalCostUsd: number, turns = 1): UsageLine => ({ agent: "claude", session, turns, totalCostUsd });
 const only = (calls: readonly UsageLine[]): UsageLines => ({ calls, waits: [], notices: [], began: [], failures: [] });
-const noWaits = { limitWaits: 0, waitedMs: 0, lastInterrupted: false };
+const noWaits = { limitWaits: 0, waitedMs: 0, lastInterrupted: false, reviewerCalls: 0, reviewerSessions: 0, reviewerCostUsd: 0 };
 const codex = (inputTokens: number, outputTokens: number): UsageLine => ({ agent: "codex", thread: "t", inputTokens, outputTokens });
 
 test("summarizeUsage: each identified session counts its last running total; Codex tokens add", () => {
   const summary = summarizeUsage(only([claude("s-1", 0.5), codex(10, 5), claude("s-1", 1.25), claude("s-2", 0.25), codex(20, 1)]));
   assert.deepEqual(summary, { claudeCalls: 3, claudeSessions: 2, unidentifiedCalls: 0, costUsd: 1.5, codexTurns: 2, inputTokens: 30, outputTokens: 6, ...noWaits });
+});
+
+// Issue #276: a Claude Code reviewer's sessions are summarized apart from Claude Code's own, and warned about alike.
+const reviewer = (session: string, totalCostUsd: number): UsageLine => ({ agent: "claudeReviewer", session, turns: 1, totalCostUsd });
+test("summarizeUsage: a Claude Code reviewer's sessions count apart from Claude Code's", () => {
+  const summary = summarizeUsage(only([claude("s-1", 1), reviewer("r-1", 0.5), reviewer("r-1", 0.75), reviewer("r-2", 0.25)]));
+  assert.equal(summary.claudeCalls, 1);
+  assert.equal(summary.costUsd, 1);
+  assert.deepEqual([summary.reviewerCalls, summary.reviewerSessions, summary.reviewerCostUsd], [3, 2, 1]);
+  assert.match(renderUsage(summary, "u"), /Claude Code reviewer: 3 calls in 2 sessions, total_cost_usd = 1\.00/);
+  assert.doesNotMatch(renderUsage(summarizeUsage(only([claude("s-1", 1)])), "u"), /reviewer/);
+});
+test("costWarningOf: a Claude Code reviewer's request is warned about by its own session", () => {
+  assert.equal(costWarningOf([claude("s-1", 1), reviewer("r-1", 2), reviewer("r-1", 9)], "r-1", 5), 7);
 });
 
 test("summarizeUsage: lines without a session id are their own sessions and are counted (Q8)", () => {

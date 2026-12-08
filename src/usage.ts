@@ -1,7 +1,7 @@
 // The usage summary as a pure fold over the lines of usage.jsonl (findings 9 and 27 of the functional design
 // review; decision Q8). The store reads the lines; program.ts renders the summary.
 
-import type { Agent } from "./agents.ts";
+import type { Agent, ClaudeAgent } from "./agents.ts";
 import type { LimitWaitBasis } from "./limitReset.ts";
 import type { LIMIT_WAIT_OUTCOMES } from "./schema.ts";
 import { durationText } from "./prompts.ts";
@@ -9,7 +9,7 @@ import type { ClaudeFailure } from "./transport.ts";
 
 /** One line of usage.jsonl, per agent. A Claude Code line's session is null when the SDK reported none. */
 export type UsageLine =
-  | Readonly<{ agent: "claude"; session: string | null; turns: number | null; totalCostUsd: number | null }>
+  | Readonly<{ agent: ClaudeAgent; session: string | null; turns: number | null; totalCostUsd: number | null }>
   | Readonly<{ agent: "codex"; thread: string | null; inputTokens: number; outputTokens: number }>;
 
 /**
@@ -68,6 +68,10 @@ export type UsageLines = Readonly<{
 
 export type UsageSummary = Readonly<{
   claudeCalls: number;
+  /** Issue #276: a Claude Code reviewer's calls, sessions and cost, apart from Claude Code's own. */
+  reviewerCalls: number;
+  reviewerSessions: number;
+  reviewerCostUsd: number;
   claudeSessions: number;
   /** Claude Code calls without a session id; each counts as its own session (Q8). */
   unidentifiedCalls: number;
@@ -84,15 +88,16 @@ export type UsageSummary = Readonly<{
 }>;
 
 /** The summary of the calls and the waits; the rate-limit notices count for nothing in it (issue #170). */
-export const summarizeUsage = ({ calls: lines, waits }: Pick<UsageLines, "calls" | "waits">): UsageSummary => {
-  const claude = lines.flatMap((l) => (l.agent === "claude" ? [l] : []));
-  const codex = lines.flatMap((l) => (l.agent === "codex" ? [l] : []));
-  // The Agent SDK's total is the running total of a session, so a session counts its last value;
-  // a call without a session id is its own session (Q8).
+type ClaudeLine = Extract<UsageLine, { agent: ClaudeAgent }>;
+/**
+ * The calls, sessions and cost of one Claude agent's lines. The Agent SDK's total is the running total of a session, so a
+ * session counts its last value; a call without a session id is its own session (Q8).
+ */
+const claudeTotals = (lines: readonly ClaudeLine[]): Readonly<{ calls: number; sessions: number; unidentifiedCalls: number; costUsd: number }> => {
   const lastOfSession = new Map<string, number>();
   let unidentifiedCost = 0;
   let unidentifiedCalls = 0;
-  for (const line of claude) {
+  for (const line of lines) {
     if (line.session === null) {
       unidentifiedCalls++;
       unidentifiedCost += line.totalCostUsd ?? 0;
@@ -100,12 +105,23 @@ export const summarizeUsage = ({ calls: lines, waits }: Pick<UsageLines, "calls"
       lastOfSession.set(line.session, line.totalCostUsd);
     }
   }
-  const sessions = new Set(claude.flatMap((l) => (l.session === null ? [] : [l.session])));
+  const sessions = new Set(lines.flatMap((l) => (l.session === null ? [] : [l.session])));
+  return { calls: lines.length, sessions: sessions.size, unidentifiedCalls, costUsd: [...lastOfSession.values()].reduce((sum, v) => sum + v, 0) + unidentifiedCost };
+};
+
+export const summarizeUsage = ({ calls: lines, waits }: Pick<UsageLines, "calls" | "waits">): UsageSummary => {
+  const of = (agent: ClaudeAgent): readonly ClaudeLine[] => lines.flatMap((l) => (l.agent === agent ? [l] : []));
+  const codex = lines.flatMap((l) => (l.agent === "codex" ? [l] : []));
+  const claude = claudeTotals(of("claude"));
+  const reviewer = claudeTotals(of("claudeReviewer"));
   return {
-    claudeCalls: claude.length,
-    claudeSessions: sessions.size,
-    unidentifiedCalls,
-    costUsd: [...lastOfSession.values()].reduce((sum, v) => sum + v, 0) + unidentifiedCost,
+    claudeCalls: claude.calls,
+    claudeSessions: claude.sessions,
+    unidentifiedCalls: claude.unidentifiedCalls,
+    costUsd: claude.costUsd,
+    reviewerCalls: reviewer.calls,
+    reviewerSessions: reviewer.sessions,
+    reviewerCostUsd: reviewer.costUsd,
     codexTurns: codex.length,
     inputTokens: codex.reduce((sum, l) => sum + l.inputTokens, 0),
     outputTokens: codex.reduce((sum, l) => sum + l.outputTokens, 0),
@@ -127,7 +143,7 @@ export type CallCost = Readonly<{ session: string | null; costUsd: number | null
 export const callCosts = (lines: readonly UsageLine[]): readonly CallCost[] =>
   lines.reduce<Readonly<{ last: ReadonlyMap<string, number>; costs: readonly CallCost[] }>>(
     ({ last, costs }, line) => {
-      if (line.agent !== "claude") return { last, costs };
+      if (line.agent === "codex") return { last, costs };
       const { session, totalCostUsd: total } = line;
       if (total === null) return { last, costs: [...costs, { session, costUsd: null }] };
       if (session === null) return { last, costs: [...costs, { session, costUsd: total }] };
@@ -150,5 +166,5 @@ export const renderUsage = (s: UsageSummary, details: string): string => {
   const unidentified = s.unidentifiedCalls > 0 ? `, ${s.unidentifiedCalls} calls without a session id` : "";
   const waited =
     s.limitWaits === 0 ? "" : ` Waited for Claude Code's usage limits: ${s.limitWaits} ${s.limitWaits === 1 ? "time" : "times"}, ${durationText(s.waitedMs)} in all${s.lastInterrupted ? " (the last interrupted)" : ""}.`;
-  return `Claude Code: ${s.claudeCalls} calls in ${s.claudeSessions} sessions${unidentified}, total_cost_usd = ${s.costUsd.toFixed(2)} (the sessions' last reported running totals, an estimate by the client). Codex: ${s.codexTurns} turns, ${s.inputTokens} input tokens, ${s.outputTokens} output tokens. Details: ${details}${waited}`;
+  return `Claude Code: ${s.claudeCalls} calls in ${s.claudeSessions} sessions${unidentified}, total_cost_usd = ${s.costUsd.toFixed(2)} (the sessions' last reported running totals, an estimate by the client). ${s.reviewerCalls === 0 ? "" : `Claude Code reviewer: ${s.reviewerCalls} calls in ${s.reviewerSessions} sessions, total_cost_usd = ${s.reviewerCostUsd.toFixed(2)}. `}Codex: ${s.codexTurns} turns, ${s.inputTokens} input tokens, ${s.outputTokens} output tokens. Details: ${details}${waited}`;
 };

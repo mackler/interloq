@@ -1844,7 +1844,7 @@ export function planInvalidText(problems: PlanProblems): string {
  * An agent's model as the run names it (the dashboard's model lines): Claude Code's as its init message reports it,
  * Codex's as configured, null being the Codex login's default.
  */
-export type NamedModel = Readonly<{ agent: "claude"; name: string }> | Readonly<{ agent: "codex"; name: string | null }>;
+export type NamedModel = Readonly<{ agent: "claude" | "claudeReviewer"; name: string }> | Readonly<{ agent: "codex"; name: string | null }>;
 
 /** The line that names an agent's model, the text the run said before the dashboard showed it in a place of its own. */
 export function modelLine(model: NamedModel): string {
@@ -1853,6 +1853,8 @@ export function modelLine(model: NamedModel): string {
       return `Claude Code model: ${model.name}`;
     case "codex":
       return `Codex model: ${model.name ?? "the default of the Codex login"}`;
+    case "claudeReviewer":
+      return `Claude Code reviewer model: ${model.name}`;
   }
 }
 
