@@ -46,7 +46,7 @@ const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Eff
                     if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(e);
                     return yield* Effect.fail(new ReviewSessionTooLong({ session: (yield* planner.sessionId) ?? "", message: e.message }));
                   default:
-                    // A failure of Interloq's own during the call (a record that could not be written): the turn failed.
+                    // Any other failure of Interloq's own during the call (a record's failures are handled above): the turn failed.
                     return yield* Effect.fail(new ClaudeCallFailed({ message: describe(e) }));
                 }
               }),

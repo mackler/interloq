@@ -7,7 +7,8 @@ import { Effect, Exit, Layer, Schema } from "effect";
 import { makeClaudeReviewerSessions } from "../src/claudeReviewer.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
-import { RunConfig, RunKind, Sdk, Store, Ui } from "../src/services.ts";
+import { RunConfig, RunKind, Sdk, Store, type StoreShape, Ui } from "../src/services.ts";
+import { FileSystemError } from "../src/errors.ts";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { FakeSdk, failure, init, limitError, limitResult, messages, type Script, successWithUsage } from "./fakeSdk.ts";
@@ -18,9 +19,10 @@ const USAGE = { input_tokens: 5, cache_read_input_tokens: 100, cache_creation_in
 const reviewed = (sessionId: string, issues: unknown[] = []): Script => messages(init(sessionId, "claude-sonnet-5-5"), successWithUsage({ issues }, USAGE));
 const tooLong = (sessionId: string): Script => messages(init(sessionId), { type: "result", subtype: "success", is_error: true, result: "Prompt is too long", total_cost_usd: 0, num_turns: 1 } as never);
 
-const sessions = async (scripts: Script[]) => {
-  const store = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
-  await Effect.runPromise(store.init("task"));
+const sessions = async (scripts: Script[], storeOverride: Partial<StoreShape> = {}) => {
+  const made = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
+  await Effect.runPromise(made.init("task"));
+  const store = { ...made, ...storeOverride };
   const ui = new ScriptedUi([]);
   const sdk = new FakeSdk(scripts, []);
   const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Ui, ui), Layer.succeed(Sdk, sdk), Layer.succeed(RunConfig, { ...S.defaultConfig, claudeModel: "claude-opus-5-5" }), Layer.succeed(RunKind, { mode: "implementation" }));
@@ -112,4 +114,13 @@ test("a transport fault of the reviewer's request is TransportFault with the age
   const e = await failureOf((await Effect.runPromise(start)).review("a", S.Review));
   assert.equal(e._tag, "TransportFault");
   assert.equal((e as unknown as { agent: string }).agent, "claudeReviewer");
+});
+
+// W2-R4-S4-1: a record that could not be written during the reviewer's turn keeps its own typed error.
+test("a usage line that cannot be written fails the turn with that FileSystemError, not ClaudeCallFailed", async () => {
+  const refused = new FileSystemError({ operation: "write", path: "usage.jsonl", message: "disk full" });
+  const { start } = await sessions([reviewed("r-1")], { recordUsage: () => Effect.fail(refused) });
+  const e = await failureOf((await Effect.runPromise(start)).review("a", S.Review));
+  assert.equal(e._tag, "FileSystemError");
+  assert.deepEqual(e, refused);
 });
