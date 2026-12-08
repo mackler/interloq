@@ -12,7 +12,8 @@ import { ClaudeCallFailed, ClaudeSessionTooLong, limitRefusedBy, ProcessEnded, t
 import { type ClaudeFailure, classifyClaude, errorCode, networkCodeOf, type ProcessEnd, processEndOf } from "./transport.ts";
 import { withTransportRetry } from "./retry.ts";
 import { costWarningOf } from "./usage.ts";
-import type { ExecCallOutcome } from "./schema.ts";
+import type { ExecCallOutcome, ReviewerEffort } from "./schema.ts";
+import type { ClaudeAgent } from "./agents.ts";
 import { failureLineOf, secretsOf } from "./callFailureRecord.ts";
 import { askOffering, byLine, numberedOptions, permissionDraft, programContext, type QuestionDraft } from "./offer.ts";
 import { plainPieces } from "./pieces.ts";
@@ -37,20 +38,20 @@ type CallbackError = RunError;
  * limit (issues #68 and #170), ClaudeSessionTooLong for a session too long to accept (issue #122), ClaudeCallFailed
  * otherwise. Exported so that the scripted planner of test/helpers.ts fails a call by the same mapping (issue #170).
  */
-export const callFailure = (message: string, failure: ClaudeFailure | null): ClaudeCallFailed | ClaudeSessionTooLong | TransportFault | UsageLimited => {
+export const callFailure = (message: string, failure: ClaudeFailure | null, agent: ClaudeAgent = "claude"): ClaudeCallFailed | ClaudeSessionTooLong | TransportFault | UsageLimited => {
   // Issue #157 (P1-R1-1): classified without the process ending, so a planning or context call keeps the
   // classification it had before; only an execution call's attempt classifies with it.
   const kind = classifyClaude(failure === null ? null : { ...failure, processEnd: null });
   switch (kind.kind) {
     case "transport":
       return new TransportFault({
-        agent: "claude",
+        agent,
         message,
         status: failure?.apiStatus ?? null,
         networkCode: networkCodeOf(failure?.streamCode ?? null, [message, failure?.resultText ?? "", failure?.retrySeen?.error ?? ""]),
       });
     case "limited":
-      return limitRefusedBy("claude", message, kind);
+      return limitRefusedBy(agent, message, kind);
     case "contextTooLong":
       return new ClaudeSessionTooLong({ message });
     case "permanent":
@@ -120,12 +121,19 @@ const inPlacePermission: CanUseTool = async () => deny(IN_PLACE_REASON);
 export const claudeEnv = (inherited: Readonly<Record<string, string | undefined>>, ceilingMs: number): Record<string, string | undefined> => ({ ...inherited, BASH_MAX_TIMEOUT_MS: String(ceilingMs) });
 
 /** What the adapter takes beside its services: the bound of one wait for background commands (issue #154), shorter in tests. */
-export type ClaudePlannerOptions = Readonly<{ backgroundBoundMs: number }>;
+/**
+ * Issue #276: `agent`, the agent the planner's calls are named by (a Claude Code reviewer's are `claudeReviewer`);
+ * `model`, the model passed in place of the configured `claudeModel`; `effort`, the Agent SDK's reasoning effort, none by default.
+ */
+export type ClaudePlannerOptions = Readonly<{ backgroundBoundMs: number; agent?: ClaudeAgent; model?: string | null; effort?: ReviewerEffort | null }>;
 export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Effect.Effect<PlannerShape, never, Sdk | Ui | Store | RunConfig> => Effect.gen(function* () {
   const sdk = yield* Sdk;
   const ui = yield* Ui;
   const store = yield* Store;
   const config = yield* RunConfig;
+  const agent: ClaudeAgent = plannerOptions.agent ?? "claude";
+  const model = plannerOptions.model ?? config.claudeModel;
+  const effort = plannerOptions.effort ?? null;
   /** The model Claude Code last announced for the session; the announcement is repeated only when it changes. */
   const announcedModel = yield* Ref.make<string | null>(null);
   const callCount = yield* Ref.make(0);
@@ -343,8 +351,8 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
    */
   const call = (session: Ref.Ref<string | null>, prompt: string, purpose: PlanningPurpose | typeof EXECUTION_PURPOSE, show: "none" | "tools" | "text", options: Options, permission: (inCallback: InCallback) => CanUseTool, callbacks: (inCallback: InCallback, ended: AbortSignal) => Options = () => ({}), observe: (message: SDKMessage) => Effect.Effect<void> = () => Effect.void): Effect.Effect<CallOutcome, CallbackError> =>
     // Issue #184 (S13): the call's id, numbered by the planner's counter shared by its fresh sessions, on its start and end.
-    Ref.updateAndGet(callCount, (n) => n + 1).pipe(Effect.map((n) => `claude-${n}`), Effect.flatMap((callId) => Effect.gen(function* () {
-      yield* ui.notify({ _tag: "AgentCallStarted", agent: "claude", purpose, callId });
+    Ref.updateAndGet(callCount, (n) => n + 1).pipe(Effect.map((n) => `${agent}-${n}`), Effect.flatMap((callId) => Effect.gen(function* () {
+      yield* ui.notify({ _tag: "AgentCallStarted", agent, purpose, callId });
       const controller = new AbortController();
       const callbackFailure = yield* Deferred.make<never, CallbackError>();
       const inCallback: InCallback = (effect, fallback) =>
@@ -362,7 +370,8 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
       const full: Options = { ...options, ...callbacks(inCallback, controller.signal), cwd: store.project, abortController: controller, canUseTool: permission(inCallback) };
       const resumed = yield* Ref.get(session);
       if (resumed !== null) full.resume = resumed;
-      if (config.claudeModel !== null) full.model = config.claudeModel;
+      if (model !== null) full.model = model;
+      if (effort !== null) full.effort = effort;
       full.env = claudeEnv(sdk.inheritedEnv, prompts.COMMAND_CEILING_MS);
 
       const failed = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -375,7 +384,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
         return message === null
           ? Effect.succeed(outcome)
           : Ref.get(session).pipe(
-              Effect.flatMap((id) => store.recordCallFailure(failureLineOf({ session: id, purpose, callId, message, failure: outcome.failure }, secrets))),
+              Effect.flatMap((id) => store.recordCallFailure(failureLineOf({ agent, session: id, purpose, callId, message, failure: outcome.failure }, secrets))),
               Effect.as(outcome),
             );
       };
@@ -435,7 +444,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           if (message.type === "system" && message.subtype === "init") {
             yield* Ref.set(session, message.session_id);
             if ((yield* Ref.get(announcedModel)) !== message.model) {
-              yield* ui.notify({ _tag: "ModelNamed", model: { agent: "claude", name: message.model } });
+              yield* ui.notify({ _tag: "ModelNamed", model: { agent, name: message.model } });
               yield* Ref.set(announcedModel, message.model);
             }
           } else if (message.type === "assistant") {
@@ -443,20 +452,20 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
               if (show === "text" && block.type === "text" && block.text.trim() !== "") yield* ui.notify({ _tag: "ClaudeSaid", text: block.text.trim(), running });
               if (block.type === "tool_use" && block.name !== "StructuredOutput") {
                 const target = toolTarget(block.input);
-                yield* ui.notify({ _tag: "ToolUsed", agent: "claude", tool: block.name, target, callId });
+                yield* ui.notify({ _tag: "ToolUsed", agent, tool: block.name, target, callId });
                 if (show === "tools") yield* ui.say(`  [claude: ${block.name} ${target}]`);
               }
             }
           } else if (message.type === "rate_limit_event") {
             // Issue #170 (requirement Q3): every notice of every request, kept whole, so that a later refusal shows
             // which notices arrived.
-            yield* store.recordRateLimit({ session: yield* Ref.get(session), info: message.rate_limit_info });
+            yield* store.recordRateLimit({ agent, session: yield* Ref.get(session), info: message.rate_limit_info });
           } else if (message.type === "system" && message.subtype === "api_retry") {
             // Issue #26: the SDK's own retry of a failed request, invisible until now.
-            yield* ui.notify({ _tag: "AgentReconnecting", agent: "claude", by: "sdk", attempt: message.attempt, of: message.max_retries, delayMs: message.retry_delay_ms, detail: prompts.apiRetryDetail(message.error_status, message.error), callId });
+            yield* ui.notify({ _tag: "AgentReconnecting", agent, by: "sdk", attempt: message.attempt, of: message.max_retries, delayMs: message.retry_delay_ms, detail: prompts.apiRetryDetail(message.error_status, message.error), callId });
           } else if (message.type === "result") {
             const id = yield* Ref.get(session);
-            yield* store.recordUsage({ agent: "claude", session: id, turns: message.num_turns, totalCostUsd: message.total_cost_usd });
+            yield* store.recordUsage({ agent, session: id, turns: message.num_turns, totalCostUsd: message.total_cost_usd });
             // Issue #122: a request whose cost is more than the amount set is warned about, as the records attribute it.
             const cost = costWarningOf((yield* store.usageLines()).calls, id, config.costWarningUsd);
             if (cost !== null) {
@@ -481,7 +490,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
       return yield* recorded(reduceMessages(seen, streamError, streamCode, processEnd));
     }).pipe(
       // Every exit ends the activity: a call error, a typed failure and an interruption are ok: false.
-      Effect.onExit((exit) => ui.notify({ _tag: "AgentCallEnded", agent: "claude", ok: Exit.isSuccess(exit) && exit.value.error === null, callId })),
+      Effect.onExit((exit) => ui.notify({ _tag: "AgentCallEnded", agent, ok: Exit.isSuccess(exit) && exit.value.error === null, callId })),
     )));
 
   /**
@@ -573,8 +582,8 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           { permissionMode: guards.permissionMode, outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) }, hooks: { PreToolUse: guards.hooks } },
           guards.permission,
         );
-        if (outcome.error !== null) return yield* Effect.fail(callFailure(outcome.error, outcome.failure));
-        return { output: outcome.structured, costUsd: outcome.costUsd };
+        if (outcome.error !== null) return yield* Effect.fail(callFailure(outcome.error, outcome.failure, agent));
+        return { output: outcome.structured, costUsd: outcome.costUsd, inputTokens: outcome.inputTokens };
       }),
     executing: (prompt, reporter) =>
       Effect.gen(function* () {

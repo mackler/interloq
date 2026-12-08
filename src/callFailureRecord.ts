@@ -2,6 +2,7 @@
 // value of a credential-named variable of the environment redacted, so that the line contains no credential whatever
 // text the Agent SDK puts in a failure (a process ending's stderr tail, an error result).
 
+import type { ClaudeAgent } from "./agents.ts";
 import type { ClaudeCallFailedUsage } from "./schema.ts";
 import type { ClaudeFailure, Rejection } from "./transport.ts";
 import type { CallFailure, ClaudePurpose } from "./usage.ts";
@@ -42,6 +43,7 @@ const coveredBy = (text: string, secrets: readonly string[]): readonly boolean[]
 };
 
 export type FailureInput = Readonly<{
+  agent: ClaudeAgent;
   session: string | null;
   purpose: ClaudePurpose;
   callId: string;
@@ -55,6 +57,7 @@ export const failureLineOf = (input: FailureInput, secrets: readonly string[]): 
   const rn = (text: string | null): string | null => (text === null ? null : r(text));
   const f = input.failure;
   return {
+    agent: input.agent,
     session: input.session,
     purpose: input.purpose,
     callId: input.callId,
@@ -77,10 +80,11 @@ export const failureLineOf = (input: FailureInput, secrets: readonly string[]): 
 };
 
 /** The fields of a claude_call_failed line of usage.jsonl that a CallFailure gives (all but the version, kind, agent and time). */
-export type CallFailedFields = Omit<ClaudeCallFailedUsage, "version" | "kind" | "agent" | "time">;
+export type CallFailedFields = Omit<ClaudeCallFailedUsage, "version" | "kind" | "time">;
 
 /** A CallFailure as the fields of its line, the reset of a rejection as an ISO instant. */
-export const callFailedFields = ({ session, purpose, callId, message, failure: f }: CallFailure): CallFailedFields => ({
+export const callFailedFields = ({ agent, session, purpose, callId, message, failure: f }: CallFailure): CallFailedFields => ({
+  agent,
   session,
   purpose,
   call_id: callId,
@@ -104,6 +108,7 @@ export const callFailedFields = ({ session, purpose, callId, message, failure: f
 
 /** A claude_call_failed line read back as the CallFailure it was written from. */
 export const callFailureOf = (r: CallFailedFields): CallFailure => ({
+  agent: r.agent,
   session: r.session,
   purpose: r.purpose,
   callId: r.call_id,

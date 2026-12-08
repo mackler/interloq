@@ -699,7 +699,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
               ? [{ agent: r.agent, limitType: r.limit_type, basis: r.basis, fromMs: Date.parse(r.from), untilMs: Date.parse(r.until), endedMs: Date.parse(r.ended), outcome: r.outcome }]
               : [],
           );
-          const notices = records.flatMap((r): RateLimitNotice[] => ("kind" in r && r.kind === "rate_limit_event" ? [{ session: r.session, info: r.rate_limit_info }] : []));
+          const notices = records.flatMap((r): RateLimitNotice[] => ("kind" in r && r.kind === "rate_limit_event" ? [{ agent: r.agent, session: r.session, info: r.rate_limit_info }] : []));
           const calls = records.flatMap((r): UsageLine[] =>
             "kind" in r
               ? []
@@ -734,13 +734,13 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       /** A rate-limit notice of a Claude Code request, its info whole (issue #170). */
       recordRateLimit: (notice) =>
         Effect.gen(function* () {
-          const record: UsageRecord = { version: VERSION, kind: "rate_limit_event", agent: "claude", time: yield* now, session: notice.session, rate_limit_info: notice.info };
+          const record: UsageRecord = { version: VERSION, kind: "rate_limit_event", agent: notice.agent, time: yield* now, session: notice.session, rate_limit_info: notice.info };
           yield* append(usageFile, (yield* serialize(usageFile, record)) + "\n");
         }),
       /** A failed Claude Code request's facts (issue #192). */
       recordCallFailure: (failure) =>
         Effect.gen(function* () {
-          const record: UsageRecord = { version: VERSION, kind: "claude_call_failed", agent: "claude", time: yield* now, ...callFailedFields(failure) };
+          const record: UsageRecord = { version: VERSION, kind: "claude_call_failed", time: yield* now, ...callFailedFields(failure) };
           yield* append(usageFile, (yield* serialize(usageFile, record)) + "\n");
         }),
       fileHash: (subject) =>

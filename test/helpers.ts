@@ -499,7 +499,7 @@ export class ScriptedPlanner implements PlannerShape {
     root.history.set(this.session, [...(root.history.get(this.session) ?? []), prompt]);
   }
   /** Returns the scripted output as it is: the caller decodes it, as with the real agent. */
-  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability: PlanningCapability = "records"): Effect.Effect<{ output: unknown; costUsd: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability: PlanningCapability = "records"): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
     // S17: the explanations of the terms (their writing, their responses, their repairs) have their own script, and
     // without one no question needs a term.
     if (schema === S.TermsWrite || schema === S.TermsResponse) {
@@ -512,7 +512,7 @@ export class ScriptedPlanner implements PlannerShape {
         const callId = `scripted-${++root.callCount}`;
         const notify = (e: UiEvent) => (root.ui === null ? Effect.void : root.ui.notify(e));
         return notify({ _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId }).pipe(
-          Effect.andThen(this.gated(step ?? {}, Effect.succeed({ output: step === undefined ? { entries: [] } : withCorrectionPassages(step.output), costUsd: 0.01 }))),
+          Effect.andThen(this.gated(step ?? {}, Effect.succeed({ output: step === undefined ? { entries: [] } : withCorrectionPassages(step.output), costUsd: 0.01, inputTokens: null }))),
           Effect.onExit((exit) => notify({ _tag: "AgentCallEnded", agent: "claude", ok: Exit.isSuccess(exit), callId })),
         );
       });
@@ -537,7 +537,7 @@ export class ScriptedPlanner implements PlannerShape {
       });
     }
     if (purpose === "context") {
-      return Effect.suspend((): Effect.Effect<{ output: unknown; costUsd: number | null }, TransportFault | ClaudeSessionTooLong> => {
+      return Effect.suspend((): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | ClaudeSessionTooLong> => {
         this.sent(prompt);
         this.contextPrompts.push(prompt);
         this.contextCapabilities.push(capability);
@@ -546,7 +546,7 @@ export class ScriptedPlanner implements PlannerShape {
         if (step?.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
         if (step?.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong }));
         if (step?.touchProject) fs.appendFileSync(path.join(this.state.project, "a.txt"), "changed\n");
-        return Effect.succeed({ output: step === undefined ? scriptedContextReply(prompt) : typeof step.output === "function" ? (step.output as (p: string) => unknown)(prompt) : step.output, costUsd: 0.01 });
+        return Effect.succeed({ output: step === undefined ? scriptedContextReply(prompt) : typeof step.output === "function" ? (step.output as (p: string) => unknown)(prompt) : step.output, costUsd: 0.01, inputTokens: null });
       });
     }
     return Effect.suspend(() => {
@@ -568,7 +568,7 @@ export class ScriptedPlanner implements PlannerShape {
     });
   }
   /** The outcome of a scripted planning step once its gate opened: its writes, then its failure or its output. */
-  private planned(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  private planned(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
     {
       if (step.touchProject) fs.appendFileSync(path.join(this.state.project, "a.txt"), "changed\n");
       const records = this.state.records();
@@ -587,7 +587,7 @@ export class ScriptedPlanner implements PlannerShape {
       if (step.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong }));
       if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
       if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
-      return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1 });
+      return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1, inputTokens: null });
     }
   }
   /** Issue #184: the scripted replies of the first clarification, apart from `steps`, and the prompts they answered. */
@@ -604,7 +604,7 @@ export class ScriptedPlanner implements PlannerShape {
     return Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void))).pipe(Effect.andThen(then));
   }
   /** The outcome of a scripted step of the clarification: its failure, or its output. */
-  private outcome(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  private outcome(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
     step.onCall?.();
     if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
     if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
@@ -612,7 +612,7 @@ export class ScriptedPlanner implements PlannerShape {
     if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
     if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
     if (step.usage) this.recordUsage();
-    return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1 });
+    return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1, inputTokens: null });
   }
   /** The text of the last plan scripted, which a reply without `plan` returns unchanged (issue #6, F1). */
   private lastPlan: string | null = null;

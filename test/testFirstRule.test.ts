@@ -98,7 +98,7 @@ test("issue #228: the sentence names the schema's fields, and the execution prom
 
 test("issue #228: the report's record is kept on the report path and the stop path", () => {
   assert.deepEqual(execReport(rawReport([record]))?.test_first, [record]);
-  const complete = { sessionId: "s", costUsd: 1, structured: rawReport([record]), resultText: "", error: null, partial: false, failure: null };
+  const complete = { sessionId: "s", costUsd: 1, inputTokens: null, structured: rawReport([record]), resultText: "", error: null, partial: false, failure: null };
   assert.deepEqual(interpretExecution(complete, null).testFirst, [record]);
   assert.deepEqual(interpretExecution(complete, { question: "q?", input: "a" }).testFirst, [record]);
 });

@@ -81,7 +81,7 @@ const failure: fc.Arbitrary<ClaudeFailure> = fc.record({
   resultText: nullable(fc.string()),
   processEnd: nullable(fc.oneof(fc.record({ kind: fc.constant("signal" as const), signal: fc.string() }), fc.record({ kind: fc.constant("exit" as const), code: fc.integer() }))),
 });
-const input = fc.record({ session: nullable(fc.string()), purpose: fc.constantFrom("planning" as const, "clarification" as const, "context" as const, "execution" as const), callId: fc.string(), message: fc.string(), failure });
+const input = fc.record({ agent: fc.constantFrom("claude" as const, "claudeReviewer" as const), session: nullable(fc.string()), purpose: fc.constantFrom("planning" as const, "clarification" as const, "context" as const, "review" as const, "execution" as const), callId: fc.string(), message: fc.string(), failure });
 const r = (t: string | null, secrets: readonly string[]) => (t === null ? null : redact(t, secrets));
 
 test("property: every string fact of the line is redact of the input's fact", () => {
@@ -142,7 +142,7 @@ test("secretsOf picks the credential-named variables that are not blank", () => 
 });
 
 test("a request with no facts kept has a null failure", () => {
-  const line = failureLineOf({ session: null, purpose: "planning", callId: "claude-1", message: "boom tok", failure: null }, ["tok"]);
+  const line = failureLineOf({ agent: "claude" as const, session: null, purpose: "planning", callId: "claude-1", message: "boom tok", failure: null }, ["tok"]);
   assert.equal(line.failure, null);
   assert.equal(line.message, "boom [redacted]");
 });

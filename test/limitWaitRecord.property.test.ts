@@ -60,7 +60,7 @@ test("property: claude_call_failed lines between call lines change neither the s
       const calls = [1, 2, 3].map((n) => ({ agent: "claude" as const, session: "s", turns: 1, totalCostUsd: n }));
       for (const [i, call] of calls.entries()) {
         for (const [at, status] of failures) {
-          if (at === i) await Effect.runPromise(s.recordCallFailure({ session: "s", purpose: "planning", callId: `claude-${i}`, message: "failed", failure: status === null ? null : { streamCode: null, apiStatus: status, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null } }));
+          if (at === i) await Effect.runPromise(s.recordCallFailure({ agent: "claude", session: "s", purpose: "planning", callId: `claude-${i}`, message: "failed", failure: status === null ? null : { streamCode: null, apiStatus: status, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null } }));
         }
         await Effect.runPromise(s.recordUsage(call));
       }

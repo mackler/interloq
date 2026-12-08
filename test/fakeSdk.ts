@@ -16,6 +16,9 @@ export const init = (sessionId = "session-1", model = "claude-fake"): SDKMessage
 
 export const success = (structured: unknown, text = "", costUsd: number | null = 0.25, turns = 3): SDKMessage =>
   ({ type: "result", subtype: "success", structured_output: structured, result: text, total_cost_usd: costUsd, num_turns: turns }) as unknown as SDKMessage;
+/** Issue #276: a successful result carrying the request's usage, its input with its cached input. */
+export const successWithUsage = (structured: unknown, usage: Readonly<{ input_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }>): SDKMessage =>
+  ({ type: "result", subtype: "success", structured_output: structured, result: "", total_cost_usd: 0.25, num_turns: 1, usage: { ...usage, output_tokens: 7 } }) as unknown as SDKMessage;
 
 export const failure = (subtype = "error_during_execution", costUsd: number | null = 0.1): SDKMessage =>
   ({ type: "result", subtype, total_cost_usd: costUsd, num_turns: 1 }) as unknown as SDKMessage;

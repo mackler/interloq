@@ -106,7 +106,7 @@ test("the report's counts are kept, and a negative count becomes null on the rep
   const negative = { ...counted, counts: { passed: 4, failed: -1, skipped: 0 } };
   assert.deepEqual(execReport(report([counted, build]))?.checks, [counted, build]);
   assert.deepEqual(execReport(report([negative]))?.checks, [{ ...negative, counts: null }]);
-  const complete = { sessionId: "s", costUsd: 1, structured: report([negative]), resultText: "", error: null, partial: false, failure: null };
+  const complete = { sessionId: "s", costUsd: 1, inputTokens: null, structured: report([negative]), resultText: "", error: null, partial: false, failure: null };
   assert.deepEqual(interpretExecution(complete, null).checks, [{ ...negative, counts: null }]);
   assert.deepEqual(interpretExecution(complete, { question: "q?", input: "a" }).checks, [{ ...negative, counts: null }]);
 });

@@ -35,10 +35,10 @@ export type LimitWait = LimitWaitBegan & Readonly<{ endedMs: number; outcome: (t
  * One rate-limit notice of a Claude Code request (issue #170, requirement Q3): the session it arrived in, and the SDK's
  * rate_limit_info as the SDK gave it, whole, so that a field a later SDK adds is kept too.
  */
-export type RateLimitNotice = Readonly<{ session: string | null; info: Readonly<Record<string, unknown>> }>;
+export type RateLimitNotice = Readonly<{ agent: ClaudeAgent; session: string | null; info: Readonly<Record<string, unknown>> }>;
 
 /** The purpose of a Claude Code request: a planning purpose of src/services.ts, or an execution call. */
-export type ClaudePurpose = "planning" | "clarification" | "context" | "execution";
+export type ClaudePurpose = "planning" | "clarification" | "context" | "review" | "execution";
 
 /**
  * One failed Claude Code request (issue #192, requirements Q1), as the program writes it and reads it back: the session
@@ -46,6 +46,8 @@ export type ClaudePurpose = "planning" | "clarification" | "context" | "executio
  * kept none. Every text is already redacted (failureLineOf of src/callFailureRecord.ts).
  */
 export type CallFailure = Readonly<{
+  /** Issue #276: the Claude agent whose request failed. */
+  agent: ClaudeAgent;
   session: string | null;
   purpose: ClaudePurpose;
   callId: string;

@@ -77,7 +77,7 @@ test("summarizeUsage: an elapsed wait counts and sums like a lifted one", () => 
 // Issue #170: the rate-limit notices change no count, cost or wait.
 test("summarizeUsage, callCosts and costWarningOf ignore the rate-limit notices", () => {
   const calls: UsageLine[] = [{ agent: "claude", session: "s", turns: 2, totalCostUsd: 1 }, { agent: "claude", session: "s", turns: 1, totalCostUsd: 9 }];
-  const notices = [{ session: "s", info: { status: "rejected", resetsAt: 5 } }, { session: null, info: { status: "allowed" } }];
+  const notices = [{ agent: "claude" as const, session: "s", info: { status: "rejected", resetsAt: 5 } }, { agent: "claude" as const, session: null, info: { status: "allowed" } }];
   const lines: UsageLines = { calls, waits: [], notices, began: [], failures: [] };
   assert.deepEqual(summarizeUsage(lines), summarizeUsage({ calls, waits: [] }));
 });

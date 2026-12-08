@@ -974,7 +974,7 @@ export const RateLimitNoticeUsage = Schema.Struct({
   rate_limit_info: Schema.Record(Schema.String, Schema.Unknown),
 });
 /** The purposes of a Claude Code request, as src/services.ts names them (PlanningPurpose and EXECUTION_PURPOSE). */
-export const CLAUDE_PURPOSES = ["planning", "clarification", "context", "execution"] as const;
+export const CLAUDE_PURPOSES = ["planning", "clarification", "context", "review", "execution"] as const;
 /**
  * One failed Claude Code request (issue #192, requirements Q1): the facts the adapter kept of the failure
  * (ClaudeFailure of src/transport.ts), each an explicit nullable field, with the session, the purpose and the call's

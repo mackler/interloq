@@ -4184,8 +4184,8 @@ export function agentUnreachableText(agent: Agent, attempts: number, lastFault: 
 }
 
 /** What a retried planning call is, as the exhaustion pause names it. */
-export function transportWhat(purpose: "planning" | "clarification" | "context"): string {
-  return purpose === "clarification" ? "a clarification turn" : purpose === "context" ? "the explanation of a question" : "a planning call";
+export function transportWhat(purpose: "planning" | "clarification" | "context" | "review"): string {
+  return purpose === "clarification" ? "a clarification turn" : purpose === "context" ? "the explanation of a question" : purpose === "review" ? "a review turn" : "a planning call";
 }
 /** What a retried Codex turn is, as the exhaustion pause names it: its pass, check or review (work review 4 of issue #216). */
 export function transportReviewWhat(heading: string, pass: PassNoun): string {

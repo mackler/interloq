@@ -4133,3 +4133,14 @@ describe("issue #264: overlapping waits for a usage limit", () => {
     );
   });
 });
+
+// Issue #276: the Claude Code reviewer's calls are numbered apart from Claude Code's, so two overlapping calls end alone.
+describe("the Claude Code reviewer's calls (issue #276)", () => {
+  const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
+  test("claude-1 and claudeReviewer-1 overlap and end independently", () => {
+    const start = (agent: "claude" | "claudeReviewer", callId: string) => notified({ _tag: "AgentCallStarted", agent, purpose: agent === "claude" ? "planning" : "review", callId });
+    const end = (agent: "claude" | "claudeReviewer", callId: string) => notified({ _tag: "AgentCallEnded", agent, ok: true, callId });
+    for (const s of both([started, start("claude", "claude-1"), start("claudeReviewer", "claudeReviewer-1"), end("claude", "claude-1")]))
+      expect(runOf(s, "implementation")?.calls.map((c) => c.callId)).toEqual(["claudeReviewer-1"]);
+  });
+});

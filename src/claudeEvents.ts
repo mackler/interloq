@@ -22,6 +22,8 @@ export type Stop = Readonly<{ question: string; input: string }>;
 export type CallOutcome = Readonly<{
   sessionId: string | null;
   costUsd: number | null;
+  /** Issue #276: the result's input tokens with its cached input, null where the result carries no usage. */
+  inputTokens: number | null;
   structured: unknown;
   resultText: string;
   error: string | null;
@@ -86,7 +88,7 @@ type Fold = Readonly<{ out: CallOutcome; facts: ClaudeFailure }>;
  * seen after the last sign of progress (issue #26), and the latest usage-limit rejection after it (issue #68).
  */
 export const reduceMessages = (messages: readonly SDKMessage[], streamError: string | null = null, streamCode: string | null = null, processEnd: ProcessEnd | null = null): CallOutcome => {
-  const start: Fold = { out: { sessionId: null, costUsd: null, structured: null, resultText: "", error: noResult, partial: true, failure: null }, facts: noFacts };
+  const start: Fold = { out: { sessionId: null, costUsd: null, inputTokens: null, structured: null, resultText: "", error: noResult, partial: true, failure: null }, facts: noFacts };
   const folded = messages.reduce<Fold>(({ out, facts }, message) => {
     if (message.type === "system" && message.subtype === "init") return { out: { ...out, sessionId: message.session_id }, facts };
     if (message.type === "system" && message.subtype === "api_retry") return { out, facts: { ...facts, retrySeen: { status: message.error_status, error: message.error } } };
@@ -101,7 +103,7 @@ export const reduceMessages = (messages: readonly SDKMessage[], streamError: str
       const error = message.result === "" ? "api error" : message.result;
       return { out: { ...out, costUsd: message.total_cost_usd, structured: null, resultText: message.result, error, partial: false }, facts: { ...terminal, apiStatus: message.api_error_status ?? null, resultText: message.result } };
     }
-    return { out: { ...out, costUsd: message.total_cost_usd, structured: message.structured_output, resultText: message.result, error: null, partial: false }, facts: terminal };
+    return { out: { ...out, costUsd: message.total_cost_usd, inputTokens: inputTokensOf(message), structured: message.structured_output, resultText: message.result, error: null, partial: false }, facts: terminal };
   }, start);
   const out = streamError === null ? folded.out : { ...folded.out, error: streamError };
   return { ...out, failure: out.error === null ? null : { ...folded.facts, streamCode: streamError === null ? null : streamCode, processEnd: streamError === null ? null : processEnd } };
@@ -111,6 +113,14 @@ const decodeExecReport = Schema.decodeUnknownResult(S.ExecReport);
 /** Issue #186: why a not_refined report with nothing in 'missing' is treated as no report. */
 export const NOT_REFINED_BLANK_REASON = "the status report is 'not_refined' with nothing in 'missing'";
 /** The status report of an execution call, or null if there is none or it does not match its schema. */
+/** Issue #276: a result's input tokens with its cached input, the figure that corresponds to Codex's input_tokens; null without usage. */
+const inputTokensOf = (message: { usage?: unknown }): number | null => {
+  const usage = message.usage as Readonly<{ input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown }> | undefined;
+  if (usage === undefined || usage === null || typeof usage.input_tokens !== "number") return null;
+  const n = (v: unknown): number => (typeof v === "number" ? v : 0);
+  return usage.input_tokens + n(usage.cache_read_input_tokens) + n(usage.cache_creation_input_tokens);
+};
+
 export const execReport = (structured: unknown): ExecReport | null => {
   const decoded = decodeExecReport(structured);
   // Issue #39: the checks normalized here, so a recorded stop's outcome and a report's both carry them so.

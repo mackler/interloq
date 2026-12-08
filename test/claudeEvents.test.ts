@@ -44,30 +44,30 @@ test("decodeToolTarget reads file_path, then notebook_path, and yields null for 
 // Finding 19: the reduction of the message list is pure, and partial output is explicit.
 test("reduceMessages folds init and a success result into a complete outcome", () => {
   assert.deepEqual(reduceMessages([init("s-9"), assistantText("working"), success({ a: 1 }, "done", 0.5)]), {
-    sessionId: "s-9", costUsd: 0.5, structured: { a: 1 }, resultText: "done", error: null, partial: false, failure: null,
+    sessionId: "s-9", costUsd: 0.5, inputTokens: null, structured: { a: 1 }, resultText: "done", error: null, partial: false, failure: null,
   });
 });
 
 test("reduceMessages reports a failed result as an error of a complete call, not as partial output", () => {
   assert.deepEqual(reduceMessages([init(), failure("error_max_turns", 0.1)]), {
-    sessionId: "session-1", costUsd: 0.1, structured: null, resultText: "", error: "error_max_turns", partial: false,
+    sessionId: "session-1", costUsd: 0.1, inputTokens: null, structured: null, resultText: "", error: "error_max_turns", partial: false,
     failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: "error_max_turns", rejection: null, resultText: null, processEnd: null },
   });
 });
 
 test("reduceMessages marks a stream that ended before a result as partial, with the stream failure or the missing-result text", () => {
   assert.deepEqual(reduceMessages([init(), assistantText("half")]), {
-    sessionId: "session-1", costUsd: null, structured: null, resultText: "", error: "the call produced no result message", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
+    sessionId: "session-1", costUsd: null, inputTokens: null, structured: null, resultText: "", error: "the call produced no result message", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
   });
   assert.deepEqual(reduceMessages([init()], "socket hang up"), {
-    sessionId: "session-1", costUsd: null, structured: null, resultText: "", error: "socket hang up", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
+    sessionId: "session-1", costUsd: null, inputTokens: null, structured: null, resultText: "", error: "socket hang up", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
   });
   assert.deepEqual(reduceMessages([]), {
-    sessionId: null, costUsd: null, structured: null, resultText: "", error: "the call produced no result message", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
+    sessionId: null, costUsd: null, inputTokens: null, structured: null, resultText: "", error: "the call produced no result message", partial: true, failure: { streamCode: null, apiStatus: null, terminalReason: null, assistantError: null, retrySeen: null, subtype: null, rejection: null, resultText: null, processEnd: null },
   });
 });
 
-const complete = (structured: unknown, resultText = "") => ({ sessionId: "s", costUsd: 1, structured, resultText, error: null, partial: false, failure: null });
+const complete = (structured: unknown, resultText = "") => ({ sessionId: "s", costUsd: 1, inputTokens: null, structured, resultText, error: null, partial: false, failure: null });
 
 test("interpretExecution returns the report when it is valid and there is no stop", () => {
   const outcome = interpretExecution(complete({ status: "finished", summary: "all done", question: "", remaining_work: "", missing: "", checks: [], test_first: [] }), null);
