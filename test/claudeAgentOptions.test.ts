@@ -11,17 +11,17 @@ import { Decider, RunConfig, RunKind, Sdk, Store, Ui } from "../src/services.ts"
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { FakeSdk, failure, init, limitError, limitResult, messages, type Script, success, successWithUsage } from "./fakeSdk.ts";
-import { noDecider, ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
+import { noDecider, noReporter, ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Decider>): Promise<A> => Effect.runPromise(effect.pipe(Effect.provideService(Decider, noDecider)));
 const REVIEWER: Partial<ClaudePlannerOptions> = { agent: "claudeReviewer", model: "claude-sonnet-5-5[1m]", effort: "high" };
 
-const planner = async (scripts: Script[], options: Partial<ClaudePlannerOptions> = {}) => {
+const planner = async (scripts: Script[], options: Partial<ClaudePlannerOptions> = {}, config: Partial<S.Config> = {}) => {
   const store = await run(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
   await run(store.init("task"));
   const ui = new ScriptedUi([]);
   const sdk = new FakeSdk(scripts, []);
-  const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Ui, ui), Layer.succeed(Sdk, sdk), Layer.succeed(RunConfig, { ...S.defaultConfig, claudeModel: "claude-opus-5-5" }), Layer.succeed(RunKind, { mode: "implementation" }));
+  const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Ui, ui), Layer.succeed(Sdk, sdk), Layer.succeed(RunConfig, { ...S.defaultConfig, claudeModel: "claude-opus-5-5", ...config }), Layer.succeed(RunKind, { mode: "implementation" }));
   const made = await run(makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, ...options }).pipe(Effect.provide(deps)));
   const usage = () => fs.readFileSync(path.join(store.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   return { planner: made, sdk, ui, usage };
@@ -78,4 +78,26 @@ test("two planners of different agents never give one call id", async () => {
   await run(b.planner.planning("x", schema, "review", "readProject"));
   const ids = [...a.ui.notified, ...b.ui.notified].flatMap((e) => (e._tag === "AgentCallStarted" ? [e.callId] : []));
   assert.equal(new Set(ids).size, ids.length);
+});
+
+// W3-R1-S3-1: the execution path of a planner names its agent too.
+const throwingOnce = (error: unknown): Script => () => (async function* () {
+  yield init("x-1");
+  throw error;
+})();
+const FAST = { maxTransportRetries: 2, transportRetryDelaySeconds: 0.01 };
+const FINISHED = { status: "finished", summary: "s", question: "", remaining_work: "", missing: "", checks: [], test_first: [] };
+const retryingAgents = (events: readonly { _tag: string }[]) => events.flatMap((e) => (e._tag === "TransportRetrying" ? [(e as unknown as { agent: string }).agent] : []));
+
+test("an execution call of a reviewer's planner names its agent on the retry of a transport fault", async () => {
+  const fake = await planner([throwingOnce(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), messages(init("x-1"), success(FINISHED))], REVIEWER, FAST);
+  await run(fake.planner.executing("implement", noReporter));
+  assert.deepEqual(retryingAgents(fake.ui.notified), ["claudeReviewer"]);
+});
+
+test("an execution call of a reviewer's planner whose process ends names its agent on the retries", async () => {
+  const ended = () => Object.assign(new Error("Claude Code process terminated by signal SIGKILL"), { signal: "SIGKILL" });
+  const fake = await planner([throwingOnce(ended()), throwingOnce(ended()), throwingOnce(ended())], REVIEWER, FAST);
+  await run(fake.planner.executing("implement", noReporter));
+  assert.deepEqual(retryingAgents(fake.ui.notified), ["claudeReviewer", "claudeReviewer"]);
 });

@@ -632,10 +632,10 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
             const temporary = kind === "transport" || kind === "limited";
             const unreported = recorded === null && execReport(outcome.structured) === null;
             if (classified !== null && classified.kind === "processEnded" && unreported) {
-              return yield* Effect.fail(new ProcessEnded({ agent: "claude", message: outcome.error ?? "", end: classified.end, attempts: n }));
+              return yield* Effect.fail(new ProcessEnded({ agent, message: outcome.error ?? "", end: classified.end, attempts: n }));
             }
             if (temporary && unreported) {
-              return yield* Effect.fail(callFailure(outcome.error ?? "", outcome.failure) as TransportFault | UsageLimited);
+              return yield* Effect.fail(callFailure(outcome.error ?? "", outcome.failure, agent) as TransportFault | UsageLimited);
             }
             // Issue #154: a report made while a command Claude Code started still runs is never the call's end.
             const names = yield* Ref.get(refs.names);
@@ -643,7 +643,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           });
         // The retry lives here, where the call's session, stop and reporter are (P2-R2-1): no TransportFault leaves.
         // Issue #157: nor does a ProcessEnded, which becomes the call's outcome once its retries are used up.
-        return yield* withTransportRetry("claude", EXECUTION_PURPOSE, prompts.TRANSPORT_WHAT_EXECUTION, attempt, Effect.void).pipe(
+        return yield* withTransportRetry(agent, EXECUTION_PURPOSE, prompts.TRANSPORT_WHAT_EXECUTION, attempt, Effect.void).pipe(
           Effect.catchTag("ProcessEnded", (e) => Effect.succeed<ExecCallOutcome>({ status: "processEnded", end: e.end, attempts: e.attempts, fault: e.message })),
           Effect.provideService(Ui, ui),
           Effect.provideService(Store, store),
