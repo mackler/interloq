@@ -495,15 +495,33 @@ SCENARIOS.longLimitWait = {
   reviews: [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }, { issues: [] }],
   execs: [finished],
 };
+// Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): longLimitWait with its first planning call held
+// 20 s, as the tabStates server holds its own, so the page is shown, and its region above the live panel scrolled, before
+// the refusal arrives.
+SCENARIOS.longLimitWaitLate = {
+  ...SCENARIOS.longLimitWait,
+  steps: [{ output: noQuestions, plan: "1. [ ] the step\n", gate: () => new Promise<void>((r) => setTimeout(r, 20_000)) }],
+};
 // Issue #264 (W2-R3-1): an implementation run whose code review has a whole part and a step part, both refused for a
 // usage limit at once: the whole part until two days away, the step part until ten minutes away, so two waits overlap.
 SCENARIOS.concurrentLimitWaits = {
   steps: [{ output: noQuestions, plan: "v1" }],
   reviews: [{ issues: [] }, { issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }],
-  partReviews: { "step-S1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [] }] },
+  // W4-R1-S35-1: the step part's call after its wait's end is held 5 s, so the page shows it running.
+  partReviews: { "step-S1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [], gate: () => new Promise<void>((r) => setTimeout(r, 5_000)), callEvents: true }] },
   execs: [finished],
   execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
 };
+// Issue #264 (W3-R1-1, S51): an implementation run whose plan review Codex refuses twice with the same usage-limit text,
+// stating a time two days away, so the two refusals form one run of refusals; then it accepts.
+const REPEATED_REFUSAL = `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.`;
+SCENARIOS.repeatedLimitWait = {
+  steps: [{ output: noQuestions, plan: "1. [ ] the step\n" }],
+  reviews: [{ issues: [], failure: REPEATED_REFUSAL }, { issues: [], failure: REPEATED_REFUSAL }, { issues: [] }, { issues: [] }],
+  execs: [finished],
+};
+// The layout server of the same run (L51b).
+SCENARIOS.longLimitWaitRepeated = SCENARIOS.repeatedLimitWait;
 SCENARIOS.liveOutputQuestion = askedInPlanReview({
   steps: [
     { output: { questions_for_user: Array.from({ length: 4 }, (_, i) => questionOf({ context: "The plan leaves this open.", question: `How should message ${i + 1} show its time?`, terms: [], options: LIVE_QUESTION_OPTIONS })) }, plan: "1. [ ] the step\n" },
@@ -625,7 +643,12 @@ const shared = { terms: "unchecked" };
 const access = name === "noTracker" ? { ...trackerAccessOf(tracker, shared), tracker: () => Result.fail(new NoTracker()) } : trackerAccessOf(tracker, shared);
 
 const main = Effect.gen(function* () {
-  const manager = yield* makeRunManager((ui, mode) => ({ ...testWiring(repo, { ...scenarioOf(mode), tracker }).wiring, ui: Effect.succeed(ui) }), repo, [], `e2e-${name}`, access, name === "chain" || name === "chainQueue" ? DEFAULT_SETTINGS : OFF_SETTINGS);
+  const manager = yield* makeRunManager((ui, mode) => {
+    const { wiring, probe } = testWiring(repo, { ...scenarioOf(mode), tracker });
+    // W4-R1-S35-1: a step part's turn that announces its call (callEvents) announces it on the page's Ui.
+    probe.reviewer.ui = ui;
+    return { ...wiring, ui: Effect.succeed(ui) };
+  }, repo, [], `e2e-${name}`, access, name === "chain" || name === "chainQueue" ? DEFAULT_SETTINGS : OFF_SETTINGS);
   // W1-R1-4: the unchangedPause scenario's held review is released when a run answers one of its questions beside it.
   if (name === "unchangedPause") {
     const beside = new Set<string>();

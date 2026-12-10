@@ -17,3 +17,11 @@ export const longWaitNoticeOf = (run: RunView): LongWaitNotice | null => {
   if (run.ended !== null || run.mode === null || wait === null || wait.basis.kind !== "reset" || wait.untilMs - wait.fromMs <= LONG_WAIT_MS) return null;
   return { agent: wait.agent, limitType: wait.limitType, fromMs: wait.fromMs, untilMs: wait.untilMs, url: wait.refusalUrl, mode: run.mode };
 };
+
+/**
+ * Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): the key of the page's one scroll to the dashboard
+ * for a long wait: the shown wait's id where the run shows a long wait's notice, else null.
+ */
+export const longWaitScrollKey = (run: RunView): number | null => (longWaitNoticeOf(run) === null ? null : (shownLimitWait(run)?.waitId ?? null));
+/** Whether the page scrolls the dashboard to its top: a long wait it has not scrolled for, a page loaded during it included. */
+export const scrollsToDashboard = (previous: number | null, next: number | null): boolean => next !== null && next !== previous;

@@ -39,7 +39,7 @@ test("every Codex wait line names Codex and the limit, and none names Claude", (
 
 test("the page's activity line for a Codex wait begins with Codex and names its limit", () => {
   for (const limitType of CODEX_TYPES) {
-    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1, passed: null }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null } } });
+    const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1, passed: null }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null } } });
     const text = statusText(run.dashboard.status);
     assert.ok(text.startsWith("Codex"), text);
     assert.ok(text.includes(prompts.limitName(limitType)), text);
@@ -155,7 +155,12 @@ test("a wait whose stated time has passed names that time and never says the mes
   );
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: UTC_ZONE } }, UNTIL, "M"),
-    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times",
+    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, read in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
+  );
+  // W3-R2-S18-1: with no zone assumed, the line carries no zone clause.
+  assert.equal(
+    prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL, "M"),
+    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
   );
   assert.equal(
     prompts.usageLimitActivity(CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL),

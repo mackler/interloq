@@ -39,9 +39,9 @@
   <div class="row">
     <p class="status" class:compact aria-live="polite" data-status title={compact ? text : undefined}>{text}</p>
     {#if wait !== null}
-      <Countdown {wait} label={USAGE_LIMIT_WAITING_LABEL} attr="data-limit-wait" />
+      <span class="countdown"><Countdown {wait} label={USAGE_LIMIT_WAITING_LABEL} attr="data-limit-wait" /></span>
     {:else if retry !== null}
-      <Countdown wait={retry} label={RETRY_WAITING_LABEL} attr="data-retry-wait" />
+      <span class="countdown"><Countdown wait={retry} label={RETRY_WAITING_LABEL} attr="data-retry-wait" /></span>
     {/if}
     {#if endable !== null}
       <span class="end-wait"><Button variant="text" type="button" name="end-wait" disabled={endWaitSent(endable.waitId)} onclick={() => onEndWait(endable.waitId)}>{END_WAIT_LABEL}</Button></span>
@@ -58,8 +58,12 @@
   .status { margin: 0; flex: 1 1 auto; min-width: 0; color: var(--m3c-on-surface); font-size: 1rem; line-height: 1.5rem; letter-spacing: 0.009375rem; font-weight: 500; white-space: pre-line; overflow-wrap: anywhere; }
   .status.compact { color: var(--m3c-on-surface-variant); font-size: 0.75rem; line-height: 1rem; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .end-wait { flex: 0 0 auto; }
-  /* Issue #264 (W2-R1-S12-1): in the full form the status text takes its own row, the countdown and Try again now below
-     it, so a long line is not squeezed beside them into a column many lines high. */
-  .line:not(.compact) .row { flex-wrap: wrap; }
-  .line:not(.compact) .status { flex-basis: 100%; }
+  /* Issue #264 (the developer's answer of planning phase 5): in the full form Try again now stands beside the status
+     text, never shrinking, and wraps below it only where the row cannot hold both. */
+  .line:not(.compact) .row { flex-wrap: wrap; align-items: flex-start; }
+  .line:not(.compact) .status { flex-basis: 12rem; }
+  /* Try again now follows the text directly, and the countdown takes the row below them. */
+  .line:not(.compact) .end-wait { order: 1; }
+  .countdown { display: contents; }
+  .line:not(.compact) .countdown { display: flex; align-items: center; gap: 0.5rem; order: 2; flex-basis: 100%; }
 </style>

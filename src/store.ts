@@ -12,7 +12,7 @@ import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
 import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
-import { type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
+import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
 import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
@@ -222,19 +222,31 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     const conversationLock = yield* Semaphore.make(1);
     const converse = (markdown: string) => conversationLock.withPermits(1)(append(conversationFile, markdown));
     /**
-     * Issue #264: conversation.md with the last occurrence of `previous` replaced by `next`, or `next` appended where
-     * `previous` is null or absent, written through a temporary name and renamed into place.
+     * Issue #264 (W4-R2-1): each entry of conversation.md handed out, by its key: where it starts and its text there. Only
+     * this store writes the run's conversation.md (the records guard); `converse` appends after every entry and moves
+     * none, and a replacement shifts the start of every entry after it by its change in length.
      */
+    type Entry = Readonly<{ start: number; text: string }>;
+    const entries = yield* Ref.make<ReadonlyMap<ConversationEntry, Entry>>(new Map());
     // W2-R1-1 (issue #264): the read, the temporary write, the rename and their journaling are one uninterruptible
     // region, so an interruption takes effect before it starts or after it ends, never leaving a rename unjournaled.
-    const converseReplacing = (previous: string | null, next: string) =>
+    const converseEntry = (entry: ConversationEntry | null, next: string) =>
       conversationLock.withPermits(1)(Effect.uninterruptible(Effect.gen(function* () {
         const text = (yield* exists(conversationFile)) ? yield* io("read", conversationFile, fs.readFileString(conversationFile)) : "";
-        const at = previous === null ? -1 : text.lastIndexOf(previous);
-        const replaced = at < 0 || previous === null ? text + next : text.slice(0, at) + next + text.slice(at + previous.length);
+        const held = yield* Ref.get(entries);
+        const known = entry === null ? undefined : held.get(entry);
+        // An entry whose text is no longer at its place is appended as its new place, overwriting nothing.
+        const inPlace = known !== undefined && text.slice(known.start, known.start + known.text.length) === known.text;
+        const start = inPlace ? known.start : text.length;
+        const replaced = inPlace ? text.slice(0, start) + next + text.slice(start + known.text.length) : text + next;
         const temporary = yield* temporaryOf(conversationFile);
         yield* writeText(temporary, replaced);
         yield* renameInto(temporary, conversationFile);
+        const shift = inPlace ? next.length - known.text.length : 0;
+        const key = entry ?? ((held.size + 1) as ConversationEntry);
+        const moved = [...held].map(([k, e]): [ConversationEntry, Entry] => [k, e.start > start ? { ...e, start: e.start + shift } : e]);
+        yield* Ref.set(entries, new Map([...moved, [key, { start, text: next }]]));
+        return key;
       })));
     /** The hash of the bytes of a subject's reviewed artifact; "" when it does not exist. */
     const recordHash = (subject: SubjectId): Effect.Effect<string, FileSystemError> =>
@@ -674,7 +686,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       },
       recordFeedback: (subject, round, text) => append(feedbackFile, renderFeedback(subjectHeading(subject), round, text)),
       converse,
-      converseReplacing,
+      converseEntry,
       /**
        * Appends one line to usage.jsonl: the usage an agent reported for one call, as a version-2 record
        * (Q5). The time is read when the effect runs, and it is the store's.

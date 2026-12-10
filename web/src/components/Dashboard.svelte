@@ -24,8 +24,9 @@
   import Disclosure from "./Disclosure.svelte";
   import StatusLine from "./StatusLine.svelte";
   import LongWaitNotice from "./LongWaitNotice.svelte";
-  import { longWaitNoticeOf } from "../longWait.ts";
+  import { longWaitNoticeOf, longWaitScrollKey, scrollsToDashboard } from "../longWait.ts";
   import LiveOutput from "./LiveOutput.svelte";
+  import { panelHiddenForWait } from "../panelHeight.ts";
   import { COMPACT_PANEL_LINES, EMPTY_PANEL, hasRunning, type LivePanel, PANEL_LINES } from "../livePanel.ts";
 
   const NAME = "You and Interloq";
@@ -54,6 +55,41 @@
   const d = $derived(run.dashboard);
   // Issue #264: the notice of a wait for a usage limit whose stated end is more than an hour away, in the full form only.
   const longWait = $derived(compact ? null : longWaitNoticeOf(run));
+  // Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): while the notice is shown the live panel gives
+  // way, down to its floor, so that the region above it holds the dashboard's top through the notice's link (or its
+  // credits paragraph): `reserve`, that element's bottom measured from the region's top within its content. When a long
+  // wait begins, a page loaded during one included, the region returns to its top once; the developer's own scrolling
+  // during the same wait is left alone.
+  let above = $state<HTMLElement | undefined>(undefined);
+  let reserve = $state<number | null>(null);
+  $effect(() => {
+    const region = above;
+    const shownNotice = longWait;
+    if (region === undefined || shownNotice === null || typeof ResizeObserver === "undefined") {
+      reserve = null;
+      return;
+    }
+    const measure = (): void => {
+      const target = region.querySelector("[data-long-wait-reserve]");
+      reserve = target === null ? null : Math.ceil(target.getBoundingClientRect().bottom - region.getBoundingClientRect().top + region.scrollTop);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    const notice = region.querySelector("[data-long-wait-notice]");
+    if (notice !== null) observer.observe(notice);
+    measure();
+    return () => observer.disconnect();
+  });
+  let scrolledFor: number | null = null;
+  $effect(() => {
+    const key = compact ? null : longWaitScrollKey(run);
+    if (above !== undefined && scrollsToDashboard(scrolledFor, key)) above.scrollTop = 0;
+    scrolledFor = key;
+  });
+  // Issue #264 (the developer's answer of planning phase 5): in a window lower than 450 pixels the full live panel is
+  // hidden while the notice is shown.
+  let windowHeight = $state(typeof window === "undefined" ? 800 : window.innerHeight);
+  const panelHidden = $derived(panelHiddenForWait(longWait !== null, windowHeight));
   const last = $derived(lastAnswer(d));
   const listId = $derived(`dashboard-answers-${run.id}-${compact ? "compact" : "full"}`);
   const documentId = $derived(`dashboard-document-${run.id}-${compact ? "compact" : "full"}`);
@@ -70,8 +106,10 @@
   <div class="you m3-font-body-medium"><span class="who m3-font-label-medium">{YOU_LABEL}</span><div class="markdown" data-your-answer>{@html render(entry.answer)}</div></div>
 {/snippet}
 
-<section class="dashboard" class:compact aria-label={compact ? DASHBOARD_COMPACT_NAME : NAME} bind:this={section}>
-  <div class="above" data-dashboard-above>
+<svelte:window bind:innerHeight={windowHeight} />
+
+<section class="dashboard" class:compact aria-label={compact ? DASHBOARD_COMPACT_NAME : NAME} data-limit-waits={compact ? undefined : run.limitWaits.length} bind:this={section}>
+  <div class="above" data-dashboard-above bind:this={above}>
   {#if !compact}
     <h2 class="header">{run.item === null ? NAME : itemHeadline(run.item.id, run.item.title)}</h2>
     {#if d.models.claude !== null || d.models.codex !== null || d.models.claudeReviewer !== null}
@@ -124,8 +162,8 @@
   </div>
   {#if compact}
     {#if hasRunning(output)}<LiveOutput panel={output} lines={COMPACT_PANEL_LINES} compact />{/if}
-  {:else}
-    <LiveOutput panel={output} lines={panelLines} resize={{ available, onLines: onPanelLines }} />
+  {:else if !panelHidden}
+    <LiveOutput panel={output} lines={panelLines} resize={{ available, onLines: onPanelLines, reserve }} />
   {/if}
 </section>
 

@@ -235,7 +235,7 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
   assert.equal(guards, 1);
   const until = reset + MARGIN_MS;
   assert.deepEqual(ui.notified.filter((e) => e._tag === "UsageLimitWaiting" || e._tag === "UsageLimitLifted" || e._tag === "TransportRecovered"), [
-    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "review", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: START, untilMs: until, wait: 1, refusalUrl: null },
+    { _tag: "UsageLimitWaiting", agent: "claude", purpose: "review", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: START, untilMs: until, wait: 1, refusalUrl: null, refusals: 1, firstRefusalMs: START, latestRefusalMs: START },
     { _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: until - START },
   ]);
   const waitLine = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null);

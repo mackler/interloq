@@ -4,7 +4,7 @@ import fc from "fast-check";
 import type { LimitWaitBasis, TimeZoneName } from "../../src/limitReset.ts";
 import type { UiEvent } from "../../src/uiEvents.ts";
 import { UNESTABLISHED } from "../../src/ending.ts";
-import { LONG_WAIT_MS, longWaitNoticeOf } from "./longWait.ts";
+import { LONG_WAIT_MS, longWaitNoticeOf, longWaitScrollKey, scrollsToDashboard } from "./longWait.ts";
 import { emptyRun, foldEvent, type RunView } from "./state.ts";
 
 const T = "2026-11-10T01:10:00.000Z";
@@ -13,7 +13,7 @@ const URL = "https://chatgpt.com/codex/settings/usage";
 const fold = (run: RunView, events: readonly UiEvent[]): RunView => events.reduce((r, event) => foldEvent(r, { time: T, event: { _tag: "Notified", event } }), run);
 const started = (mode: "implementation" | "refinement"): RunView =>
   foldEvent(emptyRun(1), { time: T, event: { _tag: "Started", task: "t", project: "/p", location: "/p", mode, item: { id: "7", title: "t" } } as never });
-const waiting = (basis: LimitWaitBasis, untilMs: number, refusalUrl: string | null = URL): UiEvent => ({ _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, wait: 3, refusalUrl });
+const waiting = (basis: LimitWaitBasis, untilMs: number, refusalUrl: string | null = URL): UiEvent => ({ _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, wait: 3, refusalUrl, refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
 // W1-R1-S5-2: the run's end, folded as the server sends it.
 const ended = (run: RunView): RunView => foldEvent(run, { time: T, event: { _tag: "Ended", code: 0, ending: UNESTABLISHED } });
 const RESET: LimitWaitBasis = { kind: "reset", assumedZone: "UTC" as TimeZoneName };
@@ -58,5 +58,23 @@ describe("the notice of a long wait", () => {
       }),
       { numRuns: 200 },
     );
+  });
+});
+
+// Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): the page scrolls the dashboard to its top once
+// per long wait, judged by the shown wait's id.
+describe("the dashboard's scroll for a long wait", () => {
+  test("scrollsToDashboard is true only for a new key that is not null", () => {
+    expect(scrollsToDashboard(null, 3)).toBe(true);
+    expect(scrollsToDashboard(2, 3)).toBe(true);
+    expect(scrollsToDashboard(3, 3)).toBe(false);
+    expect(scrollsToDashboard(3, null)).toBe(false);
+    expect(scrollsToDashboard(null, null)).toBe(false);
+  });
+  test("longWaitScrollKey is the shown long wait's id, null without a notice", () => {
+    expect(longWaitScrollKey(fold(started("implementation"), [waiting(RESET, FROM + 6 * 86_400_000)]))).toBe(3);
+    expect(longWaitScrollKey(fold(started("implementation"), [waiting(RESET, FROM + 60_000)]))).toBe(null);
+    expect(longWaitScrollKey(started("implementation"))).toBe(null);
+    expect(longWaitScrollKey(ended(fold(started("implementation"), [waiting(RESET, FROM + 6 * 86_400_000)])))).toBe(null);
   });
 });

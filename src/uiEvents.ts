@@ -6,7 +6,7 @@ import type { LimitWaitBasis } from "./limitReset.ts";
 import type { NetworkCode } from "./transport.ts";
 import type { CommandReport, SuitePart } from "./testCounts.ts";
 import { agentReconnectingLine, commandReportsText,
-  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine } from "./prompts.ts";
+  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine, limitRefusalsLine } from "./prompts.ts";
 import type { PresentedQuestion } from "./question.ts";
 import type { LoopResponse } from "./schema.ts";
 import type { DecisionAnalysis, ExecOutcome, RecordedPlan, Review, UserQuestion, EffectReview, WorkReview } from "./schema.ts";
@@ -77,7 +77,7 @@ export type UiEvent =
   /** A tracker request succeeded after a repeat, or the item read back showed a write applied. */
   | Readonly<{ _tag: "TrackerRecovered"; tracker: string }>
   // Issue #68: a wait for a usage limit with a stated reset, from its start to its scheduled end, and its end.
-  | Readonly<{ _tag: "UsageLimitWaiting"; agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis; fromMs: number; untilMs: number; wait: number; /** Issue #264: the https address the refusal names, or null. */ refusalUrl: string | null }>
+  | Readonly<{ _tag: "UsageLimitWaiting"; agent: Agent; purpose: string; limitType: string | null; basis: LimitWaitBasis; fromMs: number; untilMs: number; wait: number; /** Issue #264: the https address the refusal names, or null. */ refusalUrl: string | null; /** Issue #264 (W3-R1-1): the run of refusals' count, this refusal included, and its first and latest refusal's times, null in an older record. */ refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null }>
   /** Issue #215: the developer ended the wait `wait` (the id its announcing event carried); its request is made again now. */
   | Readonly<{ _tag: "WaitEndedEarly"; wait: number }>
   | Readonly<{ _tag: "UsageLimitLifted"; agent: Agent; limitType: string | null; waitedMs: number }>
@@ -216,8 +216,11 @@ export const describeEvent = (event: UiEvent): string => {
     case "TrackerRecovered":
       return trackerRecoveredLine(event.tracker);
     case "UsageLimitWaiting":
-      // Issue #264: the event carries no refusal text, so its line quotes none.
-      return usageLimitWaitLine(event.agent, event.limitType, event.basis, event.untilMs, null);
+      // Issue #264: the event carries no refusal text, so its line quotes none; from a run's second refusal on, the line
+      // is the run's aggregate, as conversation.md holds it (W3-R1-1).
+      return event.refusals >= 2
+        ? limitRefusalsLine(event.agent, event.limitType, event.refusals, event.firstRefusalMs ?? event.fromMs, event.latestRefusalMs ?? event.fromMs, event.untilMs)
+        : usageLimitWaitLine(event.agent, event.limitType, event.basis, event.untilMs, null);
     case "UsageLimitLifted":
       return usageLimitLiftedLine(event.agent, event.limitType, event.waitedMs);
     case "WaitEndedEarly":

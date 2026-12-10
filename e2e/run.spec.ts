@@ -6,7 +6,11 @@ import { modeOf, type RunScenario, runUrl } from "./ports.ts";
 import { ownName } from "../src/hostDir.ts";
 import { tabTitle } from "../web/src/title.ts";
 import { markedTabName } from "../web/src/notify.ts";
-import { FULL_SUITE_PHASE, partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
+import { AGENT_DISPLAY } from "../src/agents.ts";
+import type { LimitWaitBasis } from "../src/limitReset.ts";
+import { limitWaitStatus } from "../web/src/state.ts";
+import { limitRefusalsLine } from "../src/prompts.ts";
+import { longWaitEndText, purposeLabel, FULL_SUITE_PHASE, partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
 
 // Plan step 5.2: the page against the server over scripted agents (e2e/server.ts), one server per scenario. Every test
 // fails on an uncaught error or a console error in any of its pages (e2e/fixtures.ts, finding 10 of docs/gui-review.md).
@@ -1288,47 +1292,146 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     await expect(notice).toBeVisible({ timeout: WHOLE_RUN_END_MS });
     await expect(endWait).toBeVisible();
     // The test's own socket to the server, opened in the page: the hello names the incarnation and the run, the replay
-    // the waits announced. The short wait is ended by the server's endWait frame (issue #215), and the test waits for its
-    // end event before reading the page.
-    const ended = await page.evaluate(async () => {
-      type Frame = { type: string; incarnation?: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string; wait?: number; untilMs?: number } } }[] }[]; event?: { _tag: string; event?: { _tag: string; wait?: number } } };
-      const open = () =>
-        new Promise<{ ws: WebSocket; frames: Frame[] }>((resolve) => {
-          const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
-          const frames: Frame[] = [];
-          ws.onmessage = (m) => {
-            frames.push(JSON.parse(String(m.data)) as Frame);
-            if (frames.some((f) => f.type === "replay")) resolve({ ws, frames });
-          };
-        });
+    // the waits announced. It returns the long wait's fields, from which the test computes its activity line.
+    type Wait = { wait: number; agent: "codex"; purpose: string; fromMs: number; untilMs: number; limitType: string | null; basis: LimitWaitBasis; refusalUrl: string | null; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
+    type Frame = { type: string; incarnation?: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } & Partial<Wait> } }[] }[]; event?: { _tag: string; event?: { _tag: string; wait?: number } } };
+    const announced = await page.evaluate(async () => {
       const deadline = Date.now() + 30_000;
       for (;;) {
-        const { ws, frames } = await open();
+        const frames = await new Promise<Frame[]>((resolve) => {
+          const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+          const got: Frame[] = [];
+          ws.onmessage = (m) => {
+            got.push(JSON.parse(String(m.data)) as Frame);
+            if (got.some((f) => f.type === "replay")) {
+              ws.close();
+              resolve(got);
+            }
+          };
+        });
         const hello = frames.find((f) => f.type === "hello")!;
         const run = hello.current!.implementation!;
         const events = frames.find((f) => f.type === "replay")!.runs!.find((r) => r.id === run)?.events ?? [];
-        const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as { wait: number; untilMs: number }] : []));
-        if (waits.length < 2) {
-          ws.close();
-          if (Date.now() > deadline) return `only ${waits.length} waits announced`;
-          await new Promise((r) => setTimeout(r, 500));
-          continue;
+        const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as unknown as Wait] : []));
+        if (waits.length >= 2) {
+          const [short, long] = [...waits].sort((a, b) => a.untilMs - b.untilMs);
+          return { incarnation: hello.incarnation!, run, short: short!, long: long! };
         }
-        const short = [...waits].sort((a, b) => a.untilMs - b.untilMs)[0]!;
-        ws.send(JSON.stringify({ type: "endWait", incarnation: hello.incarnation, run, wait: short.wait }));
-        while (!frames.some((f) => f.type === "event" && f.event?._tag === "Notified" && f.event.event?._tag === "UsageLimitWaitEnded" && f.event.event.wait === short.wait)) {
-          if (Date.now() > deadline) return "the short wait's end event never arrived";
-          await new Promise((r) => setTimeout(r, 100));
-        }
-        ws.close();
-        return "ended";
+        if (Date.now() > deadline) return null;
+        await new Promise((r) => setTimeout(r, 500));
       }
     });
-    expect(ended).toBe("ended");
+    expect(announced).not.toBe(null);
+    const { incarnation, run, short, long } = announced!;
+    // W3-R1-1, W3-R1-S26-1: the full dashboard's status line shows the long wait's activity line, the wait the
+    // countdown, the notice and Try again now concern, whichever part announced last.
+    const status = page.locator("[data-dashboard-above] [data-status]").first();
+    // S51: the status computed as the page's reducer computes it for A's wait, folded from its replayed event.
+    const longLine = limitWaitStatus({ ...long, waitId: long.wait, firstRefusalMs: long.firstRefusalMs ?? long.fromMs, latestRefusalMs: long.latestRefusalMs ?? long.fromMs });
+    await expect(status).toHaveText(longLine);
+    // The short wait is ended by the server's endWait frame (issue #215); the test keeps its socket open past the wait's
+    // end event and reads the step part's next call, Codex's review, which the server holds 5 s (W4-R1-S35-1).
+    const call = await page.evaluate(
+      async ({ incarnation, run, wait }) =>
+        new Promise<{ callId: string; purpose: string } | string>((resolve) => {
+          const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+          const deadline = setTimeout(() => (ws.close(), resolve("the step part's next call never started")), 30_000);
+          let ended = false;
+          ws.onmessage = (m) => {
+            const f = JSON.parse(String(m.data)) as { type: string; event?: { _tag: string; event?: { _tag: string; wait?: number; agent?: string; purpose?: string; callId?: string } } };
+            if (f.type === "replay") ws.send(JSON.stringify({ type: "endWait", incarnation, run, wait }));
+            const e = f.type === "event" && f.event?._tag === "Notified" ? f.event.event : undefined;
+            if (e?._tag === "UsageLimitWaitEnded" && e.wait === wait) ended = true;
+            if (ended && e?._tag === "AgentCallStarted" && e.agent === "codex" && e.purpose === "review") {
+              clearTimeout(deadline);
+              ws.close();
+              resolve({ callId: e.callId!, purpose: e.purpose });
+            }
+          };
+        }),
+      { incarnation, run, wait: short.wait },
+    );
+    expect(typeof call).not.toBe("string");
+    const { callId, purpose } = call as { callId: string; purpose: string };
+    // While that call runs, the status line is its label, as the reducer labels a call.
+    await expect(status).toHaveText(`${AGENT_DISPLAY.codex.short} — ${purposeLabel(purpose)}`, { timeout: 5_000 });
+    // W3-R1-S26-3: the page has shown the short wait's end once the full dashboard counts one wait still running.
+    await expect(page.locator("section.dashboard[data-limit-waits]").first()).toHaveAttribute("data-limit-waits", "1");
     await expect(notice).toBeVisible();
+    await expect(notice).toContainText(longWaitEndText("codex", long.limitType, long.fromMs, long.untilMs));
     await expect(endWait).toBeEnabled();
+    // Only once the call's end is read does the status line return to A's status.
+    const callEnded = await page.evaluate(
+      async (callId) => {
+        const deadline = Date.now() + 30_000;
+        for (;;) {
+          const frames = await new Promise<{ type: string; runs?: { events: { event: { _tag: string; event?: { _tag: string; callId?: string } } }[] }[] }[]>((resolve) => {
+            const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+            const got: { type: string }[] = [];
+            ws.onmessage = (m) => {
+              got.push(JSON.parse(String(m.data)) as { type: string });
+              if (got.some((f) => f.type === "replay")) {
+                ws.close();
+                resolve(got as never);
+              }
+            };
+          });
+          const events = frames.find((f) => f.type === "replay")?.runs?.flatMap((r) => r.events) ?? [];
+          if (events.some((e) => e.event._tag === "Notified" && e.event.event?._tag === "AgentCallEnded" && e.event.event.callId === callId)) return true;
+          if (Date.now() > deadline) return false;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      },
+      callId,
+    );
+    expect(callEnded, "the step part's call ended").toBe(true);
+    await expect(status).toHaveText(longLine);
     await endWait.click();
     await expect(notice).toHaveCount(0, { timeout: 30_000 });
+    await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
+  });
+});
+
+test.describe("the tests of the repeatedLimitWait server, in order", () => {
+  test.describe.configure({ mode: "default" });
+  // Issue #264 (W3-R1-1, S51): the plan review refused twice with the same text: after the second refusal the full
+  // dashboard's status line shows the run's aggregate line, with the count and the latest try, as conversation.md does.
+  test("(44) a repeated refusal's status line is the run's aggregate line, and Try again now then completes the run", async ({ page }) => {
+    test.setTimeout(WHOLE_RUN_END_MS + 180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await startFromTab(page, url("repeatedLimitWait"), "implementation");
+    const endWait = page.locator('button[name="end-wait"]').first();
+    await expect(endWait).toBeVisible({ timeout: WHOLE_RUN_END_MS });
+    await endWait.click();
+    type Wait = { wait: number; agent: string; limitType: string | null; untilMs: number; fromMs: number; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
+    const second = await page.evaluate(async () => {
+      const deadline = Date.now() + 60_000;
+      for (;;) {
+        const frames = await new Promise<{ type: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } } }[] }[] }[]>((resolve) => {
+          const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
+          const got: { type: string }[] = [];
+          ws.onmessage = (m) => {
+            got.push(JSON.parse(String(m.data)) as { type: string });
+            if (got.some((f) => f.type === "replay")) {
+              ws.close();
+              resolve(got as never);
+            }
+          };
+        });
+        const run = frames.find((f) => f.type === "hello")?.current?.implementation;
+        const events = frames.find((f) => f.type === "replay")?.runs?.find((r) => r.id === run)?.events ?? [];
+        const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as unknown as Wait] : []));
+        if (waits.length >= 2) return waits[1]!;
+        if (Date.now() > deadline) return null;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    });
+    expect(second).not.toBe(null);
+    const w = second!;
+    expect(w.refusals).toBe(2);
+    const status = page.locator("[data-dashboard-above] [data-status]").first();
+    await expect(status).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: 30_000 });
+    await endWait.click();
     await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
   });
 });

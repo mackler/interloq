@@ -13,7 +13,8 @@
   import { afterDrag, afterKey, LINE_REM, linePx, MAX_PANEL_LINES, maxPanelLines, minPanelLines, panelBudgetPx, runningListLines, shownLines } from "../panelHeight.ts";
   import { cssColor, PALETTE_16, TERMINAL_BACKGROUND, TERMINAL_DIM, TERMINAL_FOREGROUND } from "../terminalColor.ts";
 
-  type Resize = Readonly<{ available: number | null; onLines: (n: number) => void }>;
+  // Issue #264: `reserve`, the room the content above keeps while a long-wait notice is shown (null otherwise).
+  type Resize = Readonly<{ available: number | null; onLines: (n: number) => void; reserve?: number | null }>;
   type Props = { panel: LivePanel; lines: number; resize?: Resize; compact?: boolean };
   let { panel, lines, resize, compact = false }: Props = $props();
   const view = $derived(panelView(panel));
@@ -46,10 +47,10 @@
   let drag: { startLines: number; startY: number; line: number } | null = null;
 
   const chromePx = $derived(sectionHeight - screenHeight + rootPx);
-  const max = $derived(resize === undefined ? MAX_PANEL_LINES : maxPanelLines(resize.available, chromePx, rootPx));
+  const max = $derived(resize === undefined ? MAX_PANEL_LINES : maxPanelLines(resize.available, chromePx, rootPx, resize.reserve ?? null));
   const shown = $derived(resize === undefined ? lines : shownLines(dragLines ?? lines, max));
   // The full panel's bound and its running list's lines, from the room the dashboard measured.
-  const budget = $derived(resize === undefined ? null : panelBudgetPx(resize.available, rootPx));
+  const budget = $derived(resize === undefined ? null : panelBudgetPx(resize.available, rootPx, resize.reserve ?? null));
   const short = $derived(resize !== undefined && runningListLines(resize.available, rootPx) === 1);
 
   const onKey = (event: KeyboardEvent): void => {

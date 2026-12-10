@@ -263,6 +263,11 @@ export type RecordPath = Brand.Branded<string, "RecordPath">;
  * its own note; not the Ui's wait id, since the silent Uis give every wait id 0.
  */
 export type WaitRecordKey = Brand.Branded<number, "WaitRecordKey">;
+/**
+ * Issue #264 (W4-R2-1): an entry of conversation.md the store handed out, by which it later replaces exactly that entry's
+ * text, wherever later writes have moved it. A key of one store.
+ */
+export type ConversationEntry = Brand.Branded<number, "ConversationEntry">;
 
 /**
  * The records in <project>/plan-review/ and the comparison of the project state: one domain operation per
@@ -400,11 +405,12 @@ export interface StoreShape {
   recordFeedback(subject: SubjectId, round: number, text: string): Effect.Effect<void, StoreError>;
   converse(markdown: string): Effect.Effect<void, StoreError>;
   /**
-   * Issue #264: replaces the last occurrence of `previous` in conversation.md with `next`, or appends `next` where
-   * `previous` is null or not found; written through a temporary name and renamed into place, journaled, and serialized
-   * with `converse`, so that no append falls between the replacement's read and its rename.
+   * Issue #264 (W4-R2-1): with no entry, appends `text` to conversation.md as a new entry and returns its key; with an
+   * entry, replaces that entry's text with `text` where its remembered text still stands at its remembered place, and
+   * otherwise appends `text` as the entry's new place. Written through a temporary name and renamed into place,
+   * journaled, uninterruptible inside its permit, and serialized with `converse`, which appends and moves no entry.
    */
-  converseReplacing(previous: string | null, next: string): Effect.Effect<void, StoreError>;
+  converseEntry(entry: ConversationEntry | null, text: string): Effect.Effect<ConversationEntry, StoreError>;
   recordUsage(line: UsageLine): Effect.Effect<void, StoreError>;
   usageLines(): Effect.Effect<UsageLines, StoreError>;
   /**

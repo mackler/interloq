@@ -41,7 +41,7 @@ import { TASK_DISPUTE_FIELD } from "../src/schema.ts";
 import type { StartRequest } from "../src/protocol.ts";
 import type { SuiteResult } from "../src/suite.ts";
 import { type EndWaitResult, makeWaits, waitCounter, type WaitHandle, type WaitId, type Waits } from "../src/waits.ts";
-import { type Decider, type DeciderShape, type OpenQuestions, Planner, type PlannerShape, type PlanningCapability, type PlanningPurpose, type QuestionFrame, type AskKind, type DuringAnswer, type OpenQuestionsShape, Reviewer, type ReviewerShape, type ReviewReply, type ReviewSession, RunConfig, RunKind, type Services, type StepReply, type StepReporter, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, type Taken, Tracker, Ui, type UiShape } from "../src/services.ts";
+import { type Decider, type DeciderShape, type OpenQuestions, Planner, type PlannerShape, type PlanningCapability, type PlanningPurpose, type QuestionFrame, type AskKind, type DuringAnswer, type OpenQuestionsShape, Reviewer, type ReviewerShape, type ReviewReply, type ReviewSession, REVIEW_PURPOSE, RunConfig, RunKind, type Services, type StepReply, type StepReporter, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, type Taken, Tracker, Ui, type UiShape } from "../src/services.ts";
 import { type Platform, platformLayer } from "../src/platform.ts";
 import { makeStore, storeLayer } from "../src/store.ts";
 import { type DeciderDeps, deciderLayer } from "../src/decision.ts";
@@ -700,7 +700,7 @@ export class ScriptedPlanner implements PlannerShape {
  * `raw` replaces the reply text, for a reply that is not a review (or not JSON). `inputTokens` is the turn's input as
  * Codex would report it (issue #165), null without one.
  */
-export type ReviewStep = Review & { inputTokens?: number; fault?: string; /** Issue #233: fails the turn by the adapter's own mapping, turnFailure of src/codex.ts, from this message, or, issue #270, a failure's recorded cause and exit text. */ failure?: string | CodexFailureText; /** Issue #251: the reset Codex's session file recorded for the failure, passed to turnFailure. */ failureReset?: LimitReset; /** Issue #201: the network code the fault carries. */ faultCode?: NetworkCode; plan?: string; raw?: string; touchProject?: boolean; editRecord?: string; onCall?: () => void; /** Issue #153: the turn waits for this promise (interruptibly) before it is taken. */ gate?: () => Promise<void>; /** Issue #276: on a Claude Code reviewer's session, the request is refused as too long. */ sessionTooLong?: boolean };
+export type ReviewStep = Review & { inputTokens?: number; fault?: string; /** Issue #233: fails the turn by the adapter's own mapping, turnFailure of src/codex.ts, from this message, or, issue #270, a failure's recorded cause and exit text. */ failure?: string | CodexFailureText; /** Issue #251: the reset Codex's session file recorded for the failure, passed to turnFailure. */ failureReset?: LimitReset; /** Issue #201: the network code the fault carries. */ faultCode?: NetworkCode; plan?: string; raw?: string; touchProject?: boolean; editRecord?: string; onCall?: () => void; /** Issue #153: the turn waits for this promise (interruptibly) before it is taken. */ gate?: () => Promise<void>; /** Issue #276: on a Claude Code reviewer's session, the request is refused as too long. */ sessionTooLong?: boolean; /** Issue #264 (W4-R1-S35-1): a step part's turn announced with AgentCallStarted and AgentCallEnded of purpose review, as the Codex adapter announces every turn. */ callEvents?: boolean };
 
 /** One scripted turn's outcome, as the scripted reviewer's session reads it. */
 type ScriptedTurn = { text: string; inputTokens: number | null; fault: string | null; faultCode: NetworkCode | null; failure: CodexFailureText | null; failureReset: LimitReset | null; sessionTooLong: boolean };
@@ -766,7 +766,7 @@ export class ScriptedReviewer implements ReviewerShape {
           const key = source === "fallback" ? null : partOf(prompt);
           const thread = turns > 0 ? sessionId : null;
           turns += 1;
-          const taken = source === "fallback" ? Effect.sync(() => this.fallbackTurn(prompt)) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : Effect.sync(() => this.partTurn(prompt, key));
+          const taken = source === "fallback" ? Effect.sync(() => this.fallbackTurn(prompt)) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : this.partGated(key).pipe(Effect.andThen(Effect.sync(() => this.partTurn(prompt, key))));
           return taken.pipe(Effect.map((reply) => ({ ...reply, thread })));
         }).pipe(
           Effect.flatMap((reply): ReturnType<ReviewSession["review"]> =>
@@ -794,6 +794,27 @@ export class ScriptedReviewer implements ReviewerShape {
     return Effect.suspend(() => {
       const gate = prompt.includes(`/${pathOf({ kind: "terms" })}`) || prompt.includes(UPDATE_MARKER) || prompt.includes(QUESTION_READING_MARKER) ? undefined : this.reviews[0]?.gate;
       return gate === undefined ? Effect.void : Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void)));
+    });
+  }
+  /** The Ui a step part's turn announces its call on (`callEvents`); set by testWiring. */
+  ui: UiShape | null = null;
+  private partCalls = 0;
+  /**
+   * Issue #264 (W4-R1-S35-1): a step part's next review's gate, waited for interruptibly before its turn is taken, inside
+   * its call's announcement where the step asks for one.
+   */
+  private partGated(key: string): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const step = this.partReviews[key]?.[0];
+      const gate = step?.gate;
+      const held = gate === undefined ? Effect.void : Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void)));
+      const ui = this.ui;
+      if (step?.callEvents !== true || ui === null) return held;
+      const callId = `codex-part-${++this.partCalls}`;
+      return ui.notify({ _tag: "AgentCallStarted", agent: "codex", purpose: REVIEW_PURPOSE, callId }).pipe(
+        Effect.andThen(held),
+        Effect.onExit((exit) => ui.notify({ _tag: "AgentCallEnded", agent: "codex", ok: Exit.isSuccess(exit), callId })),
+      );
     });
   }
   /** Issue #252: the reviews of a code review's step parts by part key, apart from `reviews`; without one, a part raises nothing. */
@@ -1194,6 +1215,7 @@ export function testWiring(repo: string, options: TestOptions = {}): { wiring: W
   const shownUi: UiShape = options.ui ?? (options.wrapUi === undefined ? ui : options.wrapUi(ui));
   planner.ui = shownUi;
   const reviewer = new ScriptedReviewer(paths, options.reviews ?? []);
+  reviewer.ui = shownUi;
   reviewer.termsReviews = [...(options.termsReviews ?? [])];
   reviewer.updateChecks = [...(options.updateChecks ?? [])];
   reviewer.readings = [...(options.readings ?? [])];

@@ -43,9 +43,20 @@ export type CalendarDate = Brand.Branded<Readonly<{ year: number; month: number;
 /** Why a year, month and day are not a date: a month outside 1–12 or a day the month lacks (Feb 30, Nov 31). */
 export type InvalidCalendarDate = Readonly<{ _tag: "InvalidCalendarDate"; year: number; month: number; day: number }>;
 
+/**
+ * The instant a UTC date and time name, its year kept as given (W4-R5-S1-1): Date.UTC maps years 0 to 99 to 1900 to
+ * 1999, so the year is set with setUTCFullYear. A month, day or hour out of its range carries over, as Date.UTC does.
+ */
+const utcOf = (year: number, month: number, day: number, hour: number, minute: number, second: number): number => {
+  const d = new Date(0);
+  d.setUTCFullYear(year, month - 1, day);
+  d.setUTCHours(hour, minute, second, 0);
+  return d.getTime();
+};
+
 /** The date a year, month (1–12) and day name, where that day exists. */
 export const calendarDateOf = (year: number, month: number, day: number): Result.Result<CalendarDate, InvalidCalendarDate> =>
-  Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day) && month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
+  Number.isInteger(year) && Number.isInteger(month) && Number.isInteger(day) && month >= 1 && month <= 12 && day >= 1 && day <= new Date(utcOf(year, month + 1, 0, 0, 0, 0)).getUTCDate()
     ? Result.succeed({ year, month, day } as CalendarDate)
     : Result.fail({ _tag: "InvalidCalendarDate", year, month, day });
 
@@ -135,15 +146,17 @@ export const codexRetryTimeIn = (text: string, zone: TimeZoneName): LocalRetryTi
   return Result.isSuccess(date) ? { date: date.success, time: time.success, zone } : null;
 };
 
-/** A formatter of a zone's wall-clock fields on the 24-hour clock. */
+/** A formatter of a zone's wall-clock fields on the 24-hour clock, with the era, so a year before 1 reads back (P5-R1-6). */
 const wallFormat = (zone: TimeZoneName): Intl.DateTimeFormat =>
-  new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+  new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", era: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
 
 /** The wall-clock time of an instant in a formatter's zone, as the instant that wall time names in UTC, to the second. */
 const wallAsUtc = (format: Intl.DateTimeFormat, ms: number): number => {
   const parts = format.formatToParts(ms);
   const field = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
-  return Date.UTC(field("year"), field("month") - 1, field("day"), field("hour"), field("minute"), field("second"));
+  // Intl writes the astronomical year 1 − y as year y of the BC era.
+  const bc = parts.find((p) => p.type === "era")?.value === "BC";
+  return utcOf(bc ? 1 - field("year") : field("year"), field("month"), field("day"), field("hour"), field("minute"), field("second"));
 };
 
 const HOUR_MS = 3600_000;
@@ -175,12 +188,12 @@ const wallToInstant = (wallMs: number, zone: TimeZoneName): number => {
  */
 export const instantOn = (at: TimeOfDay, dayOfMs: number, dayOffset: 0 | 1): number => {
   const day = new Date(wallAsUtc(wallFormat(at.zone), dayOfMs));
-  return wallToInstant(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + dayOffset, at.time.hour, at.time.minute), at.zone);
+  return wallToInstant(utcOf(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate() + dayOffset, at.time.hour, at.time.minute, 0), at.zone);
 };
 
 /** The instant of a date and a time of day in a zone (issue #264): an ambiguous time its earlier instant, a nonexistent one with the offset before the gap. */
 export const instantOfLocal = (date: CalendarDate, time: ClockTime, zone: TimeZoneName): number =>
-  wallToInstant(Date.UTC(date.year, date.month - 1, date.day, time.hour, time.minute), zone);
+  wallToInstant(utcOf(date.year, date.month, date.day, time.hour, time.minute, 0), zone);
 
 /**
  * The margin added to a usage limit's stated reset (issue #68): the wait lasts until the reset plus this, and never less

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { countOfKind, describeEvent, foreseenPhases, type Iteration, iterationsOf, phaseName, type UiEvent } from "../src/uiEvents.ts";
-import { para, plain } from "./helpers.ts";
-import { Result } from "effect";
+import { finished, para, plain, type ReviewStep, scriptedStart, steppingClock, tempRepo, testWiring } from "./helpers.ts";
+import { Clock, Effect, Result } from "effect";
+import { program } from "../src/program.ts";
 import { shownExplanations } from "../src/question.ts";
 import * as prompts from "../src/prompts.ts";
 
@@ -41,7 +42,7 @@ const examples: { [K in UiEvent["_tag"]]: [Extract<UiEvent, { _tag: K }>, RegExp
   TrackerRetrying: [{ _tag: "TrackerRetrying", wait: 1, tracker: "GitHub", what: "reading item 155", attempt: 2, of: 5, delaySeconds: 30, fault: "no answer", fromMs: 0, untilMs: 30_000 }, /^GitHub: request failed while reading item 155, retry 2 of 5 in 30 s \(no answer\)$/],
   TrackerRecovered: [{ _tag: "TrackerRecovered", tracker: "GitHub" }, /^GitHub: request succeeded$/],
   TrackerRateLimitWaiting: [{ _tag: "TrackerRateLimitWaiting", tracker: "GitLab", what: "reading item 130", stated: false, fromMs: 0, untilMs: 60_000, wait: 1 }, /^GitLab refused the request while reading item 130 for its rate limit; it stated no reset, so trying again in 60 seconds\.$/],
-  UsageLimitWaiting: [{ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 9_000_000, refusalUrl: null }, /^Claude Code: five-hour session limit reached; Interloq waits until 1970-01-01 02:30 UTC, then continues$/],
+  UsageLimitWaiting: [{ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 9_000_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null }, /^Claude Code: five-hour session limit reached; Interloq waits until 1970-01-01 02:30 UTC, then continues$/],
   // Issue #215: a wait the developer ended early.
   WaitEndedEarly: [{ _tag: "WaitEndedEarly", wait: 3 }, /^you ended wait 3 early$/],
   // Issue #264 (W2-R3-1): a wait's end event is the page's bookkeeping alone, with no line of its own.
@@ -115,7 +116,7 @@ test("foreseenPhases: each iteration's suite run follows its Code review, number
 // Issue #170: each basis of a usage limit's wait is described by the prompts' line for it.
 test("describeEvent of a usage limit's wait is usageLimitWaitLine for each basis", () => {
   for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: 1_800_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 3, passed: null }, { kind: "noKnownEnd", attempt: 3, passed: { namedMs: 1_800_000, assumedZone: null } }] as const) {
-    const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: 0, untilMs: 300_000, refusalUrl: null };
+    const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: 0, untilMs: 300_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
     assert.equal(describeEvent(event), prompts.usageLimitWaitLine("claude", null, basis, 300_000, null));
     assert.ok(!describeEvent(event).includes("no stated end"));
   }
@@ -123,7 +124,7 @@ test("describeEvent of a usage limit's wait is usageLimitWaitLine for each basis
   assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3, passed: null }, 300_000, null), /did not match a form Interloq reads, so Interloq does not know when the limit ends\. Interloq makes try 3 at 1970-01-01 00:05 UTC/);
   assert.match(prompts.usageLimitWaitLine("claude", null, { kind: "noKnownEnd", attempt: 3, passed: null }, 300_000, null), /every 5 minutes/);
   // W2-R1-2: a stated time already past is described as passed.
-  assert.match(describeEvent({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis: { kind: "noKnownEnd", attempt: 3, passed: { namedMs: 1_800_000, assumedZone: null } }, fromMs: 0, untilMs: 300_000, refusalUrl: null }), /the time it named to try again, 1970-01-01 00:30 UTC, has passed/);
+  assert.match(describeEvent({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis: { kind: "noKnownEnd", attempt: 3, passed: { namedMs: 1_800_000, assumedZone: null } }, fromMs: 0, untilMs: 300_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null }), /the time it named to try again, 1970-01-01 00:30 UTC, has passed/);
 });
 
 // The seam of the model lines: the event describes itself with modelLine, which is the text the run said before ModelNamed.
@@ -164,4 +165,17 @@ test("describeEvent of SuiteParts is suitePartsText of its parts", () => {
     { name: "npm run build", state: { _tag: "Running" as const, startedAt: "2026-11-26T10:00:00.000Z" } },
   ];
   for (const forecast of [true, false]) assert.equal(describeEvent({ _tag: "SuiteParts", phase: { kind: "suite", n: 2 }, forecast, parts }), prompts.suitePartsText(parts, forecast));
+});
+
+// Issue #264 (W3-R1-1): the seam: a run refused three times describes its third wait by the aggregate line waitOutLimit
+// said for that refusal, both built from one set of values.
+test("describeEvent of a third refusal's UsageLimitWaiting is the aggregate line said for it", async () => {
+  const unread: ReviewStep = { issues: [], failure: "You've hit your usage limit. Try again later." };
+  const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: { questions_for_user: [] }, plan: "v1" }], reviews: [unread, unread, unread, { issues: [] }, { issues: [] }], execs: [finished] });
+  const { clock } = steppingClock(Date.UTC(2026, 10, 10, 1, 10));
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock))), 0);
+  const third = probe.ui.notified.filter((e) => e._tag === "UsageLimitWaiting")[2];
+  assert.ok(third !== undefined && third._tag === "UsageLimitWaiting" && third.refusals === 3);
+  const said = probe.ui.said.filter((l) => /refused 3 times/u.test(l));
+  assert.deepEqual(said, [describeEvent(third)]);
 });

@@ -1,5 +1,5 @@
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import Dashboard from "./components/Dashboard.svelte";
 import * as prompts from "../../src/prompts.ts";
 import { plainBlocks, plainPieces } from "../../src/pieces.ts";
@@ -7,7 +7,7 @@ import type { PresentedQuestion } from "../../src/question.ts";
 import { shownOf } from "./test-setup.ts";
 import type { ProcessKey } from "../../src/liveOutput.ts";
 import { applyOutput, COMPACT_PANEL_LINES, EMPTY_PANEL, type LivePanel } from "./livePanel.ts";
-import { type AnsweredEntry, type Dashboard as DashboardView, emptyDashboard, emptyRun, foldEvent, type RunView } from "./state.ts";
+import { type AnsweredEntry, countdownView, type Dashboard as DashboardView, emptyDashboard, emptyRun, foldEvent, type RunView } from "./state.ts";
 import type { LimitWaitBasis } from "../../src/limitReset.ts";
 import type { UiEvent } from "../../src/uiEvents.ts";
 
@@ -77,7 +77,7 @@ describe("the dashboard", () => {
     const now = Date.now();
     const retry = mountDashboard(runWith({ status: { _tag: "Activity", text: "Codex — retry" } }, { retry: { agent: "codex", purpose: "review", text: "retry", wait: { fromMs: now - 1000, untilMs: now + 60_000, waitId: 1 } } }));
     expect(retry.target.querySelector("[data-retry-wait]")).not.toBe(null);
-    const limit = mountDashboard(runWith({}, { limitWaits: [{ agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: now - 1000, untilMs: now + 60_000, waitId: 2, refusalUrl: null }] }));
+    const limit = mountDashboard(runWith({}, { limitWaits: [{ agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: now - 1000, untilMs: now + 60_000, waitId: 2, refusalUrl: null, refusals: 1, firstRefusalMs: now - 1000, latestRefusalMs: now - 1000 }] }));
     expect(limit.target.querySelector("[data-limit-wait]")).not.toBe(null);
   });
 
@@ -218,7 +218,7 @@ describe("the live panel in the dashboard", () => {
 describe("issue #264: overlapping waits on the dashboard", () => {
   const FROM = Date.now() - 1000;
   const T = new Date(FROM).toISOString();
-  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number, fromMs = FROM): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage" });
+  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number, fromMs = FROM): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage", refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
   const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
   const fold = (events: readonly UiEvent[]): RunView =>
     events.reduce(
@@ -248,6 +248,81 @@ describe("issue #264: overlapping waits on the dashboard", () => {
     }
   });
 
+  // W3-R1-1: the status line shows A's activity line, the wait the countdown, the notice and Try again now concern,
+  // through B's announcement and B's natural end in the producer's order.
+  test("W3-R1-1: the status line shows A's activity line after A, B and B's end, with their lines said", () => {
+    const sayLine = (text: string) => ({ _tag: "Said", text }) as const;
+    const waitLine = (w: UiEvent) => {
+      const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+      return sayLine(prompts.usageLimitWaitLine("codex", e.limitType, e.basis, e.untilMs, null));
+    };
+    const notifiedOf = (event: UiEvent) => ({ _tag: "Notified", event }) as const;
+    const events = [
+      notifiedOf(A),
+      waitLine(A),
+      notifiedOf(B),
+      waitLine(B),
+      notifiedOf({ _tag: "UsageLimitWaitEnded", wait: 2 }),
+      notifiedOf({ _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 120_000 }),
+      sayLine(prompts.usageLimitLiftedLine("codex", "codex_usage_limit", 120_000)),
+    ];
+    const run = events.reduce(
+      (r, event) => foldEvent(r, { time: T, event }),
+      foldEvent(emptyRun(1), { time: T, event: { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "7", title: "t" } } as never }),
+    );
+    const { target } = mountWith(run);
+    const a = A as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+    expect(target.querySelector("[data-status]")?.textContent).toBe(`Codex — ${prompts.usageLimitActivity(a.limitType, a.basis, a.untilMs)}`);
+  });
+
+  // W3-R1-1 (S51): a wait of the run's third refusal shows the run's aggregate line in the status line.
+  test("W3-R1-1 (S51): the status line of a wait of 3 refusals is the run's aggregate line", () => {
+    const third = { ...(A as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>), refusals: 3, firstRefusalMs: FROM - 600_000, latestRefusalMs: FROM };
+    const { target } = mountWith(fold([third]));
+    expect(target.querySelector("[data-status]")?.textContent).toBe(prompts.limitRefusalsLine("codex", third.limitType, 3, FROM - 600_000, FROM, third.untilMs));
+  });
+
+  // W3-R1-S26-2, W3-R1-S26-3: the full dashboard's section counts the run's waits still running, a rendered fact test
+  // (43) waits for; the notice names A's end, and the control and the countdown concern A, before and after B's end.
+  const ended2: UiEvent[] = [{ _tag: "UsageLimitWaitEnded", wait: 2 }, { _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 120_000 }];
+  const sectionOf = (target: HTMLElement) => target.querySelector("section.dashboard");
+  test("W3-R1-S26-3: data-limit-waits counts the waits still running: 2, then 1 after B's end, then 0 after A's", () => {
+    expect(sectionOf(mountWith(fold([A, B])).target)?.getAttribute("data-limit-waits")).toBe("2");
+    expect(sectionOf(mountWith(fold([A, B, ...ended2])).target)?.getAttribute("data-limit-waits")).toBe("1");
+    expect(sectionOf(mountWith(fold([A, B, ...ended2, { _tag: "UsageLimitWaitEnded", wait: 1 }])).target)?.getAttribute("data-limit-waits")).toBe("0");
+  });
+
+  test("W3-R1-S26-2: the notice names A's end, and the control ends A, before and after B's end", () => {
+    const a = A as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+    for (const events of [[A, B], [A, B, ...ended2]]) {
+      const { target, ended } = mountWith(fold(events));
+      expect(noticeOf(target)?.textContent).toContain(prompts.longWaitEndText("codex", a.limitType, a.fromMs, a.untilMs));
+      target.querySelector<HTMLButtonElement>('button[name="end-wait"]')!.click();
+      expect(ended).toEqual([1]);
+    }
+  });
+
+  // W4-R1-S36-1: on a clock fixed inside both waits, A's time remaining and progress differ from C's, so the rendered
+  // countdown is shown to be A's.
+  test("W3-R1-S26-2: with A and C, the countdown's time remaining and progress are A's, and the notice names A's end", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(FROM + 7_185_000);
+      const longA = waitOf(1, RESET, FROM + 7_200_000) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+      const C = waitOf(3, { kind: "noKnownEnd", attempt: 1, passed: null }, FROM + 7_200_000 + 270_000, FROM + 7_170_000);
+      const { target } = mountWith(fold([longA, C]));
+      const a = countdownView({ fromMs: longA.fromMs, untilMs: longA.untilMs }, FROM + 7_185_000)!;
+      const wait = target.querySelector("[data-limit-wait]");
+      expect(wait).not.toBe(null);
+      expect(target.querySelector("[data-remaining]")?.textContent).toBe(prompts.remainingTime(15_000));
+      expect(prompts.remainingTime(a.remainingMs)).toBe(prompts.remainingTime(15_000));
+      expect(wait!.querySelector("[aria-valuenow]")?.getAttribute("aria-valuenow")).toBe("100");
+      expect(noticeOf(target)?.textContent).toContain(prompts.longWaitEndText("codex", longA.limitType, longA.fromMs, longA.untilMs));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("issue #264: with a long reset wait A near its end and a later-ending wait C with no known end, the countdown and notice concern A", () => {
     const longA = waitOf(1, RESET, FROM + 7_200_000);
     const C = waitOf(3, { kind: "noKnownEnd", attempt: 1, passed: null }, FROM + 7_200_000 + 270_000, FROM + 7_170_000);
@@ -255,5 +330,35 @@ describe("issue #264: overlapping waits on the dashboard", () => {
     expect(noticeOf(target)).not.toBe(null);
     target.querySelector<HTMLButtonElement>('button[name="end-wait"]')!.click();
     expect(ended).toEqual([1]);
+  });
+});
+
+// Issue #264 (the developer's answer of planning phase 5): while a long-wait notice is shown in a window lower than 450
+// pixels the full live panel, its handle included, is not rendered; at 450 pixels, or without a notice, it is.
+describe("issue #264: the live panel hidden below 450 pixels during a long wait", () => {
+  const FROM = Date.now() - 1000;
+  const longRun = (): RunView => ({
+    ...emptyRun(1),
+    mode: "implementation",
+    item: { id: "264", title: "t" },
+    limitWaits: [{ agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: FROM + 2 * 86_400_000, waitId: 2, refusalUrl: "https://chatgpt.com/codex/settings/usage", refusals: 1, firstRefusalMs: FROM, latestRefusalMs: FROM }],
+  });
+  const at = (height: number, run: RunView) => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    return mountDashboard(run).target;
+  };
+  test("hidden with a notice at 400 pixels", () => {
+    const target = at(400, longRun());
+    expect(target.querySelector("[data-long-wait-notice]")).not.toBe(null);
+    expect(target.querySelector("[data-live-resize]")).toBe(null);
+    expect(target.querySelector("[data-live-output]")).toBe(null);
+  });
+  test("shown with a notice at 450 pixels, and without a notice at 400", () => {
+    for (const [h, run] of [[450, longRun()], [400, runWith({})]] as const) {
+      const target = at(h, run);
+      expect(target.querySelector("[data-live-resize]")).not.toBe(null);
+      expect(target.querySelector("[data-live-output]")).not.toBe(null);
+      document.body.innerHTML = "";
+    }
   });
 });

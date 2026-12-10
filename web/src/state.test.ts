@@ -20,7 +20,7 @@ import { attachedOf, type PresentedQuestion, shownExplanations } from "../../src
 import { Result } from "effect";
 import { piecesText, plainBlocks, plainPieces } from "../../src/pieces.ts";
 import { RUN_MODES, type RunMode } from "../../src/runMode.ts";
-import { shownLimitWait, limitPauseOf, shownItemsWait, shownAnalysis, queueSent, queueShown, queueUnsent, shownDraft, refreshSent, shownMark, abandonedInChain, closeRun, focusList, focusRun, modeWaiting, presented, refinementInProgress, runTabs, startableOf, startRequested, shownRun, emptyDashboard, lastAnswer, type RunView, statusText, chainRunsToggled, chainSent, chainShown, chainUnsent, chooseTerms, shownTerms, type ItemsView as ItemsViewOf, itemsRequested, selectMode, bandKey, countdownView, emptyRun, foldEvent, type TimelineEntry, begun as entryBegun, limitWaitView, type ShownPlan, shownPlan, type Band, bandsOf, callStartedAt, currentPlanStep, dismissUnsent, executing, initialState, keepUnsent, planStepState, progressOf, protocolError, reduce, showsTime, type ViewState, dismissNotice, notice } from "./state.ts";
+import { shownLimitWait, limitWaitStatus, limitPauseOf, shownItemsWait, shownAnalysis, queueSent, queueShown, queueUnsent, shownDraft, refreshSent, shownMark, abandonedInChain, closeRun, focusList, focusRun, modeWaiting, presented, refinementInProgress, runTabs, startableOf, startRequested, shownRun, emptyDashboard, lastAnswer, type RunView, statusText, chainRunsToggled, chainSent, chainShown, chainUnsent, chooseTerms, shownTerms, type ItemsView as ItemsViewOf, itemsRequested, selectMode, bandKey, countdownView, emptyRun, foldEvent, type TimelineEntry, begun as entryBegun, limitWaitView, type ShownPlan, shownPlan, type Band, bandsOf, callStartedAt, currentPlanStep, dismissUnsent, executing, initialState, keepUnsent, planStepState, progressOf, protocolError, reduce, showsTime, type ViewState, dismissNotice, notice } from "./state.ts";
 import { type ConnectionCondition, connectionNotices, messages, type Notices } from "./notices.ts";
 import { newEdit } from "./queuePending.ts";
 import { helloChain } from "./testChain.ts";
@@ -115,7 +115,7 @@ describe("the status line (issue #22)", () => {
   test("a retry's and a usage limit's wait give the status the activity line's text", () => {
     const retrying = notified({ _tag: "TransportRetrying", wait: 1, agent: "codex", purpose: "review", attempt: 1, of: 3, delaySeconds: 5, fault: "stream disconnected", fromMs: 0, untilMs: 5000 });
     for (const s of both([started, call, retrying])) expect(statusOf(s)).toBe("Codex — connection lost, retry 1 of 3 (stream disconnected)");
-    const waiting = notified({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null });
+    const waiting = notified({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
     for (const s of both([started, waiting])) expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, 60_000)}`);
   });
 
@@ -1991,7 +1991,7 @@ describe("a wait for a usage limit", () => {
   const UNTIL = FROM + 9_060_000;
   const call: UiEvent = { _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId: "claude-1" };
   const failed: UiEvent = { _tag: "AgentCallEnded", agent: "claude", ok: false, callId: "claude-1" };
-  const waitingFor: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
+  const waitingFor: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
   const lifted: UiEvent = { _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: 9_060_000 };
   const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
 
@@ -2002,7 +2002,7 @@ describe("a wait for a usage limit", () => {
 
   test("the wait sets limitWait, and the activity line names the limit and the instant it lifts", () => {
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor)])) {
-      expect(shownLimitWait(runOf(s, "implementation")!)).toEqual({ agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 1, refusalUrl: null });
+      expect(shownLimitWait(runOf(s, "implementation")!)).toEqual({ agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 1, refusalUrl: null, refusals: 1, firstRefusalMs: FROM, latestRefusalMs: FROM });
       expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`);
       expect(statusOf(s)).toContain("five-hour session limit");
       expect(statusOf(s)).toContain("08:03 UTC");
@@ -2012,7 +2012,7 @@ describe("a wait for a usage limit", () => {
   // Issue #170: the activity line of each basis is the prompts' text for that basis (one event gives both sides).
   test("the activity line of each basis is usageLimitActivity for it", () => {
     for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null }] as const) {
-      const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
+      const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
       for (const s of both([started, notified(call), notified(failed), notified(event)])) expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity(event.limitType, event.basis, event.untilMs)}`);
     }
   });
@@ -2020,7 +2020,7 @@ describe("a wait for a usage limit", () => {
   // Issue #264 (W2-R1-2): a stated time already past is shown as passed, never as an unreadable message.
   test("issue #264: the activity line of a wait whose stated time has passed names that time as passed", () => {
     const basis = { kind: "noKnownEnd", attempt: 2, passed: { namedMs: FROM - 60_000, assumedZone: null } } as const;
-    const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "codex", purpose: "review", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
+    const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "codex", purpose: "review", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
     for (const s of both([started, notified(event)])) {
       expect(statusOf(s)).toBe(`Codex — ${prompts.usageLimitActivity(null, basis, UNTIL)}`);
       expect(statusOf(s)).toContain("has passed");
@@ -2641,7 +2641,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
   const reviewEnded: UiEvent = { _tag: "AgentCallEnded", agent: "codex", ok: true, callId: "codex-1" };
   const termsCall: UiEvent = { _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId: "claude-2" };
   const termsEnded: UiEvent = { _tag: "AgentCallEnded", agent: "claude", ok: true, callId: "claude-2" };
-  const limited: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "clarification", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, refusalUrl: null };
+  const limited: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "clarification", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
   const retrying: UiEvent = { _tag: "TransportRetrying", wait: 1, agent: "claude", purpose: "clarification", attempt: 1, of: 3, delaySeconds: 5, fault: "socket hang up", fromMs: FROM, untilMs: FROM + 5000 };
   const limitText = `Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`;
   const retryText = "Claude — connection lost, retry 1 of 3 (socket hang up)";
@@ -3718,7 +3718,7 @@ describe("waits ended early", () => {
   const transport: UiEvent = { _tag: "TransportRetrying", wait: 7, agent: "codex", purpose: "review", attempt: 1, of: 3, delaySeconds: 5, fault: "x", fromMs: 0, untilMs: 5000 };
   const network: UiEvent = { _tag: "NetworkRetrying", wait: 8, agent: "claude", purpose: "planning", what: "a plan", attempt: 1, code: "EAI_AGAIN", delaySeconds: 40, fault: "x", fromMs: 0, untilMs: 40_000 };
   const tracker: UiEvent = { _tag: "TrackerRetrying", wait: 9, tracker: "GitHub", what: "reading item 1", attempt: 1, of: 5, delaySeconds: 15, fault: "x", fromMs: 0, untilMs: 15_000 };
-  const limit: UiEvent = { _tag: "UsageLimitWaiting", wait: 10, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null };
+  const limit: UiEvent = { _tag: "UsageLimitWaiting", wait: 10, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
   const runAfter = (events: readonly UiEvent[]) => runOf(fold(live([started, ...events.map(notified)])), "implementation")!;
 
   test("each of the four events sets its wait's id", () => {
@@ -4060,7 +4060,7 @@ describe("the parts of a Full test suite (issue #261)", () => {
 describe("issue #264: overlapping waits for a usage limit", () => {
   const REVIEW_PURPOSE = "review";
   const FROM = Date.UTC(2026, 10, 27, 0, 13);
-  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: REVIEW_PURPOSE, limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage" });
+  const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: REVIEW_PURPOSE, limitType: "codex_usage_limit", basis, fromMs: FROM, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage", refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
   const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
   const A = waitOf(1, RESET, FROM + 2 * 86_400_000);
   const B = waitOf(2, RESET, FROM + 120_000);
@@ -4095,6 +4095,148 @@ describe("issue #264: overlapping waits for a usage limit", () => {
       expect(shownId(s)).toBe(3);
       expect(notice(s)).toBe(null);
     }
+  });
+
+  // W3-R1-1, W3-R1-S26-1: the status line follows the shown wait, the one the countdown, the notice and Try again now
+  // concern, whatever Interloq says meanwhile; a running call's label and its tool activity stand while it runs.
+  const activityOf = (w: UiEvent) => {
+    const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+    return `Codex — ${prompts.usageLimitActivity(e.limitType, e.basis, e.untilMs)}`;
+  };
+  const waitLineOf = (w: UiEvent) => {
+    const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+    return said(prompts.usageLimitWaitLine("codex", e.limitType, e.basis, e.untilMs, null));
+  };
+  const lifted = notified({ _tag: "UsageLimitLifted", agent: "codex", limitType: "codex_usage_limit", waitedMs: 120_000 });
+  const naturalEnd = (wait: number) => [notified({ _tag: "UsageLimitWaitEnded", wait }), lifted, said(prompts.usageLimitLiftedLine("codex", "codex_usage_limit", 120_000))];
+  const earlyEnd = (wait: number) => [notified({ _tag: "WaitEndedEarly", wait }), said(prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType: "codex_usage_limit" })), notified({ _tag: "UsageLimitWaitEnded", wait })];
+  const aggregate = said(prompts.limitRefusalsLine("codex", "codex_usage_limit", 2, FROM, FROM + 60_000, FROM + 180_000));
+  const announced = [started, notified(A), waitLineOf(A), notified(B), waitLineOf(B)];
+  const stepCall = notified({ _tag: "AgentCallStarted", agent: "codex", purpose: REVIEW_PURPOSE, callId: "codex-7" });
+  const stepTool = notified({ _tag: "ToolUsed", agent: "codex", tool: "Read", target: "src/a.ts", callId: "codex-7" });
+  const stepEnded = notified({ _tag: "AgentCallEnded", agent: "codex", ok: false, callId: "codex-7" });
+
+  test("W3-R1-1: the status line is the shown wait's activity line through the other wait's announcement, ends and aggregate", () => {
+    for (const s of both([started, notified(A), waitLineOf(A)])) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both(announced)) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both([...announced, ...naturalEnd(2)])) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both([...announced, ...earlyEnd(2)])) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both([...announced, aggregate])) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both([...announced, stepCall])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([...announced, stepCall, stepEnded])) expect(statusOf(s)).toBe(activityOf(A));
+    for (const s of both([...announced, ...naturalEnd(2), ...naturalEnd(1)])) expect(statusOf(s)).not.toBe(activityOf(A));
+  });
+
+  // W4-R1-S35-2: the call's exact tool activity after every prefix of each folded tail, live and replayed, and the shown
+  // wait's status once the call ends.
+  test("W3-R1-S26-1: a running call's tool activity stands through other waits' events and lines; its end shows the shown wait again", () => {
+    const running = [started, notified(A), waitLineOf(A), stepCall, stepTool];
+    const tool = statusOf(fold(live(running)));
+    expect(tool).toContain("Read");
+    const shownStatus = (s: ViewState) => limitWaitStatus(shownLimitWait(runOf(s, "implementation")!)!);
+    const tails: RunEvent[][] = [[notified(B), waitLineOf(B)], [notified(B), waitLineOf(B), aggregate], [notified(B), waitLineOf(B), ...naturalEnd(2)], [notified(B), waitLineOf(B), ...earlyEnd(2)]];
+    for (const tail of tails) {
+      for (let k = 1; k <= tail.length; k++) for (const s of both([...running, ...tail.slice(0, k)])) expect(statusOf(s)).toBe(tool);
+      for (const s of both([...running, ...tail, stepEnded])) {
+        expect(statusOf(s)).toBe(shownStatus(s));
+        expect(statusOf(s)).toBe(activityOf(A));
+      }
+    }
+  });
+
+  // W3-R1-1 (code review 4, S51): the shown wait's status from its second refusal on is the run's aggregate line.
+  const repeated = (wait: number, refusals: number, latestMs: number, untilMs: number, basis: LimitWaitBasis = { kind: "noKnownEnd", attempt: refusals, passed: null }): UiEvent => ({
+    ...(waitOf(wait, basis, untilMs) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>),
+    fromMs: latestMs,
+    refusals,
+    firstRefusalMs: FROM,
+    latestRefusalMs: latestMs,
+  });
+  const aggregateOf = (w: UiEvent) => {
+    const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
+    return prompts.limitRefusalsLine("codex", e.limitType, e.refusals, e.firstRefusalMs!, e.latestRefusalMs!, e.untilMs);
+  };
+  const STEP = 300_000;
+  const R1 = repeated(11, 1, FROM, FROM + STEP);
+  const R2 = repeated(12, 2, FROM + STEP, FROM + 2 * STEP);
+  const R3 = repeated(13, 3, FROM + 2 * STEP, FROM + 3 * STEP);
+  const tryingAgain = said(prompts.usageLimitTryingAgainLine("codex", "codex_usage_limit"));
+  const end = (wait: number) => notified({ _tag: "UsageLimitWaitEnded", wait });
+
+  test("W3-R1-1 (S51): a wait whose event carries 3 refusals shows the run's aggregate line", () => {
+    for (const s of both([started, notified(R3), said(aggregateOf(R3))])) expect(statusOf(s)).toBe(aggregateOf(R3));
+  });
+
+  test("W3-R1-1 (S51): three refusals in the producer's order show the count after each", () => {
+    const first = [started, notified(R1), waitLineOf(R1)];
+    for (const s of both(first)) expect(statusOf(s)).toBe(activityOf(R1));
+    const second = [...first, end(11), tryingAgain, notified(R2), said(aggregateOf(R2))];
+    for (const s of both(second)) expect(statusOf(s)).toBe(aggregateOf(R2));
+    const third = [...second, end(12), tryingAgain, notified(R3), said(aggregateOf(R3))];
+    for (const s of both(third)) expect(statusOf(s)).toBe(aggregateOf(R3));
+  });
+
+  test("W3-R1-1 (S51): another wait starting and ending leaves A's aggregate; A's ends show the remaining wait; Stop task and completion clear it", () => {
+    const longR = repeated(21, 3, FROM + 2 * STEP, FROM + 2 * 86_400_000, RESET);
+    const base = [started, notified(longR), said(aggregateOf(longR))];
+    for (const s of both([...base, notified(B), waitLineOf(B), ...naturalEnd(2)])) expect(statusOf(s)).toBe(aggregateOf(longR));
+    for (const s of both([...base, notified(B), waitLineOf(B), stepCall])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([...base, notified(R2), said(aggregateOf(R2)), ...naturalEnd(21)])) expect(statusOf(s)).toBe(aggregateOf(R2));
+    for (const s of both([...base, notified(R2), said(aggregateOf(R2)), ...earlyEnd(21)])) expect(statusOf(s)).toBe(aggregateOf(R2));
+    for (const s of both([...base, endedEvent(INTERRUPTED)])) expect(statusOf(s)).not.toBe(aggregateOf(longR));
+    for (const s of both([...base, end(21)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+  });
+
+  // W4-R1-S35-3: each active wait keeps its basis, and its natural end is the producer's sequence for that basis
+  // (src/limitWait.ts): a reset's end event, its lift and the lifted line; any other basis's end event and the trying-again
+  // line; an early end the developer's event, its line and the end event.
+  test("W3-R1-1: property: with no call running, after every event the status is the shown wait's limitWaitStatus", () => {
+    const basis = fc.constantFrom<LimitWaitBasis>(RESET, { kind: "pastReset", namedMs: 0, assumedZone: null }, { kind: "noKnownEnd", attempt: 1, passed: null });
+    const step = fc.oneof(
+      fc.record({ kind: fc.constant("begin" as const), basis, length: fc.integer({ min: 60_000, max: 3 * 86_400_000 }) }),
+      fc.record({ kind: fc.constant("end" as const), pick: fc.nat(), early: fc.boolean() }),
+    );
+    const endOf = (w: { id: number; basis: LimitWaitBasis }, early: boolean): RunEvent[] =>
+      early
+        ? earlyEnd(w.id)
+        : w.basis.kind === "reset"
+          ? naturalEnd(w.id)
+          : [notified({ _tag: "UsageLimitWaitEnded", wait: w.id }), said(prompts.usageLimitTryingAgainLine("codex", "codex_usage_limit"))];
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 10 }), (steps) => {
+        let id = 0;
+        let active: { id: number; basis: LimitWaitBasis }[] = [];
+        const events: RunEvent[] = [started];
+        const check = () => {
+          for (const s of both(events)) {
+            const run = runOf(s, "implementation")!;
+            const shown = shownLimitWait(run);
+            if (shown !== null) {
+              expect(active.find((w) => w.id === shown.waitId)?.basis).toEqual(shown.basis);
+              expect(statusOf(run)).toBe(limitWaitStatus(shown));
+            }
+          }
+        };
+        for (const st of steps) {
+          if (st.kind === "begin") {
+            const w = waitOf(++id, st.basis, FROM + st.length);
+            active = [...active, { id, basis: st.basis }];
+            for (const e of [notified(w), waitLineOf(w)]) {
+              events.push(e);
+              check();
+            }
+          } else if (active.length > 0) {
+            const gone = active[st.pick % active.length]!;
+            active = active.filter((w) => w !== gone);
+            for (const e of endOf(gone, st.early)) {
+              events.push(e);
+              check();
+            }
+          }
+        }
+      }),
+      { numRuns: 100 },
+    );
   });
 
   test("issue #264: property: limitWaits are the begun and not ended waits, the shown one follows the policy, and the notice names it", () => {

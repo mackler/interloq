@@ -19,7 +19,7 @@ afterEach(() => {
 
 const NOW = 1_000_000;
 const retry: EndableWait = { fromMs: NOW, untilMs: NOW + 10_000, waitId: 4 };
-const limit: LimitWait = { agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: NOW, untilMs: NOW + 60_000, waitId: 5, refusalUrl: null };
+const limit: LimitWait = { agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: NOW, untilMs: NOW + 60_000, waitId: 5, refusalUrl: null, refusals: 1, firstRefusalMs: NOW, latestRefusalMs: NOW };
 const status = { _tag: "Activity" as const, text: "waiting" };
 
 const mountLine = (props: { retry?: EndableWait | null; wait?: LimitWait | null; compact?: boolean; sent?: boolean }) => {
@@ -60,5 +60,16 @@ describe("the control that ends a wait", () => {
 
   test("the control is disabled once a frame was sent for its wait", () => {
     expect(mountLine({ retry, sent: true }).button()!.disabled).toBe(true);
+  });
+});
+
+// Issue #264 (the developer's answer of planning phase 5): in the full form the status text and Try again now share one
+// row container, so the button can stand beside the text; the alignment itself is measured by L51.
+describe("issue #264: the full status line's row", () => {
+  test("the status text and Try again now are in one div.row", () => {
+    const l = mountLine({ wait: limit });
+    const row = l.target.querySelector("[data-status]")?.parentElement;
+    expect(row?.matches("div.row")).toBe(true);
+    expect(row?.contains(l.button())).toBe(true);
   });
 });

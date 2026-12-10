@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { Result } from "effect";
 import { describe, expect, test } from "vitest";
 import { PANEL_LINES } from "./livePanel.ts";
-import { ABOVE_MIN_REM, afterDrag, afterKey, FLOOR_PANEL_LINES, LINE_REM, linePx, MAX_PANEL_LINES, maxPanelLines, MIN_PANEL_LINES, minPanelLines, panelBudgetPx, panelLinesOf, runningListLines, SHORT_COLUMN_REM, shownLines } from "./panelHeight.ts";
+import { ABOVE_MIN_REM, afterDrag, afterKey, FLOOR_PANEL_LINES, LINE_REM, linePx, MAX_PANEL_LINES, maxPanelLines, MIN_PANEL_LINES, minPanelLines, panelBudgetPx, panelHiddenForWait, panelLinesOf, runningListLines, SHORT_COLUMN_REM, shownLines } from "./panelHeight.ts";
 
 describe("panel height", () => {
   test("panelLinesOf admits whole numbers within the bounds alone", () => {
@@ -127,5 +127,45 @@ describe("panel height", () => {
       { numRuns: 200, seed: 2212 },
     );
     expect(PANEL_LINES).toBeGreaterThanOrEqual(MIN_PANEL_LINES);
+  });
+});
+
+// Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): while a long-wait notice is shown the room kept
+// above the panel is the larger of its 2rem minimum and the height the notice's reserve needs; null changes nothing.
+describe("the room reserved above the panel", () => {
+  test("null gives today's results; a reserve larger than 2rem sets the budget and the maximum; a smaller one changes nothing", () => {
+    expect(panelBudgetPx(800, 16, null)).toBe(panelBudgetPx(800, 16));
+    expect(maxPanelLines(800, 100, 16, null)).toBe(maxPanelLines(800, 100, 16));
+    expect(panelBudgetPx(800, 16, 500)).toBe(300);
+    expect(panelBudgetPx(400, 16, 500)).toBe(0);
+    expect(maxPanelLines(800, 100, 16, 500)).toBe(Math.floor((800 - 100 - 500) / (LINE_REM * 16)));
+    expect(maxPanelLines(400, 100, 16, 500)).toBe(FLOOR_PANEL_LINES);
+    expect(panelBudgetPx(800, 16, 10)).toBe(panelBudgetPx(800, 16));
+    expect(maxPanelLines(800, 100, 16, 10)).toBe(maxPanelLines(800, 100, 16));
+  });
+  test("property: the reserve's room is the larger of 2rem and the reserve, the budget never below 0, the lines never below the floor", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 3000 }), fc.integer({ min: 0, max: 400 }), fc.constantFrom(12, 16, 20), fc.option(fc.integer({ min: 0, max: 3000 }), { nil: null }), (available, chrome, root, reserve) => {
+        const kept = Math.max(ABOVE_MIN_REM * root, reserve ?? 0);
+        expect(panelBudgetPx(available, root, reserve)).toBe(Math.max(0, available - kept));
+        const max = maxPanelLines(available, chrome, root, reserve);
+        expect(max).toBe(Math.min(Math.max(Math.floor((available - chrome - kept) / (LINE_REM * root)), FLOOR_PANEL_LINES), MAX_PANEL_LINES));
+        expect(max).toBeGreaterThanOrEqual(FLOOR_PANEL_LINES);
+      }),
+    );
+  });
+});
+
+// Issue #264 (the developer's answer of planning phase 5): the full live panel is hidden while a long-wait notice is
+// shown in a window lower than 450 pixels, and nowhere else.
+describe("panelHiddenForWait", () => {
+  test("examples", () => {
+    for (const h of [300, 400, 449, 450, 800]) expect(panelHiddenForWait(false, h)).toBe(false);
+    expect(panelHiddenForWait(true, 449)).toBe(true);
+    expect(panelHiddenForWait(true, 400)).toBe(true);
+    expect(panelHiddenForWait(true, 450)).toBe(false);
+  });
+  test("hidden exactly where a notice is shown below 450 pixels", () => {
+    fc.assert(fc.property(fc.boolean(), fc.integer({ min: 0, max: 4000 }), (shown, h) => panelHiddenForWait(shown, h) === (shown && h < 450)));
   });
 });

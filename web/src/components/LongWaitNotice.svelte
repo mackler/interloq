@@ -4,7 +4,9 @@
   // errors]. It names the end and how far off it is, what ends the wait at once (credits bought at the refusal's address,
   // then the status line's Try again now, the one control, issue #215), and what Stop task does. It asks nothing and holds
   // no control of its own, since the run keeps waiting by itself (behavior 1); it asserts only those three things. An
-  // outlined M3 surface, `role="note"`, the address a link opening a new tab.
+  // outlined M3 surface, `role="note"`, the address a link opening a new tab. The element the region above the live
+  // panel must reach while the notice is shown, the link or else the credits paragraph, carries `data-long-wait-reserve`;
+  // that paragraph comes first, so the region reaches it soonest (the developer's answer of planning phase 5).
   import { LONG_WAIT_NOTICE_LABEL, longWaitCreditsText, longWaitEndText, longWaitStopText } from "../../../src/prompts.ts";
   import type { LongWaitNotice } from "../longWait.ts";
   type Props = { notice: LongWaitNotice };
@@ -19,12 +21,12 @@
 </script>
 
 <div class="notice m3-font-body-medium" role="note" aria-label={LONG_WAIT_NOTICE_LABEL} data-long-wait-notice>
-  <p>{longWaitEndText(notice.agent, notice.limitType, notice.fromMs, notice.untilMs)}</p>
   {#if parts !== null && notice.url !== null}
-    <p>{parts[0]}<a href={notice.url} target="_blank" rel="noopener noreferrer">{notice.url}</a>{parts[1]}</p>
+    <p>{parts[0]}<a href={notice.url} target="_blank" rel="noopener noreferrer" data-long-wait-reserve>{notice.url}</a>{parts[1]}</p>
   {:else}
-    <p>{credits}</p>
+    <p data-long-wait-reserve>{credits}</p>
   {/if}
+  <p>{longWaitEndText(notice.agent, notice.limitType, notice.fromMs, notice.untilMs)}</p>
   <p>{longWaitStopText(notice.mode)}</p>
 </div>
 

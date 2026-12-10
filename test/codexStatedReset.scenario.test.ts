@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Clock, Effect, Fiber } from "effect";
-import { CODEX_USAGE_LIMIT_TYPE, USAGE_LIMIT_MARGIN_SECONDS } from "../src/limitReset.ts";
+import { CODEX_USAGE_LIMIT_TYPE, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 import { exitCodeOf, program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
@@ -120,4 +120,30 @@ test("(3) passed: a stated dated time already past is worded as passed on every 
     tryingAgain,
   ]);
   for (const entry of entries) assert.ok(!entry.includes("did not match"), entry);
+});
+
+// W4-R5-S1-1 (P1-R1-2): a stated time in year 99 keeps its year through the refusal, the wait planning and the records.
+test("issue #264: a stated time in year 99", async () => {
+  const text = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Jan 1st, 0099 1:00 AM.";
+  const { wiring, probe } = testWiring(tempRepo(), {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [], failure: text }, { issues: [], failure: text }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  const start = Date.parse("2026-11-12T00:00:00Z");
+  const { clock } = steppingClock(start);
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock))), 0);
+  const named = new Date(0);
+  named.setUTCFullYear(99, 0, 1);
+  named.setUTCHours(1, 0, 0, 0);
+  const namedMs = named.getTime();
+  const [w1, w2] = waitingOf(probe.ui.notified);
+  assert.ok(w1 !== undefined && w2 !== undefined);
+  assert.deepEqual(w1.basis, { kind: "pastReset", namedMs, assumedZone: "UTC" });
+  assert.equal(w1.untilMs, w1.fromMs + USAGE_LIMIT_MARGIN_SECONDS * 1000);
+  assert.deepEqual(w2.basis, { kind: "noKnownEnd", attempt: 1, passed: { namedMs, assumedZone: "UTC" } });
+  assert.equal(w2.untilMs, w2.fromMs + USAGE_LIMIT_RETRY_SECONDS * 1000);
+  assert.deepEqual(usageLines(probe.dir).filter((l) => l.kind === "usage_limit_wait").map((l) => l.basis), ["pastReset", "noKnownEnd"]);
+  const entries = limitEntries(read(probe.dir, "conversation.md"));
+  assert.ok(entries.includes(prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, w1.basis, w1.untilMs, text)), entries.join("\n---\n"));
 });

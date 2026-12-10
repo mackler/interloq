@@ -50,12 +50,21 @@ describe("the long-wait notice", () => {
     expect(el?.textContent).toContain(prompts.longWaitStopText("refinement"));
   });
 
+  test("issue #264: the credits paragraph comes first, before the end paragraph, with and without a link", () => {
+    for (const url of [URL, null]) {
+      const root = show(LongWaitNotice, { notice: notice({ url }) });
+      const paragraphs = [...(root.querySelector("[data-long-wait-notice]")?.querySelectorAll("p") ?? [])].map((p) => (p.textContent ?? "").replace(/\s+/g, " "));
+      expect(paragraphs[0]).toBe(prompts.longWaitCreditsText(url));
+      expect(paragraphs[1]).toBe(prompts.longWaitEndText("codex", "codex_usage_limit", FROM, UNTIL));
+    }
+  });
+
   test("the full dashboard shows it right under the status line; the compact one does not", () => {
     const run: RunView = {
       ...emptyRun(1),
       mode: "implementation",
       item: { id: "264", title: "t" },
-      limitWaits: [{ agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 2, refusalUrl: URL }],
+      limitWaits: [{ agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 2, refusalUrl: URL, refusals: 1, firstRefusalMs: FROM, latestRefusalMs: FROM }],
     };
     const full = show(Dashboard, { run, answersOpen: false, onAnswers: () => {} });
     const status = full.querySelector("[data-status]")?.closest(".line");
@@ -64,5 +73,21 @@ describe("the long-wait notice", () => {
     expect(status?.nextElementSibling).toBe(shown);
     const compact = show(Dashboard, { run, answersOpen: false, onAnswers: () => {}, compact: true });
     expect(compact.querySelector("[data-long-wait-notice]")).toBe(null);
+  });
+});
+
+// Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): exactly one element marks how far down the notice
+// the region above the live panel must reach: the link where the notice has one, else its credits paragraph.
+describe("the notice's reserve", () => {
+  test("with an address exactly the link carries data-long-wait-reserve; without one exactly the credits paragraph does", () => {
+    const withUrl = show(LongWaitNotice, { notice: notice() });
+    const marked = withUrl.querySelectorAll("[data-long-wait-reserve]");
+    expect(marked.length).toBe(1);
+    expect(marked[0]?.tagName).toBe("A");
+    const without = show(LongWaitNotice, { notice: notice({ url: null }) });
+    const other = without.querySelectorAll("[data-long-wait-reserve]");
+    expect(other.length).toBe(1);
+    expect(other[0]?.tagName).toBe("P");
+    expect(other[0]?.textContent).toBe(prompts.longWaitCreditsText(null));
   });
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { instantOn, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, instantOfLocal, instantOn, type LimitReset, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 
 const RUNS = { numRuns: 300, seed: 20261015 };
 const ZONES = ["UTC", "Asia/Kolkata", "America/New_York", "Etc/GMT+5"] as const;
@@ -140,6 +140,52 @@ test("a local time with no date plans the waits of the same time of day, with it
       const local = planLimitWait({ kind: "localTime", at: { date: null, time: at.time, zone: zone.success } }, refused, state);
       assert.deepEqual(local, { ...day, basis: day.basis.kind === "noKnownEnd" ? day.basis : { ...day.basis, assumedZone: zone.success } });
     }),
+    RUNS,
+  );
+});
+
+// Issue #264 (W3-R2-S18-2): four refusals naming one dated time already past: the first waits a minute (pastReset), the
+// next three are tries with no known end, each naming that time as passed in its zone; an unknown reset never names one.
+const DATED_ZONES = ["UTC", "America/New_York", "Europe/Berlin", "Asia/Kolkata", "Australia/Lord_Howe", "Pacific/Auckland"] as const;
+test("a dated time already past folds to pastReset, then three tries with no known end naming it as passed", () => {
+  fc.assert(
+    fc.property(
+      fc.constantFrom(...DATED_ZONES),
+      fc.record({ year: fc.integer({ min: 0, max: 9999 }), month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
+      arbTime,
+      fc.integer({ min: 60_000, max: 30 * DAY_MS }),
+      (name, d, t, after) => {
+        const zone = Result.getOrThrow(timeZoneOf(name));
+        const date = Result.getOrThrow(calendarDateOf(d.year, d.month, d.day));
+        const time = Result.getOrThrow(clockTimeOf(t.hour12, t.minute, t.meridiem.toLowerCase() as "am" | "pm"));
+        const namedMs = instantOfLocal(date, time, zone);
+        const reset: LimitReset = { kind: "localTime", at: { date, time, zone } };
+        let at = namedMs + after;
+        let state: LimitWaitState = NO_LIMIT_WAIT;
+        const first = planLimitWait(reset, at, state);
+        assert.deepEqual(first.basis, { kind: "pastReset", namedMs, assumedZone: zone });
+        assert.equal(first.untilMs, at + USAGE_LIMIT_MARGIN_SECONDS * 1000);
+        assert.equal(first.next.pastTried, true);
+        state = first.next;
+        at = first.untilMs;
+        for (const attempt of [1, 2, 3]) {
+          const plan = planLimitWait(reset, at, state);
+          assert.deepEqual(plan.basis, { kind: "noKnownEnd", attempt, passed: { namedMs, assumedZone: zone } });
+          assert.equal(plan.untilMs, at + USAGE_LIMIT_RETRY_SECONDS * 1000);
+          assert.equal(plan.next.pastTried, true);
+          state = plan.next;
+          at = plan.untilMs;
+        }
+        let unknownState: LimitWaitState = NO_LIMIT_WAIT;
+        let unknownAt = namedMs + after;
+        for (let i = 0; i < 4; i++) {
+          const plan = planLimitWait({ kind: "unknown" }, unknownAt, unknownState);
+          assert.ok(plan.basis.kind === "noKnownEnd" && plan.basis.passed === null);
+          unknownState = plan.next;
+          unknownAt = plan.untilMs;
+        }
+      },
+    ),
     RUNS,
   );
 });

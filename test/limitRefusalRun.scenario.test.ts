@@ -100,7 +100,7 @@ test("(4) a refusal, a transport fault, then a refusal: two runs of one refusal 
 // W2-R1-1 (S17): the run's line survives an answer to the open exhaustion question, or Stop task, that lands after its
 // replacement was renamed into place and before the remembered line was updated. Two transport faults use up the one
 // retry, so the exhaustion question is open beside the call (behavior 14) when the limit's refusals begin. The second
-// refusal's aggregate write is held right after the real converseReplacing.
+// refusal's aggregate write is held right after the real converseEntry.
 const faulted: ReviewStep = { issues: [], fault: "stream disconnected" };
 const limitLines = (conversation: string): readonly string[] => limitEntries(conversation).filter((e) => /usage limit/u.test(e));
 const heldAggregate = () => {
@@ -112,15 +112,16 @@ const heldAggregate = () => {
   const seen: { store: StoreShape | null; mark: number | null; before: string | null } = { store: null, mark: null, before: null };
   const store = (s: StoreShape): StoreShape => ({
     ...s,
-    converseReplacing: (previous, next) =>
+    converseEntry: (entry, text) =>
       Effect.gen(function* () {
-        if (++calls !== 1) return yield* s.converseReplacing(previous, next);
+        if (++calls !== 1) return yield* s.converseEntry(entry, text);
         seen.store = s;
         seen.mark = yield* s.journalMark;
         seen.before = conversationAt(projectOf());
-        yield* s.converseReplacing(previous, next);
+        const key = yield* s.converseEntry(entry, text);
         reached();
         yield* Effect.promise(() => gate);
+        return key;
       }),
   });
   let project = "";
@@ -175,4 +176,29 @@ test("(5b) Stop task during the aggregate's replacement: 130, one aggregate line
   const own = await Effect.runPromise(seen.store.ownWritesSince(seen.mark));
   const before = `file:${createHash("sha256").update(seen.before).digest("hex")}`;
   assert.ok(own.some((w) => w.path === "conversation.md" && w.before === before), "the replacement is not in the journal");
+});
+
+// W3-R1-S17-1: S17's case (c): the same setup as (5a) and (5b), the exhaustion question open beside the call, with no
+// hold on any write and no answer: the run completes, and the limit's lines are the first refusal's wait line, its
+// trying-again line and one aggregate line naming 3.
+test("(5c) the exhaustion question open, three refusals, no hold and no answer: one aggregate line naming 3, and the run ends 0", async () => {
+  const { wiring, probe } = testWiring(tempRepo(), {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [faulted, faulted, unread, unread, unread, { issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { maxTransportRetries: 1 },
+  });
+  const { clock } = steppingClock(START);
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  assert.equal(code, 0);
+  // W4-R1-S37-1: the complete set of the limit's entries, less exactly the transport exhaustion's own entries, each
+  // identified by equality with the text src/prompts.ts builds for it here: the question and its two options.
+  const descriptions = prompts.transportOptionDescriptions();
+  const exhaustion = [
+    `**${prompts.transportExhaustedQuestion("codex", prompts.transportReviewWhat("Planning phase 1", "review"))}**`,
+    `- ${prompts.TRANSPORT_ANSWERS.retry}. **${prompts.TRANSPORT_RETRY_AGAIN}**  \n  ${descriptions.retry}\n- ${prompts.TRANSPORT_ANSWERS.stop}. **${prompts.TRANSPORT_STOP}**  \n  ${descriptions.stop}`,
+  ];
+  const entries = limitEntries(conversationAt(probe.project));
+  for (const e of exhaustion) assert.ok(entries.includes(e), `the exhaustion's entry is not as src/prompts.ts builds it: ${e}`);
+  assert.deepEqual(entries.filter((e) => !exhaustion.includes(e)), expectedLines(probe.ui.notified, 3));
 });

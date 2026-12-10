@@ -27,6 +27,7 @@
   // beyond those minimums, the layout is the one before issue #204. The widths are remembered per browser and shown
   // clamped to the window, so a resize never rewrites them. No separator exists below 840 px, and the panels' one is
   // absent while the decision page spans both panels.
+  import { longWaitScrollKey, scrollsToDashboard } from "../longWait.ts";
   import { Button, ConnectedButtons } from "m3-svelte";
   import Notices from "./Notices.svelte";
   import type { NoticeId } from "../notices.ts";
@@ -387,6 +388,15 @@
     if (key !== null && key !== topFor && runArea !== null) runArea.scrollTop = 0;
     topFor = key;
   });
+  // Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): in the compact layout, when a long wait begins
+  // for the run shown (a page loaded during one included), the run area scrolls the full dashboard to its top once.
+  let fullDashboard = $state<HTMLElement | null>(null);
+  let dashboardFor: number | null = null;
+  $effect(() => {
+    const key = compact && run !== null ? longWaitScrollKey(run) : null;
+    if (scrollsToDashboard(dashboardFor, key) && runArea !== null && fullDashboard !== null) runArea.scrollTop += fullDashboard.getBoundingClientRect().top - runArea.getBoundingClientRect().top;
+    dashboardFor = key;
+  });
   const NARROW_WIDTH = 390;
   // Issue #29: the tab's title names the server's project, so that a narrow tab strip tells two servers apart.
   let visible = $state(typeof document === "undefined" || document.visibilityState === "visible");
@@ -586,7 +596,7 @@
       {/if}
       <div class="left" class:hidden={!deciding && !shown("dashboard")}>
         <!-- S27 (Q10): a pending prompt's question takes the column; the conversation is one click away and back. -->
-        <div class="chat" class:hidden={deciding || asking}>
+        <div class="chat" class:hidden={deciding || asking} bind:this={fullDashboard}>
           <Dashboard {run} answersOpen={isOpen(run.ui, DASHBOARD_ANSWERS)} onAnswers={toggleAnswers} documentOpen={isOpen(run.ui, DASHBOARD_DOCUMENT)} onDocument={toggleDocument} output={runOutput} {panelLines} {onPanelLines} onEndWait={(w) => { if (run !== null) endWait(run, w); }} endWaitSent={(w) => run !== null && endWaitsSent.has(endWaitKey(run, w))} />
         </div>
         {#if run.pending !== null && !asking}

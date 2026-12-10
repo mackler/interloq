@@ -1139,60 +1139,100 @@ test("colon exclusion: writeBaseline, changeRecord and a second changeRecord suc
 });
 
 // Issue #264: one line of conversation.md replaced in place, for the run of refusals of one limit.
+const entryOfText = (text: string): string => `file:${createHash("sha256").update(text).digest("hex")}`;
 const conversationOf = (repo: string): string => fs.readFileSync(path.join(repo, "plan-review", TEST_ROOT, "conversation.md"), "utf8");
 
-test("converseReplacing, issue #264: replaces the last occurrence of the previous line, appends where there is none, and is journaled", async () => {
+test("converseEntry, issue #264: appends a new entry, replaces an entry by its key, appends where the key's text is gone, and is journaled", async () => {
   const repo = tempRepo();
   const store = await storeOf(repo);
   await run(store.init("task"));
   await run(store.converse("A\n\n"));
   const mark = await run(store.journalMark);
-  await run(store.converseReplacing(null, "L1\n\n"));
+  const l = await run(store.converseEntry(null, "L1\n\n"));
   await run(store.converse("B\n\n"));
-  await run(store.converseReplacing("L1\n\n", "L2\n\n"));
-  await run(store.converseReplacing("absent\n\n", "C\n\n"));
+  assert.equal(await run(store.converseEntry(l, "L2\n\n")), l);
   const text = conversationOf(repo);
-  assert.ok(text.endsWith("A\n\nL2\n\nB\n\nC\n\n"), text);
+  assert.ok(text.endsWith("A\n\nL2\n\nB\n\n"), text);
   assert.ok(!text.includes("L1"), text);
   assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "conversation.md"), "journaled, so a read-only call's records guard passes it");
   assert.deepEqual(fs.readdirSync(path.join(repo, "plan-review", TEST_ROOT)).filter((n) => n.includes(".tmp-")), []);
 });
 
-// W1-R1-S4-6: one isolated converseReplacing is one journal entry for conversation.md, whose preimage is the text before
-// it and whose result is the text after it, as the records guard reads them (the file's SHA-256).
-const entryOfText = (text: string): string => `file:${createHash("sha256").update(text).digest("hex")}`;
+// W4-R2-1: two entries of identical text, each replaced by its own key, each in its own place, every later entry shifted
+// by a replacement's change in length; each replacement journaled with its preimage and result.
+test("converseEntry, issue #264: two entries of identical text are each replaced in their own place, and later entries follow a longer text", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  const a = await run(store.converseEntry(null, "same\n\n"));
+  const b = await run(store.converseEntry(null, "same\n\n"));
+  const mark = await run(store.journalMark);
+  let before = conversationOf(repo);
+  await run(store.converseEntry(a, "A2\n\n"));
+  let after = conversationOf(repo);
+  assert.ok(after.endsWith("A2\n\nsame\n\n"), after);
+  const transitions: { before: string; after: string }[] = [{ before, after }];
+  await run(store.converse("C\n\n"));
+  before = conversationOf(repo);
+  await run(store.converseEntry(a, "A3, a longer text than before\n\n"));
+  after = conversationOf(repo);
+  transitions.push({ before, after });
+  before = after;
+  await run(store.converseEntry(b, "B2\n\n"));
+  after = conversationOf(repo);
+  transitions.push({ before, after });
+  assert.ok(after.endsWith("A3, a longer text than before\n\nB2\n\nC\n\n"), after);
+  const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
+  for (const t of transitions) assert.ok(own.some((w) => w.before === entryOfText(t.before) && w.after === entryOfText(t.after)), `not journaled: ${t.after}`);
+});
 
-test("converseReplacing, issue #264: one replacement is one journal entry of conversation.md, from the text before to the text after", async () => {
+test("converseEntry, issue #264: an entry whose text is no longer at its place is appended as its new place, overwriting nothing", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  const a = await run(store.converseEntry(null, "L1\n\n"));
+  const file = path.join(repo, "plan-review", TEST_ROOT, "conversation.md");
+  fs.writeFileSync(file, conversationOf(repo).replace("L1\n\n", "X1\n\n"));
+  await run(store.converseEntry(a, "L2\n\n"));
+  assert.ok(conversationOf(repo).endsWith("X1\n\nL2\n\n"), conversationOf(repo));
+  await run(store.converseEntry(a, "L3\n\n"));
+  assert.ok(conversationOf(repo).endsWith("X1\n\nL3\n\n"), conversationOf(repo));
+});
+
+// W1-R1-S4-6: one isolated converseEntry is one journal entry for conversation.md, whose preimage is the text before
+// it and whose result is the text after it, as the records guard reads them (the file's SHA-256).
+
+test("converseEntry, issue #264: one replacement is one journal entry of conversation.md, from the text before to the text after", async () => {
   const repo = tempRepo();
   const store = await storeOf(repo);
   await run(store.init("task"));
   await run(store.converse("A\n\n"));
-  await run(store.converse("L1\n\n"));
+  const l = await run(store.converseEntry(null, "L1\n\n"));
   await run(store.converse("B\n\n"));
   const before = conversationOf(repo);
   const mark = await run(store.journalMark);
-  await run(store.converseReplacing("L1\n\n", "L2\n\n"));
+  await run(store.converseEntry(l, "L2\n\n"));
   const after = conversationOf(repo);
   assert.equal(after, before.replace("L1\n\n", "L2\n\n"));
   const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
   assert.deepEqual(own, [{ path: "conversation.md", before: entryOfText(before), after: entryOfText(after) }]);
 });
 
-test("converseReplacing, issue #264: an append through it with no previous line is one journal entry of conversation.md", async () => {
+test("converseEntry, issue #264: an append through it with no entry is one journal entry of conversation.md", async () => {
   const repo = tempRepo();
   const store = await storeOf(repo);
   await run(store.init("task"));
   await run(store.converse("A\n\n"));
   const before = conversationOf(repo);
   const mark = await run(store.journalMark);
-  await run(store.converseReplacing(null, "L1\n\n"));
+  await run(store.converseEntry(null, "L1\n\n"));
   const after = conversationOf(repo);
   assert.equal(after, `${before}L1\n\n`);
   const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
   assert.deepEqual(own, [{ path: "conversation.md", before: entryOfText(before), after: entryOfText(after) }]);
 });
 
-test("converseReplacing, issue #264: an append forked while a replacement's rename is held is kept, and the line appears once", async () => {
+test("converseEntry, issue #264: an append forked while a replacement's rename is held is kept, and the line appears once", async () => {
   const repo = tempRepo();
   const reached = await run(Deferred.make<void>());
   const release = await run(Deferred.make<void>());
@@ -1216,14 +1256,14 @@ test("converseReplacing, issue #264: an append forked while a replacement's rena
   armed = true;
   await run(
     Effect.gen(function* () {
-      const first = yield* Effect.forkChild(store.converseReplacing(null, "L1\n\n"));
+      const first = yield* Effect.forkChild(store.converseEntry(null, "L1\n\n"));
       const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
       assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
       const append = yield* Effect.forkChild(store.converse("E\n\n"));
-      const second = yield* Effect.forkChild(store.converseReplacing("L1\n\n", "L2\n\n"));
       yield* Effect.sleep("50 millis");
       yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(first);
+      const entry = yield* Fiber.join(first);
+      const second = yield* Effect.forkChild(store.converseEntry(entry, "L2\n\n"));
       yield* Fiber.join(append);
       yield* Fiber.join(second);
     }),
@@ -1235,9 +1275,9 @@ test("converseReplacing, issue #264: an append forked while a replacement's rena
   assert.ok(!text.includes("L1"), text);
 });
 
-// W2-R1-1 (S17): an interruption of converseReplacing reaching it after its rename has begun takes effect only after it
+// W2-R1-1 (S17): an interruption of converseEntry reaching it after its rename has begun takes effect only after it
 // ended: the replacement completes and its write is in the journal, so the records guard never sees it unexplained.
-test("converseReplacing, issue #264: an interruption while its rename is held completes the replacement and journals it", async () => {
+test("converseEntry, issue #264: an interruption while its rename is held completes the replacement and journals it", async () => {
   const repo = tempRepo();
   const reached = await run(Deferred.make<void>());
   const release = await run(Deferred.make<void>());
@@ -1256,12 +1296,14 @@ test("converseReplacing, issue #264: an interruption while its rename is held co
   const platform: Layer.Layer<Platform> = Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(holding, NodePath.layer));
   const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
   await run(store.init("task"));
-  await run(store.converse("A\n\nL1\n\nB\n\n"));
+  await run(store.converse("A\n\n"));
+  const l = await run(store.converseEntry(null, "L1\n\n"));
+  await run(store.converse("B\n\n"));
   const mark = await run(store.journalMark);
   armed = true;
   await run(
     Effect.gen(function* () {
-      const replacing = yield* Effect.forkChild(store.converseReplacing("L1\n\n", "L2\n\n"));
+      const replacing = yield* Effect.forkChild(store.converseEntry(l, "L2\n\n"));
       const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
       assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
       const interrupting = yield* Effect.forkChild(Fiber.interrupt(replacing));

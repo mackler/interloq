@@ -332,7 +332,7 @@ export const UiEventSchema = Schema.Union([
   tagged("TrackerRetrying", { tracker: Str, what: Str, attempt: Int, of: Int, delaySeconds: Schema.Finite, fault: Str, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int }),
   tagged("TrackerRateLimitWaiting", { tracker: Str, what: Str, stated: Schema.Boolean, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int }),
   tagged("TrackerRecovered", { tracker: Str }),
-  tagged("UsageLimitWaiting", { agent: AgentSchema, purpose: Str, limitType: Schema.NullOr(Str), basis: LimitWaitBasisSchema, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int, refusalUrl: Schema.NullOr(RefusalUrlStr).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) }),
+  tagged("UsageLimitWaiting", { agent: AgentSchema, purpose: Str, limitType: Schema.NullOr(Str), basis: LimitWaitBasisSchema, fromMs: Schema.Finite, untilMs: Schema.Finite, wait: Int, refusalUrl: Schema.NullOr(RefusalUrlStr).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))), refusals: Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), firstRefusalMs: Schema.NullOr(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))), latestRefusalMs: Schema.NullOr(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))) }),
   // Issue #215: the developer ended a wait early.
   tagged("WaitEndedEarly", { wait: Int }),
   // Issue #264 (W2-R3-1): the end of one wait for a usage limit, its id required.

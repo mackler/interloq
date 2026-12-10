@@ -4,12 +4,13 @@
 import type { Agent } from "./agents.ts";
 import type { UsageLimited } from "./errors.ts";
 import type { LimitReset } from "./limitReset.ts";
+import type { ConversationEntry } from "./services.ts";
 
 /**
  * A run of refusals: its agent, limit type and reset, how many refusals it holds, the times of its first and latest,
- * and `written`, the aggregate line last written for it to conversation.md, null before its second refusal.
+ * and `entry`, the store's key of its aggregate entry in conversation.md, null before its second refusal (W4-R2-1).
  */
-export type RefusalRun = Readonly<{ agent: Agent; limitType: string | null; reset: LimitReset; count: number; firstMs: number; latestMs: number; written: string | null }>;
+export type RefusalRun = Readonly<{ agent: Agent; limitType: string | null; reset: LimitReset; count: number; firstMs: number; latestMs: number; entry: ConversationEntry | null }>;
 
 /** Whether two resets are the same, field by field. */
 export const sameReset = (a: LimitReset, b: LimitReset): boolean => {
@@ -39,4 +40,4 @@ export const sameLimit = (run: RefusalRun, error: UsageLimited): boolean =>
 export const refusalRunAfter = (run: RefusalRun | null, error: UsageLimited, atMs: number): RefusalRun =>
   run !== null && sameLimit(run, error)
     ? { ...run, count: run.count + 1, latestMs: atMs }
-    : { agent: error.agent, limitType: error.limitType, reset: error.reset, count: 1, firstMs: atMs, latestMs: atMs, written: null };
+    : { agent: error.agent, limitType: error.limitType, reset: error.reset, count: 1, firstMs: atMs, latestMs: atMs, entry: null };

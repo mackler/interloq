@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { calendarDateOf, codexRetryTimeIn, instantOfLocal, instantOn, ordinalSuffix, type LocalRetryTime, type TimeZoneName, timeZoneOf } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, codexRetryTimeIn, instantOfLocal, instantOn, NO_LIMIT_WAIT, ordinalSuffix, planLimitWait, type LocalRetryTime, type TimeZoneName, timeZoneOf } from "../src/limitReset.ts";
 
 const zone = (name: string): TimeZoneName => {
   const z = timeZoneOf(name);
@@ -91,4 +91,42 @@ test("instantOn resolves the same edges as instantOfLocal", () => {
     assert.ok(at !== null);
     assert.equal(new Date(instantOn({ time: at.time, zone: z }, Date.parse(iso) + 6 * 3600_000, 0)).toISOString(), iso, `${z} ${text}`);
   }
+});
+
+// W4-R5-S1-1, P5-R1-6: years below 100, year 0 included, keep their year in every conversion. The instants are built with
+// setUTCFullYear, never Date.UTC, which maps years 0 to 99 to 1900 to 1999.
+const instantAt = (year: number, month: number, day: number, hour: number, minute: number): number => {
+  const d = new Date(0);
+  d.setUTCFullYear(year, month - 1, day);
+  d.setUTCHours(hour, minute, 0, 0);
+  return d.getTime();
+};
+test("year 0 is a leap year and year 100 is not", () => {
+  assert.ok(Result.isSuccess(calendarDateOf(0, 2, 29)));
+  assert.ok(Result.isFailure(calendarDateOf(100, 2, 29)));
+});
+test("a stated time in year 99 converts to an instant of year 99", () => {
+  const read = codexRetryTimeIn("try again at Jan 1st, 0099 1:00 AM.", UTC);
+  assert.ok(read !== null && read.date !== null);
+  assert.equal(instantOfLocal(read.date, read.time, UTC), instantAt(99, 1, 1, 1, 0));
+  assert.equal(new Date(instantOn({ time: read.time, zone: UTC }, instantAt(99, 6, 1, 0, 0), 0)).getUTCFullYear(), 99);
+  const plan = planLimitWait({ kind: "localTime", at: read }, instantAt(2026, 11, 12, 0, 0), NO_LIMIT_WAIT);
+  assert.deepEqual(plan.basis, { kind: "pastReset", namedMs: instantAt(99, 1, 1, 1, 0), assumedZone: UTC });
+});
+test("year 0 keeps its year in UTC and in Berlin, through the reader, instantOn and the planning", () => {
+  const date = Result.getOrThrow(calendarDateOf(0, 7, 1));
+  const one = Result.getOrThrow(clockTimeOf(1, 0, "am"));
+  assert.equal(instantOfLocal(date, one, UTC), instantAt(0, 7, 1, 1, 0));
+  const berlin = Result.getOrThrow(timeZoneOf("Europe/Berlin"));
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Berlin", timeZoneName: "longOffset" }).formatToParts(instantAt(0, 7, 1, 0, 0)).find((p) => p.type === "timeZoneName")?.value ?? "GMT";
+  // Berlin's local mean time then, +00:53:28, has seconds.
+  const m = /GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?/u.exec(offset);
+  const offsetMs = m === null ? 0 : (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 3600_000 + Number(m[3]) * 60_000 + Number(m[4] ?? "0") * 1000);
+  assert.equal(instantOfLocal(date, one, berlin), instantAt(0, 7, 1, 1, 0) - offsetMs);
+  const leap = codexRetryTimeIn("try again at Feb 29th, 0000 1:00 AM.", UTC);
+  assert.ok(leap !== null && leap.date !== null);
+  assert.equal(instantOfLocal(leap.date, leap.time, UTC), instantAt(0, 2, 29, 1, 0));
+  assert.equal(new Date(instantOn({ time: one, zone: UTC }, instantAt(0, 6, 1, 0, 0), 0)).getUTCFullYear(), 0);
+  const plan = planLimitWait({ kind: "localTime", at: { date, time: one, zone: UTC } }, instantAt(2026, 11, 12, 0, 0), NO_LIMIT_WAIT);
+  assert.ok(plan.basis.kind === "pastReset" && new Date(plan.basis.namedMs).getUTCFullYear() === 0);
 });

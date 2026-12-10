@@ -2,6 +2,7 @@
 // measures the room and the root font size and hands them in; web/src/storage.ts remembers the height per browser.
 import { type Brand, Result } from "effect";
 import { PANEL_LINES } from "./livePanel.ts";
+import { IN_VIEW_MIN_HEIGHT } from "./layout.ts";
 
 export const MIN_PANEL_LINES = 3;
 export const MAX_PANEL_LINES = 60;
@@ -43,16 +44,24 @@ export const linePx = (rootFontSizeText: string): number => LINE_REM * rootPxOf(
  * (its handle, header, gaps and the screen's padding) and the content above's minimum, within the bounds; the maximum
  * where the room is not yet measured.
  */
-export const maxPanelLines = (available: number | null, chromePx: number, rootPx: number): number =>
+export const maxPanelLines = (available: number | null, chromePx: number, rootPx: number, reservePx: number | null = null): number =>
   available === null || available === 0
     ? MAX_PANEL_LINES
-    : Math.min(Math.max(Math.floor((available - chromePx - ABOVE_MIN_REM * rootPx) / (LINE_REM * rootPx)), FLOOR_PANEL_LINES), MAX_PANEL_LINES);
+    : Math.min(Math.max(Math.floor((available - chromePx - keptAbovePx(rootPx, reservePx)) / (LINE_REM * rootPx)), FLOOR_PANEL_LINES), MAX_PANEL_LINES);
+
+/**
+ * Issue #264 (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1): the room the content above the panel keeps, the
+ * larger of its 2rem minimum and `reservePx`, the height a long-wait notice needs from the region's top through its
+ * link; null, where no notice is shown, keeps the minimum alone.
+ */
+const keptAbovePx = (rootPx: number, reservePx: number | null): number => Math.max(ABOVE_MIN_REM * rootPx, reservePx ?? 0);
 
 /** How many lines the running list may take: one in a short column, three otherwise or where the room is unmeasured. */
 export const runningListLines = (available: number | null, rootPx: number): 1 | 3 => (available === null || available >= SHORT_COLUMN_REM * rootPx ? 3 : 1);
 
 /** The most height the full panel may take, the content above keeping its minimum; null where the room is unmeasured. */
-export const panelBudgetPx = (available: number | null, rootPx: number): number | null => (available === null ? null : Math.max(0, available - ABOVE_MIN_REM * rootPx));
+export const panelBudgetPx = (available: number | null, rootPx: number, reservePx: number | null = null): number | null =>
+  available === null ? null : Math.max(0, available - keptAbovePx(rootPx, reservePx));
 
 /** The lines shown: the stored height, never past the room; the stored value is not rewritten. */
 export const shownLines = (stored: number, max: number): number => Math.min(stored, max);
@@ -75,3 +84,8 @@ export const afterKey = (lines: number, key: string, max: number): number | null
 
 /** The height during a drag that began at `startY` with `startLines`, the pointer now at `y`: up makes it taller. */
 export const afterDrag = (startLines: number, startY: number, y: number, line: number, max: number): number => clamp(startLines + Math.round((startY - y) / line), max);
+
+/** Issue #264 (the developer's answer of planning phase 5): whether the full live panel is hidden, true exactly while a
+ * long-wait notice is shown in a window lower than `IN_VIEW_MIN_HEIGHT`, where the dashboard's top through the notice's
+ * link cannot fit beside even the panel's floor. */
+export const panelHiddenForWait = (longWaitShown: boolean, windowHeightPx: number): boolean => longWaitShown && windowHeightPx < IN_VIEW_MIN_HEIGHT;

@@ -7,6 +7,7 @@ import { UsageLimited } from "../src/errors.ts";
 import { calendarDateOf, clockTimeOf, type LimitReset, type TimeZoneName } from "../src/limitReset.ts";
 import { Result } from "effect";
 import { type RefusalRun, refusalRunAfter, sameLimit } from "../src/refusalRun.ts";
+import type { ConversationEntry } from "../src/services.ts";
 
 // W2-R1-S4-1: every reset variant, each built afresh from a small pool of values, so that equal resets are separate
 // objects and resets differing in exactly one field occur.
@@ -60,8 +61,11 @@ test("the runs partition the refusals into maximal blocks of the same limit", ()
         const error = new UsageLimited({ agent: r.agent, message: r.message, reset: r.reset, limitType: r.limitType });
         if (run !== null) assert.equal(sameLimit(run, error), sameKey(run, r));
         const next = refusalRunAfter(run, error, at);
+        // W4-R2-1: a continued run keeps its aggregate entry; a run's first refusal has none.
+        assert.equal(next.entry, next.count === 1 ? null : run!.entry);
         if (next.count === 1 && run !== null) runs.push(run);
-        run = next;
+        // The aggregate's key the store would hand out at the run's second refusal.
+        run = next.count === 2 ? { ...next, entry: at as ConversationEntry } : next;
       }
       if (run !== null) runs.push(run);
       // The reference: maximal blocks of equal keys.
@@ -83,13 +87,13 @@ test("the runs partition the refusals into maximal blocks of the same limit", ()
   );
 });
 
-test("a continued run keeps the line it last wrote; a new run has none", () => {
+test("a continued run keeps its aggregate entry; a new run has none", () => {
   const error = new UsageLimited({ agent: "codex", message: "m", reset: { kind: "unknown" }, limitType: "codex_quota" });
   const first = refusalRunAfter(null, error, 0);
-  assert.equal(first.written, null);
-  const second = refusalRunAfter({ ...first, written: "line" }, error, 5);
-  assert.equal(second.written, "line");
+  assert.equal(first.entry, null);
+  const second = refusalRunAfter({ ...first, entry: 7 as ConversationEntry }, error, 5);
+  assert.equal(second.entry, 7);
   assert.equal(second.count, 2);
   const other = refusalRunAfter(second, new UsageLimited({ agent: "claude", message: "m", reset: { kind: "unknown" }, limitType: "codex_quota" }), 9);
-  assert.deepEqual([other.count, other.written], [1, null]);
+  assert.deepEqual([other.count, other.entry], [1, null]);
 });

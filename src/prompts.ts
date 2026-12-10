@@ -3942,7 +3942,15 @@ const RETRY_INTERVAL_TEXT = `${USAGE_LIMIT_RETRY_SECONDS / 60} minutes`;
  * where the reset named its zone or was an instant.
  */
 function assumedZoneClause(agent: Agent, zone: string | null): string {
-  return zone === null ? "" : `; ${agentName(agent)} stated the time with no time zone, and Interloq read it in ${zone}, the local time zone of the container the ${agentName(agent)} CLI runs in, where it writes its times`;
+  return zone === null ? "" : `; ${agentName(agent)} stated the time with no time zone, and Interloq read it in ${assumedZoneText(agent, zone)}`;
+}
+/** Issue #264 (W3-R2-S18-1): the inline form of the clause, after a time that has passed; nothing with no zone assumed. */
+function readInClause(agent: Agent, zone: string | null): string {
+  return zone === null ? "" : `, read in ${assumedZoneText(agent, zone)}`;
+}
+/** The zone Interloq assumed and why, stated once for both forms of the clause. */
+function assumedZoneText(agent: Agent, zone: string): string {
+  return `${zone}, the local time zone of the container the ${agentName(agent)} CLI runs in, where it writes its times`;
 }
 /**
  * The start of a wait for a usage limit, as the page and conversation.md show it (issue #68), by what the wait rests on
@@ -3961,7 +3969,7 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
       return `${reached}; its stated reset, ${utcMinute(basis.namedMs)}, has already passed; Interloq tries again at ${utcMinute(untilMs)}${assumedZoneClause(agent, basis.assumedZone)}`;
     case "noKnownEnd": {
       if (basis.passed !== null)
-        return `${reached}; the time it named to try again, ${utcMinute(basis.passed.namedMs)}, has passed, so Interloq does not know when the limit ends. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request${assumedZoneClause(agent, basis.passed.assumedZone)}`;
+        return `${reached}; the time it named to try again, ${utcMinute(basis.passed.namedMs)}, has passed${readInClause(agent, basis.passed.assumedZone)}, so Interloq does not know when the limit ends. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
       const quoted = message === null ? "" : `: "${message}"`;
       return `${reached}; its message did not match a form Interloq reads, so Interloq does not know when the limit ends${quoted}. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
     }

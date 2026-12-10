@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { codexRetryTimeIn, instantOfLocal, timeZoneOf } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, codexRetryTimeIn, instantOfLocal, ordinalSuffix, timeZoneOf } from "../src/limitReset.ts";
 import { codexRetryTextAt } from "./helpers.ts";
 
 const ZONES = ["UTC", "America/New_York", "Europe/Berlin", "Asia/Kolkata", "Australia/Lord_Howe", "Pacific/Auckland"] as const;
@@ -37,4 +37,41 @@ test("a time written in Codex's dated form reads back as its instant, to the min
 
 test("a text without the phrase reads nothing", () => {
   fc.assert(fc.property(noPhrase, fc.constantFrom(...ZONES), (text, name) => assert.equal(codexRetryTimeIn(text, zoneOf(name)), null)), { numRuns: 200 });
+});
+
+// W4-R5-S1-1, P5-R1-6: a dated time of any year 0–9999, written as Codex writes it, reads back as its fields and converts
+// to the instant whose wall time in its zone is that time: the year read with its era, so year 0 and the years below 100
+// keep their year (a time the clocks skip or repeat left out).
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const wallOf = (ms: number, zone: string) => {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", era: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(ms);
+  const f = (t: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+  const bc = parts.find((p) => p.type === "era")?.value === "BC";
+  return { year: bc ? 1 - f("year") : f("year"), month: f("month"), day: f("day"), hour: f("hour"), minute: f("minute") };
+};
+test("a dated time of any year 0 to 9999 reads back and converts to the instant of that wall time", () => {
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 0, max: 9999 }),
+      fc.integer({ min: 1, max: 12 }),
+      fc.integer({ min: 1, max: 28 }),
+      fc.integer({ min: 1, max: 12 }),
+      fc.integer({ min: 0, max: 59 }),
+      fc.constantFrom<"am" | "pm">("am", "pm"),
+      fc.constantFrom(...ZONES),
+      (year, month, day, hour12, minute, meridiem, name) => {
+        const zone = zoneOf(name);
+        const text = `try again at ${MONTHS[month - 1]} ${day}${ordinalSuffix(day)}, ${String(year).padStart(4, "0")} ${hour12}:${String(minute).padStart(2, "0")} ${meridiem.toUpperCase()}.`;
+        const at = codexRetryTimeIn(text, zone);
+        assert.ok(at !== null && at.date !== null, text);
+        assert.deepEqual([at.date.year, at.date.month, at.date.day], [year, month, day]);
+        assert.deepEqual(at.date, Result.getOrThrow(calendarDateOf(year, month, day)));
+        const time = Result.getOrThrow(clockTimeOf(hour12, minute, meridiem));
+        const ms = instantOfLocal(at.date, time, zone);
+        fc.pre(offsetAt(ms - HOUR, name) === offsetAt(ms + HOUR, name));
+        assert.deepEqual(wallOf(ms, name), { year, month, day, hour: time.hour, minute });
+      },
+    ),
+    { numRuns: 300 },
+  );
 });
