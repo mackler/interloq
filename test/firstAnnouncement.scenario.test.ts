@@ -3,10 +3,12 @@
 // then the wait line with its zone clause; a later refusal: the run's aggregate line) is held at one point while the
 // exhaustion question is open beside the call (behavior 14): (w1) and (w2) after one of the first announcement's real
 // writes began, (o) in the Ui's openWait before anything of the refusal is published, (p) after the first refusal's
-// UsageLimitWaiting was published, (q) at the count-2 aggregate's say. Then (i) that question is answered Retry again,
-// (ii) Stop task is pressed, or (iii) the wait is ended early, and only then is the hold released. Every case checks
-// the lines said inside each announcement against the texts its writes added, the journal, the limit's complete
-// entries of conversation.md, the page-only lines, every begin event's end event and the wait records.
+// UsageLimitWaiting was published, (q) after the count-2 aggregate's say was published. Then (i) that question is
+// answered Retry again, (ii) Stop task is pressed, or (iii) the wait is ended early, and only then is the hold released.
+// Every case checks the lines said inside each announcement against the whole entries its writes added or replaced
+// (derived from conversation.md before and after each write, W1-R2-S49-1), the journal, the limit's complete entries
+// of conversation.md, each later wait's ending (W1-R1-S49-1), every begin event's end event, and the number of waits
+// published, as events and as both kinds of wait record (W1-R4-S49-1).
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -61,11 +63,33 @@ type Hold = "w1" | "w2" | "o" | "p" | "q";
 type LogEntry =
   | Readonly<{ kind: "notify"; event: UiEvent }>
   | Readonly<{ kind: "say"; text: string }>
-  | Readonly<{ kind: "write"; added: string; before: string; after: string }>
+  | Readonly<{ kind: "write"; before: string; after: string }>
   | Readonly<{ kind: "began" }>;
 
-/** How many refusals of the limit follow the prerequisite: the held one, any before it in its run, and any after the interruption. */
-const refusalCount = (hold: Hold, interruption: Interruption): number => (hold === "q" ? 2 : 1) + (interruption === "i" && hold !== "q" ? 1 : 0);
+/**
+ * How many refusals of the limit follow the prerequisite: the held one, any before it in its run, and one after an
+ * answer (i), so a (q)(i) case's aggregate is replaced from 2 to 3 (W1-R1-S49-2).
+ */
+const refusalCount = (hold: Hold, interruption: Interruption): number => (hold === "q" ? 2 : 1) + (interruption === "i" ? 1 : 0);
+/** How many waits the case publishes: the prerequisite's, and the refusals after it, less the one held in openWait. */
+const publishedWaits = (base: Base, hold: Hold, interruption: Interruption): number =>
+  base.prerequisite + (hold === "o" ? (interruption === "i" ? 1 : 0) : refusalCount(hold, interruption));
+
+/** conversation.md's entries: the texts between the blank lines that separate entries, as limitEntries splits them. */
+const splitEntries = (text: string): readonly string[] => text.split("\n\n").map((e) => e.trim()).filter((e) => e !== "");
+/**
+ * The whole entries one write added or replaced, derived from the file before and after it alone (W1-R2-S49-1): an
+ * append leaves the entries before it as a prefix; a replacement keeps the count and changes exactly one entry.
+ */
+const writtenEntries = (before: string, after: string): readonly string[] => {
+  const b = splitEntries(before);
+  const a = splitEntries(after);
+  if (a.length >= b.length && b.every((e, i) => a[i] === e)) return a.slice(b.length);
+  assert.equal(a.length, b.length, `a write neither appended nor replaced one entry:\n${before}\n=>\n${after}`);
+  const changed = a.map((_, i) => i).filter((i) => a[i] !== b[i]);
+  assert.equal(changed.length, 1, `a replacement changed ${changed.length} entries`);
+  return [a[changed[0]!]!];
+};
 
 const setup = (base: Base, hold: Hold, interruption: Interruption) => {
   const refusals = base.refusals(refusalCount(hold, interruption));
@@ -86,7 +110,7 @@ const setup = (base: Base, hold: Hold, interruption: Interruption) => {
   };
   const seen: { store: StoreShape | null; mark: number | null } = { store: null, mark: null };
   const waitsSoFar = () => waitingOf(notified).length;
-  const logged = (s: StoreShape, run: Effect.Effect<void, never, never> | Effect.Effect<void, unknown, never>, added: string) =>
+  const logged = (s: StoreShape, run: Effect.Effect<void, never, never> | Effect.Effect<void, unknown, never>) =>
     Effect.gen(function* () {
       if (seen.store === null) {
         seen.store = s;
@@ -94,14 +118,14 @@ const setup = (base: Base, hold: Hold, interruption: Interruption) => {
       }
       const before = read();
       yield* run as Effect.Effect<void>;
-      log.push({ kind: "write", added: added.trim(), before, after: read() });
+      log.push({ kind: "write", before, after: read() });
     });
   const store = (s: StoreShape): StoreShape => {
     return {
       ...s,
       converse: (text) =>
         Effect.gen(function* () {
-          yield* logged(s, s.converse(text), text);
+          yield* logged(s, s.converse(text));
           // Holds (w1) and (w2): the first announcement's write 1 or 2 has been made.
           if ((hold === "w1" || hold === "w2") && waitsSoFar() === base.prerequisite + 1) {
             writes++;
@@ -111,7 +135,7 @@ const setup = (base: Base, hold: Hold, interruption: Interruption) => {
       converseEntry: (entry, text) =>
         Effect.gen(function* () {
           let key: ConversationEntry | null = null;
-          yield* logged(s, s.converseEntry(entry, text).pipe(Effect.tap((k) => Effect.sync(() => (key = k))), Effect.asVoid), text);
+          yield* logged(s, s.converseEntry(entry, text).pipe(Effect.tap((k) => Effect.sync(() => (key = k))), Effect.asVoid));
           return key!;
         }),
       recordLimitWaitBegan: (wait) => s.recordLimitWaitBegan(wait).pipe(Effect.tap(() => Effect.sync(() => log.push({ kind: "began" })))),
@@ -127,10 +151,11 @@ const setup = (base: Base, hold: Hold, interruption: Interruption) => {
       );
     const say: UiShape["say"] = (text) =>
       Effect.gen(function* () {
-        // Hold (q): the count-2 aggregate's say, the first say after the run's second begin event.
-        if (hold === "q" && waitsSoFar() === base.prerequisite + 2 && aggregateSays++ === 0) yield* held;
         yield* ui.say(text);
         log.push({ kind: "say", text });
+        // Hold (q): after the count-2 aggregate's say was published, the first say after the run's second begin event,
+        // so the page has been told the aggregate when the interruption arrives (W1-R1-S49-2).
+        if (hold === "q" && waitsSoFar() === base.prerequisite + 2 && aggregateSays++ === 0) yield* held;
       });
     // Hold (o): the held refusal's openWait, the first wait opened after the prerequisite's once the question is open.
     const openWait: UiShape["openWait"] = Effect.gen(function* () {
@@ -193,8 +218,9 @@ const expectedEntries = (base: Base, hold: Hold, interruption: Interruption, wai
   const target = waits[p]!;
   lines.push(...announcement(agent, target, messageOf(base, p)));
   if (hold === "q") {
-    const second = waits[p + 1]!;
-    lines.push(ranOutLine(agent, target), prompts.limitRefusalsLine(agent, target.limitType, 2, target.fromMs, second.fromMs, second.untilMs));
+    // With (i) a third refusal follows the answer, and the run's one aggregate line names 3.
+    const latest = waits[p + (interruption === "i" ? 2 : 1)]!;
+    lines.push(ranOutLine(agent, target), prompts.limitRefusalsLine(agent, target.limitType, interruption === "i" ? 3 : 2, target.fromMs, latest.fromMs, latest.untilMs));
     if (interruption === "iii") lines.push(prompts.waitEndedLine({ kind: "usageLimit", agent, limitType: target.limitType }));
     return entriesOf(lines);
   }
@@ -222,12 +248,15 @@ for (const base of BASES) {
       const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
       const ended = Effect.runPromise(Fiber.await(fiber)).then((x) => assert.fail(`the run ended before the hold: ${String(exitCodeOf(x))} ${probe.ui.said.slice(-3).join(" | ")} ${conversationAt(probe.project).slice(-700)}`));
       await Promise.race([atHold, ended]);
+      const waitsAtHold = waitingOf(probe.ui.notified).length;
       let stopping: Promise<unknown> | null = null;
       if (interruption === "ii") stopping = Effect.runPromise(Fiber.interrupt(fiber));
       if (interruption === "iii") {
         const w = waitingOf(probe.ui.notified).at(-1)!;
         await Effect.runPromise(probe.ui.endWait(w.wait as WaitId));
       }
+      // The interruption is delivered: (i)'s answer as the hold is reached, (ii)'s Stop task and (iii)'s early end above.
+      assert.equal(waitingOf(probe.ui.notified).length, waitsAtHold, "a wait was published between the hold and the interruption");
       await new Promise((r) => setTimeout(r, 200));
       release();
       if (stopping !== null) await stopping;
@@ -238,48 +267,67 @@ for (const base of BASES) {
       // The final file: the limit's complete entries.
       assert.deepEqual(limitLines(conversation), expectedEntries(base, hold, interruption, waits), conversation);
       // Per announcement: the lines said between a begin event and its begin record (or its end event) are exactly the
-      // texts that announcement's writes added, each write in the journal with its preimage and result.
+      // whole entries that announcement's writes added or replaced, each write in the journal with its preimage and result.
       assert.ok(seen.store !== null && seen.mark !== null);
       const own = (await Effect.runPromise(seen.store.ownWritesSince(seen.mark))).filter((w) => w.path === "conversation.md");
       const announcements: { says: string[]; writes: Extract<LogEntry, { kind: "write" }>[] }[] = [];
       let current: (typeof announcements)[number] | null = null;
-      let firstOfRun = new Map<number, boolean>();
-      let lastWait: number | null = null;
-      const pageOnly: { text: string; next: LogEntry | undefined }[] = [];
-      for (let k = 0; k < log.length; k++) {
-        const e = log[k]!;
+      for (const e of log) {
         if (e.kind === "notify" && e.event._tag === "UsageLimitWaiting") {
           current = { says: [], writes: [] };
           announcements.push(current);
-          lastWait = e.event.wait;
-          continue;
-        }
-        if (current !== null && (e.kind === "began" || (e.kind === "notify" && e.event._tag === "UsageLimitWaitEnded"))) {
-          if (lastWait !== null) firstOfRun.set(lastWait, current.writes.some((w) => w.after === w.before + `${w.added}\n\n`));
-          current = null;
-          continue;
-        }
-        if (current !== null && e.kind === "say") current.says.push(e.text);
+        } else if (current !== null && (e.kind === "began" || (e.kind === "notify" && e.event._tag === "UsageLimitWaitEnded"))) current = null;
+        else if (current !== null && e.kind === "say") current.says.push(e.text);
         else if (current !== null && e.kind === "write") current.writes.push(e);
-        else if (e.kind === "say" && lastWait !== null && firstOfRun.get(lastWait) === false && waits.some((w) => w.wait === lastWait && e.text === ranOutLine(base.agent, w)))
-          pageOnly.push({ text: e.text, next: log[k + 1] });
       }
       for (const a of announcements) {
-        assert.deepEqual(a.says, a.writes.map((w) => w.added), "an announcement's lines said and written differ");
-        for (const w of a.writes) assert.ok(own.some((o) => o.before === digest(w.before) && o.after === digest(w.after)), `a write not in the journal: ${w.added}`);
+        assert.deepEqual(a.says, a.writes.flatMap((w) => writtenEntries(w.before, w.after)), "an announcement's lines said and the entries written differ");
+        for (const w of a.writes) assert.ok(own.some((o) => o.before === digest(w.before) && o.after === digest(w.after)), `a write not in the journal: ${w.after.slice(-200)}`);
       }
-      // The lines said on the page only, after a later refusal's wait: no write of conversation.md follows them.
-      for (const line of pageOnly) assert.notEqual(line.next?.kind, "write", `written: ${line.text}`);
+      // The wait records, in the order the waits ended, which is the order they began.
+      const usageFile = path.join(runDirOf(project), "usage.jsonl");
+      const usage = (fs.existsSync(usageFile) ? fs.readFileSync(usageFile, "utf8") : "").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { kind?: string; outcome?: string });
+      const endRecords = usage.filter((l) => l.kind === "usage_limit_wait");
+      // Each wait's ending (W1-R1-S49-1, P2-R1-2). A later wait (refusals 2 or more) that ran out says its ending line
+      // after its end event, and no write of conversation.md follows until the next event of the wait or the call. A
+      // wait ended early says and writes waitEndedLine once, as one write adding exactly that entry.
+      // The next event of the wait or the call: any event but the wait's own ending events (its lift, its early end and
+      // its end event), so a next UsageLimitWaiting, the call's start or end, or the call's outcome (a scripted Codex
+      // review notifies no AgentCallStarted between attempts, so its ReviewReceived is the next event of the call).
+      const OWN_ENDING = new Set<string>(["UsageLimitLifted", "WaitEndedEarly", "UsageLimitWaitEnded"]);
+      const boundary = (e: LogEntry): boolean => e.kind === "notify" && !OWN_ENDING.has(e.event._tag);
+      waits.forEach((w, n) => {
+        const outcome = endRecords[n]?.outcome;
+        const begin = log.findIndex((e) => e.kind === "notify" && e.event === w);
+        const end = log.findIndex((e, k) => k > begin && e.kind === "notify" && e.event._tag === "UsageLimitWaitEnded" && e.event.wait === w.wait);
+        assert.ok(begin >= 0 && end > begin, `wait ${w.wait}'s begin and end events`);
+        if (outcome === "ended") {
+          const line = prompts.waitEndedLine({ kind: "usageLimit", agent: base.agent, limitType: w.limitType });
+          const span = log.slice(begin, end + 1);
+          assert.equal(span.filter((e) => e.kind === "say" && e.text === line).length, 1, `wait ${w.wait}: ${line} said once`);
+          const writes = span.filter((e): e is Extract<LogEntry, { kind: "write" }> => e.kind === "write" && writtenEntries(e.before, e.after).includes(line));
+          assert.equal(writes.length, 1, `wait ${w.wait}: ${line} written once`);
+          assert.deepEqual(writtenEntries(writes[0]!.before, writes[0]!.after), [line]);
+        } else if (w.refusals >= 2 && (outcome === "lifted" || outcome === "elapsed")) {
+          const said = log.findIndex((e, k) => k > end && e.kind === "say");
+          assert.ok(said > end, `wait ${w.wait}: no line said after its natural end`);
+          const first = log[said] as Extract<LogEntry, { kind: "say" }>;
+          assert.equal(first.text, ranOutLine(base.agent, w), `wait ${w.wait}: its ending line`);
+          const next = log.findIndex((e, k) => k > said && boundary(e));
+          const window = log.slice(said, next < 0 ? log.length : next);
+          assert.ok(!window.some((e) => e.kind === "write"), `wait ${w.wait}: its ending line was written: ${first.text}`);
+        }
+      });
       // The page events: every begin event is followed by its end event.
       for (const w of waits) {
         const at = probe.ui.notified.indexOf(w);
         assert.ok(probe.ui.notified.slice(at).some((e) => e._tag === "UsageLimitWaitEnded" && e.wait === w.wait), `no end event for wait ${w.wait}`);
       }
-      // The wait records: one began and one end line per published wait.
-      const usageFile = path.join(runDirOf(project), "usage.jsonl");
-      const usage = (fs.existsSync(usageFile) ? fs.readFileSync(usageFile, "utf8") : "").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { kind?: string });
-      assert.equal(usage.filter((l) => l.kind === "usage_limit_wait_began").length, waits.length, "began lines");
-      assert.equal(usage.filter((l) => l.kind === "usage_limit_wait").length, waits.length, "end lines");
+      // The number of waits published (W1-R4-S49-1), computed from the case, never from the events' own count.
+      const expectedWaits = publishedWaits(base, hold, interruption);
+      assert.equal(waits.length, expectedWaits, "UsageLimitWaiting events");
+      assert.equal(usage.filter((l) => l.kind === "usage_limit_wait_began").length, expectedWaits, "began lines");
+      assert.equal(endRecords.length, expectedWaits, "end lines");
     });
   }
 }

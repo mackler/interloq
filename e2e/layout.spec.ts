@@ -1805,9 +1805,10 @@ test.describe("the tests of the liveOutput server, in order", () => {
   test.describe.configure({ mode: "default" });
 
   // The panel keeps its chosen height and the content above it its 2rem minimum while no long-wait notice is shown, as
-  // here, where the server has no long wait. While such a notice is shown the panel gives way, down to its floor, so the
-  // region above it holds the dashboard's top through the notice's link (issue #264, the developer's decision on
-  // W1-R1-S5-3 and W2-R1-S12-1); L51 and L51a assert that exception.
+  // here, where the server has no long wait, so neither of the panel's two exceptions applies. While such a notice is
+  // shown (issue #264): the panel gives way, down to its floor, so the region above it holds the dashboard's top through
+  // the notice's link (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1); and in a window lower than 450 pixels the
+  // panel is hidden (his answer of planning phase 5). L51 and L51a assert both exceptions.
   // One test per size (W1-R1-3), so that one size can be run alone; each starts its own run, the run of the test
   // before it stopped, so that its panel holds the scenario's 1,000 lines from its start.
   const SIZES = [[1280, 800], [640, 400], [390, 844]] as const;
@@ -2687,6 +2688,82 @@ const buttonBesideText = (page: Page): Promise<boolean> =>
     return center >= line.top - 1 && center <= line.bottom + 1;
   });
 
+// Issue #264 (W1-R1-S40-1): below 450 pixels, each group of conditions measured in one browser evaluation. First, with
+// nothing scrolled by the test: Try again now within the viewport and every clipping ancestor, with no exemption; the
+// full live panel absent; and Try again now's vertical center within the status text's first line box.
+const belowLimitUnscrolled = (page: Page) =>
+  page.evaluate(() => {
+    const fmt = (r: DOMRect) => `[${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}×${Math.round(r.height)}]`;
+    const outside = (r: DOMRect, b: { left: number; top: number; right: number; bottom: number }) => r.left < b.left - 1 || r.top < b.top - 1 || r.right > b.right + 1 || r.bottom > b.bottom + 1;
+    const full = [...document.querySelectorAll("section.dashboard")].find((s) => !s.classList.contains("compact"));
+    const button = full?.querySelector("button[name=end-wait]");
+    const buttonOutside: string[] = [];
+    if (button === null || button === undefined) buttonOutside.push("no element");
+    else
+      for (const r of button.getClientRects()) {
+        if (outside(r, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) buttonOutside.push(`${fmt(r)} outside the viewport`);
+        for (let a = button.parentElement; a !== null; a = a.parentElement) {
+          const style = getComputedStyle(a);
+          if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+          const b = a.getBoundingClientRect();
+          if (outside(r, b)) buttonOutside.push(`${fmt(r)} outside <${a.tagName.toLowerCase()}${a.className ? ` class="${String(a.className)}"` : ""}> ${fmt(b)}`);
+        }
+      }
+    const text = full?.querySelector("[data-status]");
+    let besideText = false;
+    if (text !== null && text !== undefined && button !== null && button !== undefined) {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const line = range.getClientRects()[0];
+      const b = button.getBoundingClientRect();
+      const center = b.top + b.height / 2;
+      besideText = line !== undefined && center >= line.top - 1 && center <= line.bottom + 1;
+    }
+    return { buttonOutside, livePanels: full?.querySelectorAll("[data-live-resize]").length ?? -1, besideText };
+  });
+// Second, in one evaluation: every scrolled ancestor's scrollTop, the region above the panel scrolled so that the link's
+// bottom is at its bottom, the scroll needed within the region's range, every ancestor's scrollTop again, and the link
+// within the viewport and every clipping ancestor, with no exemption.
+const belowLimitScrolledToLink = (page: Page) =>
+  page.evaluate(() => {
+    const fmt = (r: DOMRect) => `[${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}×${Math.round(r.height)}]`;
+    const outside = (r: DOMRect, b: { left: number; top: number; right: number; bottom: number }) => r.left < b.left - 1 || r.top < b.top - 1 || r.right > b.right + 1 || r.bottom > b.bottom + 1;
+    const full = [...document.querySelectorAll("section.dashboard")].find((s) => !s.classList.contains("compact"));
+    const region = full?.querySelector<HTMLElement>("[data-dashboard-above]");
+    const link = full?.querySelector("[data-long-wait-notice] a");
+    if (region === null || region === undefined || link === null || link === undefined) return { found: false, needed: 0, range: 0, before: [] as number[], after: [] as number[], linkOutside: [] as string[] };
+    const ancestors: HTMLElement[] = [];
+    for (let a = region.parentElement; a !== null; a = a.parentElement) ancestors.push(a);
+    const before = ancestors.map((a) => a.scrollTop);
+    const needed = region.scrollTop + Math.max(0, link.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom);
+    const range = region.scrollHeight - region.clientHeight;
+    region.scrollTop = needed;
+    const after = ancestors.map((a) => a.scrollTop);
+    const linkOutside: string[] = [];
+    for (const r of link.getClientRects()) {
+      if (outside(r, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) linkOutside.push(`${fmt(r)} outside the viewport`);
+      for (let a = link.parentElement; a !== null; a = a.parentElement) {
+        const style = getComputedStyle(a);
+        if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+        const b = a.getBoundingClientRect();
+        if (outside(r, b)) linkOutside.push(`${fmt(r)} outside <${a.tagName.toLowerCase()}${a.className ? ` class="${String(a.className)}"` : ""}> ${fmt(b)}`);
+      }
+    }
+    return { found: true, needed, range, before, after, linkOutside };
+  });
+// The developer's answer of execution phase 5 of the earlier run, "Let the dashboard scroll there": below 450 pixels the
+// panel is hidden, Try again now is in view unscrolled, and the test scrolls the region above the panel alone to reach
+// the link.
+const belowLimitAsDecided = async (page: Page, size: string): Promise<void> => {
+  const unscrolled = await belowLimitUnscrolled(page);
+  expect(unscrolled, `nothing scrolled at ${size}: Try again now in view, the live panel absent, Try again now beside the status text`).toEqual({ buttonOutside: [], livePanels: 0, besideText: true });
+  const scrolled = await belowLimitScrolledToLink(page);
+  expect(scrolled.found, `the region and the link at ${size}`).toBe(true);
+  expect(scrolled.needed, `the scroll needed within the region's range at ${size}`).toBeLessThanOrEqual(scrolled.range + 1);
+  expect(scrolled.after, `no ancestor of the region scrolled at ${size}`).toEqual(scrolled.before);
+  expect(scrolled.linkOutside, `the link in view once the region is scrolled at ${size}`).toEqual([]);
+};
+
 // Issue #264: a usage-limit wait whose stated end is two days away is announced by a notice directly under the status
 // line of the full dashboard, inside the dashboard's column, its link whole, with no sideways scroll, the status line's
 // Try again now still in view.
@@ -2711,11 +2788,16 @@ test.describe("the tests of the longLimitWait server, in order", () => {
       const link = notice.locator("a");
       await expect(link).toHaveAttribute("href", "https://chatgpt.com/codex/settings/usage");
       expect((await link.textContent())?.trim(), `the link's text at ${size}`).toBe("https://chatgpt.com/codex/settings/usage");
-      // The developer's decision on W1-R1-S5-3 and W2-R1-S12-1: at every size, with nothing scrolled by the test and no
-      // ancestor exempt, Try again now and the link are in view together, the live panel having given way to its floor.
-      await panelAsDecided(page, height, size);
-      if (width >= 640) expect(await buttonBesideText(page), `Try again now beside the status text's first line at ${size}`).toBe(true);
-      await inViewAsDecided(page, height, size);
+      // At 450 pixels and taller, nothing is scrolled by the test and Try again now and the link are in view together, the
+      // live panel having given way to its floor (the developer's decision on W1-R1-S5-3 and W2-R1-S12-1). Below 450
+      // pixels the panel is hidden, Try again now is in view unscrolled, and the test scrolls the region above the panel
+      // alone to reach the link (his answer of execution phase 5 of the earlier run, "Let the dashboard scroll there").
+      if (height < 450) await belowLimitAsDecided(page, size);
+      else {
+        await panelAsDecided(page, height, size);
+        if (width >= 640) expect(await buttonBesideText(page), `Try again now beside the status text's first line at ${size}`).toBe(true);
+        await inViewAsDecided(page, height, size);
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
       await page.locator("button[name=stop]").click();
       await confirmEnd(page);
@@ -2752,9 +2834,14 @@ test.describe("the tests of the longLimitWaitLate server, in order", () => {
       await expect(notice).toBeVisible({ timeout: 60_000 });
       if (height >= 450) await expect.poll(() => bothInView(page), { message: `Try again now and the link in view at ${size}` }).toEqual([]);
       else await expect.poll(() => oneInView(page, "button"), { message: `Try again now in view at ${size}` }).toEqual([]);
-      await panelAsDecided(page, height, size);
-      if (width >= 640) expect(await buttonBesideText(page), `Try again now beside the status text's first line at ${size}`).toBe(true);
-      await inViewAsDecided(page, height, size);
+      // As L51: at 450 pixels and taller both in view unscrolled; below, the panel hidden, Try again now in view
+      // unscrolled, and the region above the panel alone scrolled to the link ("Let the dashboard scroll there").
+      if (height < 450) await belowLimitAsDecided(page, size);
+      else {
+        await panelAsDecided(page, height, size);
+        if (width >= 640) expect(await buttonBesideText(page), `Try again now beside the status text's first line at ${size}`).toBe(true);
+        await inViewAsDecided(page, height, size);
+      }
       await page.locator("button[name=stop]").click();
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");

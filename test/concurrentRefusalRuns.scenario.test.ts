@@ -1,8 +1,10 @@
 // Issue #264 (W4-R2-1): a code review's parts run at once (issue #252), each call with its own run of refusals of a
 // limit. Where both parts are refused with the same unreadable text at the same instants, their count-2 aggregate lines
-// are the same text; each run's later refusal must replace its own entry and no other. The step part's aggregate is
-// written first (the whole part's second turn waits for it), and the step part, written first, is refused a third time
-// while the whole part succeeds: its entry, at the place it was written, names 3, and the whole part's still names 2.
+// are the same text; each run's later refusal must replace its own entry and no other. In S50's roles (W1-R1-S50-1), the
+// whole part's aggregate is written first (the step part's second turn waits for it), and the whole part, written
+// first, is refused a third time while the step part succeeds: its entry, at the place it was written, names 3, and
+// the step part's, after it, still names 2. A store that replaced the last occurrence of the text would put 3 into the
+// step part's later entry and leave the whole part's at 2.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -34,7 +36,7 @@ const within = async (ms: number, done: () => boolean, why: () => string): Promi
 
 const runOf = () => {
   let opened: () => void = () => undefined;
-  const stepWritten = new Promise<void>((r) => (opened = r));
+  const wholeWritten = new Promise<void>((r) => (opened = r));
   const transitions: { before: string; after: string }[] = [];
   const seen: { store: StoreShape | null; mark: number | null } = { store: null, mark: null };
   let project = "";
@@ -50,7 +52,7 @@ const runOf = () => {
         const before = read();
         const key = yield* s.converseEntry(entry, text);
         transitions.push({ before, after: read() });
-        // The step part's count-2 aggregate is the first entry handed out; the whole part's second turn waits for it.
+        // The whole part's count-2 aggregate is the first entry handed out; the step part's second turn waits for it.
         if (entry === null) opened();
         return key;
       }),
@@ -58,8 +60,8 @@ const runOf = () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
-    reviews: [{ issues: [] }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD, gate: () => stepWritten }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [] }] },
+    reviews: [{ issues: [] }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [] }],
+    partReviews: { "step-S1": [{ issues: [], failure: UNREAD }, { issues: [], failure: UNREAD, gate: () => wholeWritten }, { issues: [] }] },
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
     store,
@@ -76,7 +78,7 @@ const runOf = () => {
   /** Waits until `n` retry sleeps were registered and `waits` begin events published. */
   const reached = (n: number) =>
     within(RUN_LEVEL_MS, () => retrySleeps() >= n && waitingOf(probe.ui.notified).length >= n, () => `${n} waits expected; ${retrySleeps()} sleeps; ${waitingOf(probe.ui.notified).length} begun; all sleeps ${JSON.stringify(held.sleeps())}; said: ${JSON.stringify(probe.ui.said.slice(-4))}`);
-  /** Both parts' first and second waits ran out; the step part's third wait has begun. */
+  /** Both parts' first and second waits ran out; the whole part's third wait has begun. */
   const toThirdWait = async () => {
     await reached(2);
     held.advance(RETRY_MS);
@@ -106,8 +108,8 @@ const checkRecords = async (r: ReturnType<typeof runOf>): Promise<void> => {
 const checkEntries = (conversation: string): void => {
   const found = aggregates(conversation);
   assert.equal(found.length, 2, conversation);
-  assert.match(found[0]!, /refused 3 times/u, `the step part's entry, written first: ${found[0]}`);
-  assert.match(found[1]!, /refused 2 times/u, `the whole part's entry, written second: ${found[1]}`);
+  assert.match(found[0]!, /refused 3 times/u, `the whole part's entry, written first: ${found[0]}`);
+  assert.match(found[1]!, /refused 2 times/u, `the step part's entry, written second: ${found[1]}`);
 };
 
 test("(a) the run written first refused a third time while the other succeeds: each entry in its own place", { timeout: 3 * RUN_LEVEL_MS }, async () => {

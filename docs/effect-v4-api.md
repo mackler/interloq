@@ -24,6 +24,7 @@ new name. Material online describes v3 in most cases and is not a source.
 | `Effect.callback` | 1633 | `(register: (resume, signal: AbortSignal) => void \| Effect<void>) => Effect<A, E, R>` (v3 `async`). Issue #162: `suiteRunner` of src/suiteExec.ts resumes with the suite's result and returns `Effect.sync` as its cleanup, which kills the process group when the fiber is interrupted (Stop task) |
 | `Effect.never` | 1650 | `Effect<never>` |
 | `Effect.sleep` | 8138 | `(duration: Duration.Input) => Effect<void>` |
+| `Effect.yieldNow` | 2274 | `Effect<void>`: yields to other fibers; `test/store.test.ts` repeats it to let forked writes reach the store's permit (issue #264, W1-R1-S4-3) |
 | `Effect.mapError` | 5769 | `(f: (e: E) => E2)` |
 | `Effect.catchTag` | 4221 | `(k: tag \| tags, f: (e) => Effect, orElse?)` |
 | `Effect.orDie` | 6015 | `(self) => Effect<A, never, R>` |
@@ -175,7 +176,7 @@ new name. Material online describes v3 in most cases and is not a source.
 | Name | Line | Notes |
 |---|---|---|
 | `Semaphore.make` | 231 | `(permits: number) => Effect<Semaphore>`; `export * as Semaphore` in index.d.ts:465 |
-| `Semaphore#withPermits` | 76 | `(permits) => <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>`: acquires before, releases when the effect completes (also on failure or interruption). `withPermits(1)` serializes the page's dialogue in `src/webUi.ts`, the step reports in `src/planSteps.ts`, the publisher in `src/runManager.ts` and, since issue #264, conversation.md's writes in `src/store.ts` (`converse`, `converseReplacing`) |
+| `Semaphore#withPermits` | 76 | `(permits) => <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>`: acquires before, releases when the effect completes (also on failure or interruption). `withPermits(1)` serializes the page's dialogue in `src/webUi.ts`, the step reports in `src/planSteps.ts`, the publisher in `src/runManager.ts` and, since issue #264, conversation.md's writes in `src/store.ts` (`converse`, `converseEntry`) |
 
 ## Schema (`effect/dist/Schema.d.ts`)
 

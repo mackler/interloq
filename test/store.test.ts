@@ -1232,11 +1232,13 @@ test("converseEntry, issue #264: an append through it with no entry is one journ
   assert.deepEqual(own, [{ path: "conversation.md", before: entryOfText(before), after: entryOfText(after) }]);
 });
 
-test("converseEntry, issue #264: an append forked while a replacement's rename is held is kept, and the line appears once", async () => {
+// W1-R1-S4-3 (S67): two replacements of one entry and an append are all queued on the store's permit while the
+// first replacement's rename is held; each write is journaled, and the entry ends in its last version, once.
+test("converseEntry, issue #264: a replacement and an append queued while a replacement's rename is held are kept, the entry once in its last version", async () => {
   const repo = tempRepo();
   const reached = await run(Deferred.make<void>());
   const release = await run(Deferred.make<void>());
-  // The hold is armed only after the store's own setup, which renames conversation.md into place too.
+  // The hold is armed only after the store's own setup and entry A's creation, and holds the first armed rename alone.
   let armed = false;
   const holding = Layer.effect(
     FileSystem.FileSystem,
@@ -1244,8 +1246,13 @@ test("converseEntry, issue #264: an append forked while a replacement's rename i
       const live = yield* FileSystem.FileSystem;
       return FileSystem.make({
         ...live,
-        rename: (from, to) =>
-          armed && to.endsWith("conversation.md") ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(live.rename(from, to))) : live.rename(from, to),
+        rename: (from, to) => {
+          if (armed && to.endsWith("conversation.md")) {
+            armed = false;
+            return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.andThen(live.rename(from, to)));
+          }
+          return live.rename(from, to);
+        },
       });
     }),
   ).pipe(Layer.provide(NodeFileSystem.layer));
@@ -1253,26 +1260,37 @@ test("converseEntry, issue #264: an append forked while a replacement's rename i
   const store = await run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
   await run(store.init("task"));
   await run(store.converse("A\n\n"));
+  const entryA = await run(store.converseEntry(null, "V1\n\n"));
+  const initial = conversationOf(repo);
+  const mark = await run(store.journalMark);
   armed = true;
   await run(
     Effect.gen(function* () {
-      const first = yield* Effect.forkChild(store.converseEntry(null, "L1\n\n"));
+      const second = yield* Effect.forkChild(store.converseEntry(entryA, "V2\n\n"));
       const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
       assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
       const append = yield* Effect.forkChild(store.converse("E\n\n"));
-      yield* Effect.sleep("50 millis");
+      const third = yield* Effect.forkChild(store.converseEntry(entryA, "V3\n\n"));
+      for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
+      assert.equal(conversationOf(repo), initial, "a queued write reached conversation.md while the rename was held");
       yield* Deferred.succeed(release, undefined);
-      const entry = yield* Fiber.join(first);
-      const second = yield* Effect.forkChild(store.converseEntry(entry, "L2\n\n"));
-      yield* Fiber.join(append);
       yield* Fiber.join(second);
+      yield* Fiber.join(append);
+      yield* Fiber.join(third);
     }),
   );
   const text = conversationOf(repo);
-  assert.ok(text.includes("A\n\n"), text);
-  assert.ok(text.includes("E\n\n"), `the append was lost: ${text}`);
-  assert.equal(text.split("L2\n\n").length - 1, 1, text);
-  assert.ok(!text.includes("L1"), text);
+  assert.ok(text.endsWith("A\n\nV3\n\nE\n\n"), text);
+  assert.equal(text.split("V3\n\n").length - 1, 1, text);
+  assert.equal(text.split("E\n\n").length - 1, 1, text);
+  assert.ok(!text.includes("V1") && !text.includes("V2"), text);
+  const own = (await run(store.ownWritesSince(mark))).filter((w) => w.path === "conversation.md");
+  assert.equal(own.length, 3, JSON.stringify(own));
+  assert.equal(own[0]!.before, entryOfText(initial));
+  assert.equal(own[0]!.after, entryOfText(initial.replace("V1\n\n", "V2\n\n")));
+  assert.equal(own[1]!.before, own[0]!.after);
+  assert.equal(own[2]!.before, own[1]!.after);
+  assert.equal(own[2]!.after, entryOfText(text));
 });
 
 // W2-R1-1 (S17): an interruption of converseEntry reaching it after its rename has begun takes effect only after it

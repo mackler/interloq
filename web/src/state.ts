@@ -256,6 +256,11 @@ export type RunView = Readonly<{
   /** A wait for a usage limit while it lasts (issue #68): from its start to its scheduled end, both known. */
   /** Issue #264 (W2-R3-1): the waits for a usage limit in progress, in the order begun; each leaves at its own end event. */
   limitWaits: readonly LimitWait[];
+  /**
+   * Issue #264 (W1-R1-S51-1): a wait for a usage limit ended and no other event of the run has followed but Interloq's
+   * lines and the limit-wait events, so the ended wait's own lines are not the status while a call runs.
+   */
+  afterWaitEnd: boolean;
   timeline: readonly TimelineEntry[];
   /** Issue #18: the envelope time of the run's Started, the moment it was started; null before it is folded. */
   startedAt: string | null;
@@ -597,6 +602,7 @@ export const emptyRun = (id: number): RunView => ({
   calls: [],
   retry: null,
   limitWaits: [],
+  afterWaitEnd: false,
   timeline: [],
   startedAt: null,
   ended: null,
@@ -1364,8 +1370,11 @@ export const foldEvent = (run: RunView, { time, event }: Stamped): RunView => {
   // Issue #264 (W3-R1-1, W3-R1-S26-1): while a wait for a usage limit is shown, Interloq's lines and the limit-wait events
   // leave the status as it is, so the status never names another wait than the one the countdown, the notice and Try
   // again now concern; the call and tool events still update it, so a running call's label stands while it runs.
-  const kept = shownLimitWait(next) !== null && next.ended === null && keepsStatus(event) ? { ...next, dashboard: { ...next.dashboard, status: run.dashboard.status } } : next;
-  return { ...withShownWaitStatus(kept), nextSeq: run.nextSeq + 1 };
+  // W1-R1-S51-1: so does a wait's ending while a call runs, until the next event that is not a line or a limit-wait event.
+  const afterWaitEnd = event._tag === "Notified" && (event.event._tag === "UsageLimitWaitEnded" || event.event._tag === "WaitEndedEarly") ? true : keepsStatus(event) ? run.afterWaitEnd : false;
+  const quiet = shownLimitWait(next) !== null || (afterWaitEnd && next.calls.length > 0);
+  const kept = quiet && next.ended === null && keepsStatus(event) ? { ...next, dashboard: { ...next.dashboard, status: run.dashboard.status } } : next;
+  return { ...withShownWaitStatus({ ...kept, afterWaitEnd }), nextSeq: run.nextSeq + 1 };
 };
 
 /** The limit-wait events, whose own lines are the waits' and not the status while another wait is shown. */

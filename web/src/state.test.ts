@@ -4185,6 +4185,40 @@ describe("issue #264: overlapping waits for a usage limit", () => {
     for (const s of both([...base, notified(R2), said(aggregateOf(R2)), ...earlyEnd(21)])) expect(statusOf(s)).toBe(aggregateOf(R2));
     for (const s of both([...base, endedEvent(INTERRUPTED)])) expect(statusOf(s)).not.toBe(aggregateOf(longR));
     for (const s of both([...base, end(21)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+    // W1-R1-S51-1: completion, the run's Ended with a completed ending, clears the wait and its aggregate status.
+    for (const s of both([...base, endedEvent(COMPLETED)])) {
+      expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
+      expect(statusOf(s)).not.toBe(aggregateOf(longR));
+    }
+  });
+
+  // W1-R1-S51-1: a running call's tool activity stands through a run of refusals, in the producer's order of
+  // src/limitWait.ts: A's natural end and its run's next refusal with its aggregate, then a wait B of another run with
+  // its aggregate and its early end; once the call ends, the status is A's aggregate of 3 refusals, A still shown.
+  test("W1-R1-S51-1: a running call's label stands through a run of refusals; its end shows the shown wait's aggregate", () => {
+    const A2 = repeated(31, 2, FROM + STEP, FROM + 2 * STEP);
+    const A3 = repeated(32, 3, FROM + 2 * STEP, FROM + 3 * STEP);
+    const B2 = { ...(repeated(41, 2, FROM + 2 * STEP, FROM + 2 * STEP + 120_000) as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>), limitType: "codex_quota" };
+    const running = [started, notified(A2), said(aggregateOf(A2)), stepCall, stepTool];
+    const tool = statusOf(fold(live(running)));
+    expect(tool).toContain("Read");
+    const tail: RunEvent[] = [
+      end(31),
+      tryingAgain,
+      notified(A3),
+      said(aggregateOf(A3)),
+      notified(B2),
+      said(aggregateOf(B2)),
+      notified({ _tag: "WaitEndedEarly", wait: 41 }),
+      said(prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType: "codex_quota" })),
+      end(41),
+    ];
+    for (let k = 1; k <= tail.length; k++) for (const s of both([...running, ...tail.slice(0, k)])) expect(statusOf(s)).toBe(tool);
+    for (const s of both([...running, ...tail, stepEnded])) {
+      expect(shownId(s)).toBe(32);
+      expect(statusOf(s)).toBe(limitWaitStatus(shownLimitWait(runOf(s, "implementation")!)!));
+      expect(statusOf(s)).toBe(aggregateOf(A3));
+    }
   });
 
   // W4-R1-S35-3: each active wait keeps its basis, and its natural end is the producer's sequence for that basis

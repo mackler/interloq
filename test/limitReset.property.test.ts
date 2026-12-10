@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { calendarDateOf, clockTimeOf, instantOfLocal, instantOn, type LimitReset, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
+import { calendarDateOf, clockTimeOf, instantOn, type LimitReset, type LimitWaitState, NO_LIMIT_WAIT, planLimitWait, timeOfDayIn, timeZoneOf, USAGE_LIMIT_MARGIN_SECONDS, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 
 const RUNS = { numRuns: 300, seed: 20261015 };
 const ZONES = ["UTC", "Asia/Kolkata", "America/New_York", "Etc/GMT+5"] as const;
@@ -144,48 +144,95 @@ test("a local time with no date plans the waits of the same time of day, with it
   );
 });
 
+// Issue #264 (W1-R1-S55-1): the wall fields an instant shows in a zone, read by the test's own formatter, independent
+// of src/limitReset.ts: the era read, so a BC year y is the astronomical year 1 - y (1 BC is year 0).
+type Wall = Readonly<{ year: number; month: number; day: number; hour: number; minute: number }>;
+const wallFieldsIn = (ms: number, zone: string): Wall => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", era: "short", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+      .formatToParts(ms)
+      .map((p) => [p.type, p.value]),
+  );
+  const year = Number(parts.year);
+  return { year: /^B/u.test(parts.era ?? "") ? 1 - year : year, month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute) };
+};
+/** The UTC instant of wall fields, built by the test with setUTCFullYear, so years 0 to 99 keep their year. */
+const utcInstant = (f: Wall): number => {
+  const d = new Date(0);
+  d.setUTCFullYear(f.year, f.month - 1, f.day);
+  d.setUTCHours(f.hour, f.minute, 0, 0);
+  return d.getTime();
+};
+/** The zone's offset at an instant on a whole minute, by the test's formatter. */
+const offsetAt = (ms: number, zone: string): number => utcInstant(wallFieldsIn(ms, zone)) - ms;
+/** Whether a wall time is unambiguous in its zone: the offsets an hour before and an hour after the guess are equal. */
+const unambiguous = (f: Wall, zone: string): boolean => {
+  const guess = utcInstant(f);
+  return offsetAt(guess - 3_600_000, zone) === offsetAt(guess + 3_600_000, zone);
+};
+
 // Issue #264 (W3-R2-S18-2): four refusals naming one dated time already past: the first waits a minute (pastReset), the
 // next three are tries with no known end, each naming that time as passed in its zone; an unknown reset never names one.
+// W1-R1-S55-1: the named instant is checked against the test's own oracle, never instantOfLocal: it shows the drawn wall
+// fields in its zone, and in UTC it is the instant the test builds. Years 0 and 99 are drawn in every run.
 const DATED_ZONES = ["UTC", "America/New_York", "Europe/Berlin", "Asia/Kolkata", "Australia/Lord_Howe", "Pacific/Auckland"] as const;
+const datedPastFold = (name: string, d: Readonly<{ year: number; month: number; day: number }>, t: { hour12: number; minute: number; meridiem: string }, after: number): void => {
+  const zone = Result.getOrThrow(timeZoneOf(name));
+  const date = Result.getOrThrow(calendarDateOf(d.year, d.month, d.day));
+  const time = Result.getOrThrow(clockTimeOf(t.hour12, t.minute, t.meridiem.toLowerCase() as "am" | "pm"));
+  const wall: Wall = { ...d, hour: hour24(t), minute: t.minute };
+  const reset: LimitReset = { kind: "localTime", at: { date, time, zone } };
+  // A refusal two days after the wall time read as UTC, which is after it in any zone; its plan names the instant.
+  const probe = planLimitWait(reset, utcInstant(wall) + 2 * DAY_MS, NO_LIMIT_WAIT);
+  assert.ok(probe.basis.kind === "pastReset");
+  const namedMs = probe.basis.namedMs;
+  assert.deepEqual(wallFieldsIn(namedMs, name), wall, `the named instant ${new Date(namedMs).toISOString()} in ${name}`);
+  if (name === "UTC") assert.equal(namedMs, utcInstant(wall));
+  let at = namedMs + after;
+  let state: LimitWaitState = NO_LIMIT_WAIT;
+  const first = planLimitWait(reset, at, state);
+  assert.deepEqual(first.basis, { kind: "pastReset", namedMs, assumedZone: zone });
+  assert.equal(first.untilMs, at + USAGE_LIMIT_MARGIN_SECONDS * 1000);
+  assert.equal(first.next.pastTried, true);
+  state = first.next;
+  at = first.untilMs;
+  for (const attempt of [1, 2, 3]) {
+    const plan = planLimitWait(reset, at, state);
+    assert.deepEqual(plan.basis, { kind: "noKnownEnd", attempt, passed: { namedMs, assumedZone: zone } });
+    assert.equal(plan.untilMs, at + USAGE_LIMIT_RETRY_SECONDS * 1000);
+    assert.equal(plan.next.pastTried, true);
+    state = plan.next;
+    at = plan.untilMs;
+  }
+  let unknownState: LimitWaitState = NO_LIMIT_WAIT;
+  let unknownAt = namedMs + after;
+  for (let i = 0; i < 4; i++) {
+    const plan = planLimitWait({ kind: "unknown" }, unknownAt, unknownState);
+    assert.ok(plan.basis.kind === "noKnownEnd" && plan.basis.passed === null);
+    unknownState = plan.next;
+    unknownAt = plan.untilMs;
+  }
+};
+const datedYear = fc.oneof(fc.constantFrom(0, 99), fc.integer({ min: 0, max: 9999 }));
 test("a dated time already past folds to pastReset, then three tries with no known end naming it as passed", () => {
   fc.assert(
     fc.property(
       fc.constantFrom(...DATED_ZONES),
-      fc.record({ year: fc.integer({ min: 0, max: 9999 }), month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
+      fc.record({ year: datedYear, month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
       arbTime,
       fc.integer({ min: 60_000, max: 30 * DAY_MS }),
       (name, d, t, after) => {
-        const zone = Result.getOrThrow(timeZoneOf(name));
-        const date = Result.getOrThrow(calendarDateOf(d.year, d.month, d.day));
-        const time = Result.getOrThrow(clockTimeOf(t.hour12, t.minute, t.meridiem.toLowerCase() as "am" | "pm"));
-        const namedMs = instantOfLocal(date, time, zone);
-        const reset: LimitReset = { kind: "localTime", at: { date, time, zone } };
-        let at = namedMs + after;
-        let state: LimitWaitState = NO_LIMIT_WAIT;
-        const first = planLimitWait(reset, at, state);
-        assert.deepEqual(first.basis, { kind: "pastReset", namedMs, assumedZone: zone });
-        assert.equal(first.untilMs, at + USAGE_LIMIT_MARGIN_SECONDS * 1000);
-        assert.equal(first.next.pastTried, true);
-        state = first.next;
-        at = first.untilMs;
-        for (const attempt of [1, 2, 3]) {
-          const plan = planLimitWait(reset, at, state);
-          assert.deepEqual(plan.basis, { kind: "noKnownEnd", attempt, passed: { namedMs, assumedZone: zone } });
-          assert.equal(plan.untilMs, at + USAGE_LIMIT_RETRY_SECONDS * 1000);
-          assert.equal(plan.next.pastTried, true);
-          state = plan.next;
-          at = plan.untilMs;
-        }
-        let unknownState: LimitWaitState = NO_LIMIT_WAIT;
-        let unknownAt = namedMs + after;
-        for (let i = 0; i < 4; i++) {
-          const plan = planLimitWait({ kind: "unknown" }, unknownAt, unknownState);
-          assert.ok(plan.basis.kind === "noKnownEnd" && plan.basis.passed === null);
-          unknownState = plan.next;
-          unknownAt = plan.untilMs;
-        }
+        fc.pre(unambiguous({ ...d, hour: hour24(t), minute: t.minute }, name));
+        datedPastFold(name, d, t, after);
       },
     ),
     RUNS,
   );
 });
+for (const year of [0, 99]) {
+  for (const zone of ["UTC", "Europe/Berlin"]) {
+    test(`a dated time already past in year ${year}, ${zone}: the fold names the instant the test builds`, () => {
+      datedPastFold(zone, { year, month: 3, day: 14 }, { hour12: 10, minute: 3, meridiem: "am" }, 3_600_000);
+    });
+  }
+}

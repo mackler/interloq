@@ -102,7 +102,22 @@ test("(4) a refusal, a transport fault, then a refusal: two runs of one refusal 
 // retry, so the exhaustion question is open beside the call (behavior 14) when the limit's refusals begin. The second
 // refusal's aggregate write is held right after the real converseEntry.
 const faulted: ReviewStep = { issues: [], fault: "stream disconnected" };
-const limitLines = (conversation: string): readonly string[] => limitEntries(conversation).filter((e) => /usage limit/u.test(e));
+// W4-R1-S37-1, W1-R1-S17-2: the complete set of the limit's entries, less exactly the transport exhaustion's own
+// entries, each identified by equality with the text src/prompts.ts builds for it here: the question and its two
+// options, and, where the case answers the question, the record of that answer. Each exhaustion entry must be present
+// as built, so an entry of another form is never silently dropped.
+const limitEntriesLessExhaustion = (conversation: string, answered: "retry" | null = null): readonly string[] => {
+  const descriptions = prompts.transportOptionDescriptions();
+  const what = prompts.transportReviewWhat("Planning phase 1", "review");
+  const exhaustion = [
+    `**${prompts.transportExhaustedQuestion("codex", what)}**`,
+    ...(answered === null ? [] : [prompts.transportDecisionLine(answered, "codex", what).trim()]),
+    `- ${prompts.TRANSPORT_ANSWERS.retry}. **${prompts.TRANSPORT_RETRY_AGAIN}**  \n  ${descriptions.retry}\n- ${prompts.TRANSPORT_ANSWERS.stop}. **${prompts.TRANSPORT_STOP}**  \n  ${descriptions.stop}`,
+  ];
+  const entries = limitEntries(conversation);
+  for (const e of exhaustion) assert.ok(entries.includes(e), `the exhaustion's entry is not as src/prompts.ts builds it: ${e}`);
+  return entries.filter((e) => !exhaustion.includes(e));
+};
 const heldAggregate = () => {
   let reached: () => void = () => undefined;
   const atHold = new Promise<void>((r) => (reached = r));
@@ -110,6 +125,8 @@ const heldAggregate = () => {
   const gate = new Promise<void>((r) => (release = r));
   let calls = 0;
   const seen: { store: StoreShape | null; mark: number | null; before: string | null } = { store: null, mark: null, before: null };
+  // W1-R1-S17-1: one ordered log of the hold: reached, opened by the test, completed inside the wrapper, run ended.
+  const log: string[] = [];
   const store = (s: StoreShape): StoreShape => ({
     ...s,
     converseEntry: (entry, text) =>
@@ -119,8 +136,10 @@ const heldAggregate = () => {
         seen.mark = yield* s.journalMark;
         seen.before = conversationAt(projectOf());
         const key = yield* s.converseEntry(entry, text);
+        log.push("held");
         reached();
         yield* Effect.promise(() => gate);
+        log.push("completed");
         return key;
       }),
   });
@@ -135,7 +154,11 @@ const heldAggregate = () => {
     store,
   });
   project = probe.project;
-  return { wiring, probe, atHold, release, seen };
+  const open = () => {
+    log.push("gateOpened");
+    release();
+  };
+  return { wiring, probe, atHold, release: open, seen, log };
 };
 const expectedLines = (notified: readonly UiEvent[], count: number): readonly string[] => {
   const waits = waitingOf(notified);
@@ -157,21 +180,35 @@ test("(5a) an answer to the open exhaustion question during the aggregate's repl
   await new Promise((r) => setTimeout(r, 200));
   release();
   assert.equal(await running, 0);
-  const lines = limitLines(conversationAt(probe.project));
+  const lines = limitEntriesLessExhaustion(conversationAt(probe.project), "retry");
   assert.equal(lines.filter((l) => l.includes("refused 2 times")).length, 0, `an aggregate naming 2 was left: ${lines.join("\n---\n")}`);
   assert.deepEqual(lines, expectedLines(probe.ui.notified, 3));
 });
 
 test("(5b) Stop task during the aggregate's replacement: 130, one aggregate line naming 2, and the replacement journaled", async () => {
-  const { wiring, probe, atHold, release, seen } = heldAggregate();
+  const { wiring, probe, atHold, release, seen, log } = heldAggregate();
   const { clock } = steppingClock(START);
-  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  let ended = false;
+  const fiber = Effect.runFork(
+    Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(
+      Effect.provideService(Clock.Clock, clock),
+      Effect.ensuring(
+        Effect.sync(() => {
+          ended = true;
+          log.push("ended");
+        }),
+      ),
+    ),
+  );
   await atHold;
+  // Stop task is requested, then 200 ms of real time pass, so the interruption has been delivered to the run.
   const stopping = Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
-  await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(ended, false, "the run ended while its aggregate's write was held");
   release();
   assert.equal(exitCodeOf(await stopping), 130);
-  assert.deepEqual(limitLines(conversationAt(probe.project)), expectedLines(probe.ui.notified, 2));
+  assert.deepEqual(log, ["held", "gateOpened", "completed", "ended"], "Stop task did not wait for the protected write");
+  assert.deepEqual(limitEntriesLessExhaustion(conversationAt(probe.project)), expectedLines(probe.ui.notified, 2));
   assert.ok(seen.store !== null && seen.mark !== null && seen.before !== null);
   const own = await Effect.runPromise(seen.store.ownWritesSince(seen.mark));
   const before = `file:${createHash("sha256").update(seen.before).digest("hex")}`;
@@ -191,14 +228,5 @@ test("(5c) the exhaustion question open, three refusals, no hold and no answer: 
   const { clock } = steppingClock(START);
   const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
   assert.equal(code, 0);
-  // W4-R1-S37-1: the complete set of the limit's entries, less exactly the transport exhaustion's own entries, each
-  // identified by equality with the text src/prompts.ts builds for it here: the question and its two options.
-  const descriptions = prompts.transportOptionDescriptions();
-  const exhaustion = [
-    `**${prompts.transportExhaustedQuestion("codex", prompts.transportReviewWhat("Planning phase 1", "review"))}**`,
-    `- ${prompts.TRANSPORT_ANSWERS.retry}. **${prompts.TRANSPORT_RETRY_AGAIN}**  \n  ${descriptions.retry}\n- ${prompts.TRANSPORT_ANSWERS.stop}. **${prompts.TRANSPORT_STOP}**  \n  ${descriptions.stop}`,
-  ];
-  const entries = limitEntries(conversationAt(probe.project));
-  for (const e of exhaustion) assert.ok(entries.includes(e), `the exhaustion's entry is not as src/prompts.ts builds it: ${e}`);
-  assert.deepEqual(entries.filter((e) => !exhaustion.includes(e)), expectedLines(probe.ui.notified, 3));
+  assert.deepEqual(limitEntriesLessExhaustion(conversationAt(probe.project)), expectedLines(probe.ui.notified, 3));
 });
