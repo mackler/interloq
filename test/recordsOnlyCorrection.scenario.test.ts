@@ -29,7 +29,7 @@ const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition
   ({ id, action, rationale: `the report omits it (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]) => ({ output: respond([], { dispositions }) });
 const amendment = (...ids: readonly string[]) => ({ output: { amendments: ids.map((id) => ({ id, text: AMENDED })) } });
-const collected = (id: string, round: number, scope: S.CorrectionScope = "records"): CollectedIssue => ({ id: id as IssueId, round, scope, made: null });
+const collected = (id: string, round: number, scope: S.CorrectionScope = "records"): CollectedIssue => ({ id: id as IssueId, round, scope, made: null, withoutReview: false });
 /** The program over the scripted wiring; aborting `stop` interrupts it, so a case that ends or times out leaves nothing running (W2-R1-S9-3). */
 const runProgram = (options: TestOptions, stop?: AbortSignal) => {
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fakeTrackerOf([scriptedItem]), config, suite: [passed, passed, passed, passed], execs: [report, finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}], ...options });
@@ -79,9 +79,10 @@ test("case 1, the run of item #139: a report-only correction is amended, the fin
   assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
   assert.ok(!conversation.includes("returns to planning"));
   // Issue #269: cycle 3 reviewed the amendment, after it was written, and the loop converged there.
-  assert.equal(probe.reviewer.partPrompts.length, 3, "three cycles of the step's part");
+  // Issue #273: cycle 3, after a batch of records alone, calls the whole-work request alone.
+  assert.equal(probe.reviewer.partPrompts.length, 2, "the step's part in cycles 1 and 2 alone");
   assert.ok(exists(probe.dir, "work-review-1/in-place-2.json"), "the amendment's batch has its record");
-  assert.ok(probe.reviewer.partPrompts[2]!.includes("in-place-2.json") && !probe.reviewer.partPrompts[1]!.includes("in-place-2.json"), "cycle 3's prompts carry the batch's note");
+  assert.ok(probe.reviewer.prompts.at(-1)!.includes("in-place-2.json") && !probe.reviewer.partPrompts[1]!.includes("in-place-2.json"), "cycle 3's whole-work prompt carries the batch's note");
   assert.ok(conversation.indexOf(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])) < conversation.indexOf(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...collected(ID, 1), made: 2 }])), conversation.slice(-2000));
   assert.deepEqual(probe.suite.runs.map((r) => r.command), [config.suiteCommand, config.endToEndCommand]);
   assert.ok(exists(probe.dir, "suite-1.log") && exists(probe.dir, "suite-2.log"));
@@ -133,7 +134,7 @@ test("case 5, the amendment's validation: a reply missing the id is repaired; a 
   });
   assert.equal(await repaired.code, 0);
   assert.ok(exists(repaired.probe.dir, "execution-1/report-amendment.json"));
-  assert.equal(repaired.probe.reviewer.partPrompts.length, 3, "cycle 3 reviews the amendment");
+  assert.equal(repaired.probe.reviewer.partPrompts.length, 2, "cycle 3 reviews the amendment by the whole-work request alone (issue #273)");
   const halted = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), { output: { amendments: [] } }, { output: { amendments: [] } }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
@@ -290,7 +291,7 @@ test("case 9, the amendment call reads the report the Store loads, not the one t
     assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
     assert.ok(prompt?.includes(MARKER), "the prompt carries the report as the Store loads it");
-    assert.equal(probe.reviewer.partPrompts.length, 3, "cycle 3 reviews the amendment");
+    assert.equal(probe.reviewer.partPrompts.length, 2, "cycle 3 reviews the amendment by the whole-work request alone (issue #273)");
   } finally {
     stop.abort();
   }
@@ -319,7 +320,7 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
     const conversation = read(probe.dir, "conversation.md");
     assert.ok(conversation.includes(prompts.reportAmendmentMarkdown([{ id: ID, round: 1, text: AMENDED }])));
     assert.ok(conversation.includes(prompts.recordsAmendedLine("Work review 1", 3, [collected(ID, 1)])), conversation.slice(-1500));
-    assert.equal(probe.reviewer.partPrompts.length, 4, "cycle 4 reviews the amendment");
+    assert.equal(probe.reviewer.partPrompts.length, 3, "cycle 4 reviews the amendment by the whole-work request alone (issue #273)");
   } finally {
     stop.abort();
   }
@@ -354,8 +355,9 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
       // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
-      reviews: Array.from({ length: 6 }, () => ({ issues: [] })),
-      partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [], onCall: () => { atCycle5.seen ??= atReviewOf(ref.dir(), 4); } }] },
+      // Issue #273: cycle 5 follows a batch of records alone, so its whole-work review is the one that finds the batch's record.
+      reviews: Array.from({ length: 6 }, () => ({ issues: [], onCall: () => { const at = atReviewOf(ref.dir(), 4); if (at.record !== null) atCycle5.seen ??= at; } })),
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }] },
       answers: [{ beside: "2", when }],
     }, stop.signal);
     ref.dir = () => probe.dir;
@@ -387,12 +389,12 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     assert.ok(!exists(probe.dir, "planning-2"));
     assert.deepEqual(phasesBegun(probe.ui.notified).filter((k) => k === "planning" || k === "execution"), ["planning", "execution"]);
     // S16 (W1-R1-S3-4): the step part's cycle 5 reviews the amendment of B, written at cycle 4's end.
-    assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 5");
+    assert.equal(probe.reviewer.partPrompts.length, 4, "the step part's cycles 1 to 4; cycle 5 follows a batch of records alone (issue #273)");
     // S23 (W2-R2-S16-1): when cycle 5 reviews, the amendment of B and its batch's record are written, and its prompt carries that record's note.
     const seen5 = atCycle5.seen;
     assert.ok(seen5 !== null && seen5.record !== null, "the batch's record exists when cycle 5 reviews");
     assert.deepEqual((seen5.amendment as { amendments: unknown }).amendments, [{ id: B, round: 3, text: AMENDED }]);
-    assert.ok(probe.reviewer.partPrompts[4]!.includes(prompts.inPlaceReviewText(seen5.record, rootOf(probe.dir))), "cycle 5 carries the amendment's note");
+    assert.ok(probe.reviewer.prompts.at(-1)!.includes(prompts.inPlaceReviewText(seen5.record, rootOf(probe.dir))), "cycle 5's whole-work prompt carries the amendment's note");
     assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["stage-1"]!.length], [6, 0], "every scripted review consumed");
   } finally {
     stop.abort();
@@ -484,8 +486,9 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     };
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
-      reviews: Array.from({ length: 7 }, () => ({ issues: [] })),
-      partReviews: { "stage-1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [], onCall: () => { atCycle4.seen ??= atReviewOf(ref.probe?.dir ?? null, 3); } }, { issues: [] }] },
+      // Issue #273: cycle 4 follows a batch of records alone, so its whole-work review is the one that finds the batch's record.
+      reviews: Array.from({ length: 7 }, () => ({ issues: [], onCall: () => { const at = atReviewOf(ref.probe?.dir ?? null, 3); if (at.record !== null) atCycle4.seen ??= at; } })),
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
       answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
@@ -498,12 +501,12 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     assert.ok(probe.ui.takes.some((t) => t.text === "1" && t.taken === "kept"), "the dispute's answer is kept after the loop");
     assert.ok(exists(probe.dir, "planning-2"), "the run revises");
     // S16 (W1-R1-S3-3): the step part's cycle 4 reviews the amendment of B, written at cycle 3's end, before the loop converges.
-    assert.equal(probe.reviewer.partPrompts.length, 5, "the step part's cycles 1 to 4 of code review 1 and its cycle of code review 2");
+    assert.equal(probe.reviewer.partPrompts.length, 4, "the step part's cycles 1 to 3 of code review 1 and its cycle of code review 2; cycle 4 follows a batch of records alone (issue #273)");
     // S23 (W2-R2-S16-1): when cycle 4 reviews, the amendment of B and its batch's record are written, and its prompt carries that record's note.
     const seen4 = atCycle4.seen;
     assert.ok(seen4 !== null && seen4.record !== null, "the batch's record exists when cycle 4 reviews");
     assert.deepEqual((seen4.amendment as { amendments: unknown }).amendments, [{ id: B, round: 1, text: AMENDED }]);
-    assert.ok(probe.reviewer.partPrompts[3]!.includes(prompts.inPlaceReviewText(seen4.record, rootOf(probe.dir))), "cycle 4 carries the amendment's note");
+    assert.ok(probe.reviewer.prompts.some((p) => p.includes(prompts.inPlaceReviewText(seen4.record!, rootOf(probe.dir)))), "cycle 4's whole-work prompt carries the amendment's note");
     assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["stage-1"]!.length], [7, 0], "every scripted review consumed");
   } finally {
     stop.abort();

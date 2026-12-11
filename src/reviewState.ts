@@ -15,7 +15,7 @@ import type { Config, CorrectionScope, FileChange, Investigation, LogEntry, Plan
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf } from "./correctionScope.ts";
+import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf, uncountedIds } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -56,7 +56,11 @@ export type ReviewCommand =
   /** Issue #243: the answers given so far to the questions open beside the review, read and never waited for. */
   | Readonly<{ kind: "AwaitBoundary" }>
   /** Issue #208: `unexplained`, the previous response's unexplained change the review is told of, or null. */
-  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null; /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[] }>
+  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null; /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[];
+    /** Issue #273: the parts of the code review called, every part or the whole-work request alone after a batch of records corrections alone. */
+    parts: ReviewParts;
+    /** Issue #273: the corrections made without review at the end of the previous cycle, which the next cycle's note leaves out. */
+    withoutReview: readonly string[] }>
   /** Issue #38: `investigating`, the ids whose disagreement Claude Code's response is to look for a resolution of first. */
   | Readonly<{ kind: "CallPlanner"; round: number; investigating: readonly IssueId[] }>
   /** Issue #38: investigation turn `attempt` of the round, in the same session; its reply comes back as InvestigationDecoded. */
@@ -277,7 +281,15 @@ export type RoundInProgress = Readonly<{
   investigating: ReadonlyMap<string, readonly Investigation[]>;
   /** The investigation turns taken this round (issue #38). */
   investigations: number;
+  /**
+   * Issue #273: the ids of this round's review that the count of its issues would include but that do not count toward
+   * the review's agreement (uncountedIds of src/correctionScope.ts); empty for a loop that does not collect.
+   */
+  uncounted: ReadonlySet<string>;
 }>;
+
+/** Issue #273: which parts of a code review a cycle calls. */
+export type ReviewParts = "all" | "whole";
 
 /** Issue #252: what a round with a correction due does. */
 export type OnAcceptance = "continue" | "leave" | "collect";
@@ -312,6 +324,10 @@ export type ReviewState = Readonly<{
   unexplained: prompts.UnexplainedChange | null;
   /** Issue #38: the own ids of the disputes that had their one investigation in this loop, seeded from the log. */
   investigated: ReadonlySet<string>;
+  /** Issue #273 (Q2): whether a batch of this code review corrected the execution's report. */
+  reportCorrected: boolean;
+  /** Issue #273: the parts the next cycle calls. */
+  nextParts: ReviewParts;
 }>;
 
 export type Transition = Readonly<{ state: ReviewState; commands: readonly ReviewCommand[] }>;
@@ -319,7 +335,7 @@ export type Transition = Readonly<{ state: ReviewState; commands: readonly Revie
 /** Issue #269, S19: one kind an id was given in the review. */
 export type IdKind = Readonly<{ id: string; scope: CorrectionScope }>;
 
-const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0 };
+const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set() };
 
 /**
  * Issue #243: `continueFrom`, a loop of the same subject that ran before in this phase: this loop continues its round
@@ -342,6 +358,8 @@ export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds
   current: freshRound,
   unexplained: null,
   investigated: new Set(),
+  reportCorrected: false,
+  nextParts: "all",
 });
 
 // ---- rendering ----------------------------------------------------------------------------------
@@ -432,9 +450,13 @@ export const pendingListOf = (collected: readonly CollectedIssue[]): readonly Pe
 };
 const beginRound = (s: ReviewState): Transition => {
   const n = s.round + 1;
+  // Issue #273: an exempt id's membership is decided by its latest made entry, the one exemptOf selects.
+  const latest = exemptOf(s.collected).map((m) => ({ ...m, entry: s.collected.find((c) => c.id === m.id && c.made === m.round)! }));
+  const exempt = latest.filter((m) => !m.entry.withoutReview).map(({ id, round }) => ({ id, round }));
+  const withoutReview = latest.filter((m) => m.entry.withoutReview && m.round === n - 1).map((m) => m.id);
   return {
-    state: { ...s, round: n, step: { name: "awaitingReview" }, current: { ...freshRound, startText: s.lastText, startLog: s.log }, unexplained: null },
-    commands: [notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }), status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))), { kind: "CallReviewer", round: n, unexplained: s.unexplained, exempt: exemptOf(s.collected) }],
+    state: { ...s, round: n, step: { name: "awaitingReview" }, current: { ...freshRound, startText: s.lastText, startLog: s.log }, unexplained: null, nextParts: "all" },
+    commands: [notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }), status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))), { kind: "CallReviewer", round: n, unexplained: s.unexplained, exempt, parts: s.nextParts, withoutReview }],
   };
 };
 
@@ -482,7 +504,7 @@ const retryDecision = (s: ReviewState, q: Extract<BesideQuestion, { kind: "uncha
 export const reopenedByDecision = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], ids: readonly string[], round: number): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
   const reopened = [...new Set(ids)].filter((id) => isMadeNotPending(madeOf(collected), pendingOf(collected), id));
   return {
-    collected: [...collected, ...reopened.map((id): CollectedIssue => ({ id: id as IssueId, round, scope: "work", made: null }))],
+    collected: [...collected, ...reopened.map((id): CollectedIssue => ({ id: id as IssueId, round, scope: "work", made: null, withoutReview: false }))],
     kinds: [...kinds, ...reopened.map((id): IdKind => ({ id, scope: "work" }))],
   };
 };
@@ -653,9 +675,11 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
     const madeLines = made.length === 0 ? [] : recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, n, made));
     return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...madeLines, checkpoint(s, "reviewed"), ...finished(s, "converged")]);
   }
+  // Issue #273 (Q3): the batch, divided into the corrections the next cycle reviews and those made without review.
+  const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left) });
   if (left.every((c) => c.scope === "records"))
-    return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left)), { kind: "AmendRecords", round: n, issues: left }] };
-  return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left)), { kind: "CorrectInPlace", round: n, issues: left }] };
+    return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left)), batch, { kind: "AmendRecords", round: n, issues: left }] };
+  return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left)), batch, { kind: "CorrectInPlace", round: n, issues: left }] };
 };
 
 /**
@@ -674,10 +698,16 @@ const observeBatch = (s: ReviewState, round: number, issues: readonly CollectedI
 
 const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIssue[], madeIds: ReadonlySet<string>): Transition => {
   const inBatch = new Set<string>(issues.map((c) => c.id));
-  const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const }));
+  const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const, withoutReview: false }));
   // S19: a correction reported not made is work in its id's history, whatever later acceptances or withdrawals follow.
   const notMade = issues.filter((c) => !madeIds.has(c.id)).map((c): IdKind => ({ id: c.id, scope: "work" }));
-  const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" } };
+  // Issue #273: a records correction made corrects the report (Q2); the cycle after a batch of records alone calls the whole-work request alone.
+  const reportCorrected = s.reportCorrected || issues.some((c) => c.scope === "records" && madeIds.has(c.id));
+  const nextParts = issues.every((c) => c.scope === "records") ? "whole" : "all";
+  const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" }, reportCorrected, nextParts };
+  // Issue #273: a batch made wholly without review ends the review, once the answers open beside it are read.
+  if (notMade.length === 0 && issues.every((c) => c.withoutReview))
+    return ending(next, "converged", [], [...recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, round, madeOf(collected))), checkpoint(next, "reviewed"), ...finished(next, "converged")]);
   return withBefore(startRound(next), [checkpoint(next, "reviewed")]);
 };
 
@@ -934,8 +964,13 @@ const investigating = (s: ReviewState, asks: readonly Ask[]): ReviewState => {
 const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedReview): Transition => {
   const { countMinor } = s.setup;
   const n = s.round;
-  const counted = log.countedIssues(review, countMinor);
-  const state: ReviewState = { ...s, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated } };
+  // Issue #273: a collecting loop's records issues Codex states change nothing, or every one once the report was
+  // corrected, do not count toward its agreement; only those the severity rule would count are set apart.
+  const exempted: ReadonlySet<string> = s.setup.onAcceptance === "collect" ? uncountedIds(validated, s.reportCorrected) : new Set<string>();
+  const counts = (i: Review["issues"][number]): boolean => log.countedIssues({ issues: [i] }, countMinor) === 1;
+  const counted = review.issues.filter((i) => counts(i) && !exempted.has(i.id)).length;
+  const uncounted = new Set(review.issues.filter((i) => counts(i) && exempted.has(i.id)).map((i) => i.id));
+  const state: ReviewState = { ...s, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated, uncounted } };
   const before: ReviewCommand[] = [
     { kind: "SaveReview", round: n, review },
     { kind: "SaveRound", record: { kind: "no_response", subject: s.setup.dirName, phase: s.setup.phase, round: n, reconstructed: false, review: validated } },
@@ -947,19 +982,11 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
   const agreed = outcomes.agreed.flatMap((a) => recordedLine(prompts.RESOLUTION_AGREED_HEADING, prompts.resolutionAgreedLine("", a.id, a.resolution.text).trim()));
   const authority = outcomes.authority.map((e) => authorityAsk(state, e));
   const standing = standingAsks(state, review, validated);
-  if (counted === 0) {
+  if (counted === 0 && !isClosingRound(state)) {
     const selfCorrections = askedOrSettled(state, standing.filter((a) => a.asks.kind === "pause" && a.asks.facts.pause === "disputedSelfCorrection"));
     // Issue #243: the asks of a review with no counted issue are opened beside the run, and the loop ends.
     const opened = openDisputes(state, [...authority, ...selfCorrections.asked]);
-    const ended = endOfLoop(state, n);
-    const head = [...before, ...agreed, ...selfCorrections.settled, ...opened.commands];
-    // Issues #267 and #269: corrections that are not work are made in place, once the answers open beside the review are
-    // read, so a withdrawn or disputed correction is never made.
-    if (ended.kind === "correct")
-      return opened.state.beside.length === 0
-        ? correctOrFinish(opened.state, n, head)
-        : { state: { ...opened.state, step: { name: "finishingAtBoundary", ending: { kind: "correct", round: n } } }, commands: [...head, { kind: "AwaitBoundary" }] };
-    return ending(opened.state, ended.result, head, [...ended.lines, checkpoint(state, "reviewed"), ...finished(state, ended.result)]);
+    return endWithNoCountedIssue(opened.state, n, [...before, ...agreed, ...selfCorrections.settled, ...opened.commands]);
   }
   const disputes = [...standing, ...reraisedAsks(state, review, validated, standing)];
   const { asked, settled } = askedOrSettled(state, disputes);
@@ -970,6 +997,26 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
   // Issue #243: what would have been asked is opened beside the review, which goes on to the response.
   const opened = openDisputes(investigated, [...authority, ...now]);
   return toResponse(opened.state, [...before, ...agreed, ...settled, ...investigationLines(state, deferred), checkpoint(state, "reviewed"), ...opened.commands]);
+};
+
+/**
+ * Issue #273: whether the round in progress is a closing round: its review counted nothing toward the agreement, but
+ * raised issues set apart from the count, which Claude Code must accept before the review can end.
+ */
+const isClosingRound = (s: ReviewState): boolean => s.counts.at(-1) === 0 && s.current.uncounted.size > 0;
+
+/**
+ * The end of the loop at a review with no counted issue, shared by a review with none and a closing round (issue
+ * #273): agreement, the leave for planning, or, once the answers open beside the review are read, the corrections that
+ * are not work made in place (issues #267 and #269), so a withdrawn or disputed correction is never made.
+ */
+const endWithNoCountedIssue = (s: ReviewState, n: number, head: readonly ReviewCommand[]): Transition => {
+  const ended = endOfLoop(s, n);
+  if (ended.kind === "correct")
+    return s.beside.length === 0
+      ? correctOrFinish(s, n, head)
+      : { state: { ...s, step: { name: "finishingAtBoundary", ending: { kind: "correct", round: n } } }, commands: [...head, { kind: "AwaitBoundary" }] };
+  return ending(s, ended.result, head, [...ended.lines, checkpoint(s, "reviewed"), ...finished(s, ended.result)]);
 };
 
 /**
@@ -1161,18 +1208,23 @@ const agreedOver = (earlier: readonly CorrectionScope[], scope: CorrectionScope)
  * kind it was given before, in `kinds`, states that kind, withdrawn acceptances and corrections reported not made
  * included; each new acceptance's agreed kind is appended to `kinds`.
  */
-const collectedAfter = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], round: ValidatedRound, review: ValidatedReview | null): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
+const collectedAfter = (collected: readonly CollectedIssue[], kinds: readonly IdKind[], round: ValidatedRound, review: ValidatedReview | null, reportCorrected: boolean): Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }> => {
+  // Issue #273: an accepted correction of an issue uncounted at this round's review, agreed records, is made without review.
+  const uncounted = uncountedIds(round.review, reportCorrected);
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
   const due: readonly CollectedIssue[] = [
-    ...round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d): CollectedIssue => ({ id: d.id, round: round.round, scope: agreedScope(review?.issues.find((i) => i.id === d.id), d), made: null })),
-    ...round.selfCorrections.filter((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error")).map((sc): CollectedIssue => ({ id: sc.id, round: round.round, scope: "work", made: null })),
+    ...round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d): CollectedIssue => ({ id: d.id, round: round.round, scope: agreedScope(review?.issues.find((i) => i.id === d.id), d), made: null, withoutReview: false })),
+    ...round.selfCorrections.filter((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error")).map((sc): CollectedIssue => ({ id: sc.id, round: round.round, scope: "work", made: null, withoutReview: false })),
   ];
   return due.reduce<Readonly<{ collected: readonly CollectedIssue[]; kinds: readonly IdKind[] }>>(({ collected: acc, kinds: history }, c) => {
     const scope = agreedOver(history.filter((k) => k.id === c.id).map((k) => k.scope), c.scope);
     const kindsNext = [...history, { id: c.id, scope }];
+    const withoutReview = scope === "records" && uncounted.has(c.id);
     const at = acc.findIndex((x) => x.id === c.id && x.made === null);
-    if (at < 0) return { collected: [...acc, { ...c, scope }], kinds: kindsNext };
-    return { collected: scope !== acc[at]!.scope ? acc.map((x, k) => (k === at ? { ...x, scope } : x)) : acc, kinds: kindsNext };
+    if (at < 0) return { collected: [...acc, { ...c, scope, withoutReview }], kinds: kindsNext };
+    // A pending id stays without review only while every pending acceptance of it was.
+    const kept = { ...acc[at]!, scope, withoutReview: withoutReview && acc[at]!.withoutReview };
+    return { collected: acc.map((x, k) => (k === at ? kept : x)), kinds: kindsNext };
   }, { collected, kinds });
 };
 
@@ -1183,7 +1235,7 @@ const collectedAfter = (collected: readonly CollectedIssue[], kinds: readonly Id
  */
 const collectedFor = (s: ReviewState): ReviewState => {
   if (s.setup.onAcceptance !== "collect") return s;
-  const { collected, kinds } = collectedAfter(s.collected, s.kinds, s.current.round!, s.current.validatedReview);
+  const { collected, kinds } = collectedAfter(s.collected, s.kinds, s.current.round!, s.current.validatedReview, s.reportCorrected);
   return { ...s, collected, kinds };
 };
 
@@ -1236,12 +1288,25 @@ const finishRound = (s: ReviewState, hash: string, stage: Stage, before: readonl
   const { accepted, selfCount } = roundCounts(s);
   const idle = accepted === 0 && selfCount === 0 ? s.idle + 1 : 0;
   const state: ReviewState = { ...s, observations: [...s.observations, { round: s.round, stage, hash }], idle };
+  if (isClosingRound(state) && closes(state)) return endWithNoCountedIssue(state, s.round, before);
   if (idle < maxIdleRounds) return withBefore(startRound(state), before);
   const reset: ReviewState = { ...state, idle: 0 };
   if (isOpen(s, "idle")) return withBefore(startRound(reset), [...before, ...extension(s, "idle", "again")]);
   const issues = state.log.filter((x) => x.phase === phase && x.round === s.round && x.source === "review" && x.action !== "accepted");
   const [opened, open] = opening(reset, { kind: "idle", facts: { pause: "idle", idle, round: s.round, issues } }, `R${s.round}/idle`);
   return withBefore(startRound(opened), [...before, ...extension(s, "idle", "asked"), open]);
+};
+/**
+ * Issue #273: a closing round ends the review only where its response collected every uncounted issue as a correction
+ * made without review and collected nothing else; otherwise Codex looks again in the next cycle.
+ */
+const closes = (s: ReviewState): boolean => {
+  const round = s.current.round!;
+  const accepted = round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string);
+  const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
+  const selfs = round.selfCorrections.some((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error"));
+  const withoutReview = (id: string): boolean => s.collected.some((c) => c.id === id && c.made === null && c.withoutReview);
+  return !selfs && accepted.length === s.current.uncounted.size && [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id));
 };
 const withBefore = (t: Transition, before: readonly ReviewCommand[]): Transition => (before.length === 0 ? t : { state: t.state, commands: [...before, ...t.commands] });
 

@@ -21,7 +21,7 @@ import { parseUnchangedAnswer } from "./input.ts";
 import { advance, type DisputeAsk, exemptOf, targetsOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
-import { isWorkIssue } from "./workEffect.ts";
+import { isEffectIssue, isWorkIssue } from "./workEffect.ts";
 import type { CollectedIssue, MadeInPlace, PendingCorrection } from "./correctionScope.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
 import { compareJournaled, compareSnapshots } from "./snapshot.ts";
@@ -78,7 +78,8 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: the batch
    * of corrections made in place at the previous cycle's end; null where there is none, and for every subject but the work.
    */
-  reviewNote: ((round: number, exempt: readonly MadeInPlace[]) => Effect.Effect<string | null, RunError, Services>) | null;
+  /** Issue #273: `withoutReview`, the corrections made without review at the previous cycle's end, which the note leaves out. */
+  reviewNote: ((round: number, exempt: readonly MadeInPlace[], withoutReview: readonly string[]) => Effect.Effect<string | null, RunError, Services>) | null;
   /**
    * Issue #269, S12: the rewrite of the subject's change record after a batch of corrections made in place, so the record
    * saved and shown, and the next cycle's observation, include the batch; null for every subject but the work.
@@ -146,6 +147,12 @@ const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], numbe
  */
 const mergedScope = (kept: Review["issues"][number], next: Review["issues"][number]): Partial<S.WorkIssue> =>
   isWorkIssue(kept) && isWorkIssue(next) ? { [S.CORRECTION_SCOPE_FIELD]: kept[S.CORRECTION_SCOPE_FIELD] === next[S.CORRECTION_SCOPE_FIELD] ? kept[S.CORRECTION_SCOPE_FIELD] : "work" } : {};
+/**
+ * Issue #273: Codex's statement of an id's effect on the work, raised by two parts: none only where both state none,
+ * else the first difference; nothing where the issues carry no statement.
+ */
+const mergedEffect = (kept: Review["issues"][number], next: Review["issues"][number]): Partial<S.EffectIssue> =>
+  isEffectIssue(kept) && isEffectIssue(next) ? { [S.WORK_EFFECT_FIELD]: kept[S.WORK_EFFECT_FIELD].kind === "none" ? next[S.WORK_EFFECT_FIELD] : kept[S.WORK_EFFECT_FIELD] } : {};
 export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, parts: readonly Readonly<{ key: string; review: T }>[]): T => {
   const issues: T["issues"][number][] = [];
   for (const { key, review } of parts) {
@@ -156,7 +163,7 @@ export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, 
         continue;
       }
       const kept = issues[at]!;
-      issues[at] = { ...kept, ...mergedScope(kept, i), severity: SEVERITY_RANK[i.severity] > SEVERITY_RANK[kept.severity] ? i.severity : kept.severity, evidence: `${kept.evidence}\nAlso raised by ${key}: ${i.evidence}` };
+      issues[at] = { ...kept, ...mergedScope(kept, i), ...mergedEffect(kept, i), severity: SEVERITY_RANK[i.severity] > SEVERITY_RANK[kept.severity] ? i.severity : kept.severity, evidence: `${kept.evidence}\nAlso raised by ${key}: ${i.evidence}` };
     }
   }
   return { ...parts[0]!.review, issues } as T;
@@ -781,17 +788,19 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             return { kind: "BoundaryReached", answers };
           }
           case "CallReviewer": {
+            // Issue #273: after a batch of records corrections alone, the whole-work request alone.
+            const called = command.parts === "whole" ? parts.filter((p) => p.part._tag === "Whole") : parts;
             const threads: ReviewThread[] = [];
-            for (const part of parts) threads.push(yield* roundThread(part, command.round));
+            for (const part of called) threads.push(yield* roundThread(part, command.round));
             // Before the turn's guard takes its snapshot, so that it is not counted as a change during the turn.
             if (subject.prepare !== null) yield* subject.prepare;
             yield* publishDocument;
             // Issue #269: one note for every turn of the cycle, its repair turns (S14, withCycleNote) and a new thread's prompt included.
-            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round, command.exempt);
+            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round, command.exempt, command.withoutReview);
             // Issue #252: every part at once, each in its own thread with its own guard and transport retry; a failure of
             // one interrupts the others.
             const replies = yield* Effect.forEach(
-              parts,
+              called,
               (part, i) =>
                 Effect.gen(function* () {
                   // Issue #276: once the loop fell back, a part still on Codex moves to the fallback before its round's

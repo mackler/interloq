@@ -125,6 +125,7 @@ const uiEvent: fc.Arbitrary<UiEvent> = fc.oneof(
   fc.record({ _tag: fc.constant("ReviewReceived" as const), subject, round: nat, review, counted: nat }),
   fc.record({ _tag: fc.constant("ResponseReceived" as const), subject, round: nat, response }),
   fc.record({ _tag: fc.constant("LoopFinished" as const), subject, result: fc.constantFrom("converged" as const, "proceed" as const, "revise" as const) }),
+  fc.record({ _tag: fc.constant("CorrectionsBatched" as const), subject, round: nat, reviewed: fc.array(text, { maxLength: 3 }), withoutReview: fc.array(text, { maxLength: 3 }) }),
   fc.record({ _tag: fc.constant("PlanWritten" as const), phase: nat, revised: fc.boolean() }),
   fc.record({ _tag: fc.constant("ExecutionEnded" as const), phase: nat, outcome }),
   fc.record({ _tag: fc.constant("AgentCallStarted" as const), agent, purpose: text, callId: text }),
@@ -905,4 +906,21 @@ test("a SuiteParts event crosses the protocol, and an unknown state or a negativ
   assert.deepEqual(Result.getOrThrow(decodeServer(frame(parts))), JSON.parse(frame(parts)));
   assert.ok(Result.isFailure(decodeServer(frame([{ name: "a", state: { _tag: "Expected" } }]))));
   assert.ok(Result.isFailure(decodeServer(frame([{ name: "b", state: { ...parts[1]!.state, report: { ...report, counts: { passed: -1, failed: 0, skipped: 0 } } } }]))));
+});
+
+// Issue #273: the batch's event crosses the protocol, a non-integer round does not decode, and its description is the rail's line.
+import { batchOf, batchRailLine } from "../src/prompts.ts";
+import { describeEvent } from "../src/uiEvents.ts";
+import type { CollectedIssue } from "../src/correctionScope.ts";
+import type { IssueId } from "../src/round.ts";
+test("CorrectionsBatched round-trips, refuses a non-integer round, and is described by the rail's line in each case", () => {
+  const event = { _tag: "CorrectionsBatched", subject: { work: 1 }, round: 2, reviewed: ["W1-R1-1"], withoutReview: ["W1-R2-1"] } as const;
+  const frame: ServerMessage = { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event } };
+  assert.deepEqual(decoded(decodeServer(JSON.stringify(frame))), frame);
+  assert.ok(Result.isFailure(decodeServer(JSON.stringify({ ...frame, event: { _tag: "Notified", event: { ...event, round: 2.5 } } }))));
+  const c = (id: string, withoutReview: boolean): CollectedIssue => ({ id: id as IssueId, round: 1, scope: "records", made: null, withoutReview });
+  for (const issues of [[c("A", false)], [c("A", true)], [c("A", false), c("B", true)]]) {
+    const batch = batchOf(2, issues);
+    assert.equal(describeEvent({ _tag: "CorrectionsBatched", subject: { work: 1 }, ...batch }), batchRailLine(batch));
+  }
 });

@@ -6,7 +6,7 @@ import type { LimitWaitBasis } from "./limitReset.ts";
 import type { NetworkCode } from "./transport.ts";
 import type { CommandReport, SuitePart } from "./testCounts.ts";
 import { agentReconnectingLine, commandReportsText,
-  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine, limitRefusalsLine } from "./prompts.ts";
+  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine, limitRefusalsLine, batchRailLine } from "./prompts.ts";
 import type { PresentedQuestion } from "./question.ts";
 import type { LoopResponse } from "./schema.ts";
 import type { DecisionAnalysis, ExecOutcome, RecordedPlan, Review, UserQuestion, EffectReview, WorkReview } from "./schema.ts";
@@ -44,6 +44,8 @@ export type UiEvent =
   /** The question subject answers with its amended list besides (defect A of docs/page-question-phase-defects.md), a decision with its amended analysis (W2-R1-1), the plan with the whole plan (issue #6). */
   | Readonly<{ _tag: "ResponseReceived"; subject: SubjectId; round: number; response: LoopResponse }>
   | Readonly<{ _tag: "LoopFinished"; subject: SubjectId; result: LoopResult }>
+  /** Issue #273 (Q3): a batch of corrections made in place at the end of cycle `round`, those the next cycle reviews and those made without review. */
+  | Readonly<{ _tag: "CorrectionsBatched"; subject: SubjectId; round: number; reviewed: readonly string[]; withoutReview: readonly string[] }>
   /** A plan was written; its questions for the user are presented one by one after it (S19), not listed here. */
   | Readonly<{ _tag: "PlanWritten"; phase: number; revised: boolean }>
   | Readonly<{ _tag: "ExecutionEnded"; phase: number; outcome: ExecOutcome }>
@@ -191,6 +193,8 @@ export const describeEvent = (event: UiEvent): string => {
       return `response in ${subjectDir(event.subject)}, round ${event.round}`;
     case "LoopFinished":
       return `${subjectDir(event.subject)} finished: ${event.result}`;
+    case "CorrectionsBatched":
+      return batchRailLine(event);
     case "PlanWritten":
       return `plan written in phase ${event.phase}`;
     case "ExecutionEnded":

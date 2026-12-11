@@ -320,6 +320,7 @@ export const UiEventSchema = Schema.Union([
   // the issue brought up to date (issue #216) and a verdict's what the requirements leave out (issue #186).
   withoutLegacyText("ResponseReceived", { ...round, response: S.LoopResponse }),
   tagged("LoopFinished", { subject: SubjectIdSchema, result: Schema.Literals(["converged", "proceed", "revise"]) }),
+  tagged("CorrectionsBatched", { subject: SubjectIdSchema, round: Schema.Int, reviewed: Schema.Array(Schema.String), withoutReview: Schema.Array(Schema.String) }),
   withoutLegacyText("PlanWritten", { phase: Int, revised: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
   tagged("ExecutionEnded", { phase: Int, outcome: S.ExecOutcome }),
   tagged("AgentCallStarted", { agent: AgentSchema, purpose: Str, callId: Str }),

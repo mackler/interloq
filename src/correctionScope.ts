@@ -1,6 +1,6 @@
 // Where an accepted correction of the code review lands (issue #267). Pure.
 
-import type { IssueId, ValidatedDisposition, ValidatedIssue } from "./round.ts";
+import type { IssueId, ValidatedDisposition, ValidatedIssue, ValidatedReview } from "./round.ts";
 import type { CorrectionScope, InPlaceOutcome, LogEntry } from "./schema.ts";
 
 /** Issue #267: what an amendment of an execution's report can do wrong, in the order recordsAmendmentValidation reports it. */
@@ -9,9 +9,22 @@ export type AmendmentProblem = Readonly<{ kind: (typeof AMENDMENT_PROBLEM_KINDS)
 
 /**
  * An accepted correction a collecting code review keeps: its id, the cycle of its first acceptance, its scope, and
- * `made`, the cycle at whose end Claude Code made it in place (issue #269), null while it is pending.
+ * `made`, the cycle at whose end Claude Code made it in place (issue #269), null while it is pending, and
+ * `withoutReview` (issue #273), true where it is made in place and no further cycle reviews it.
  */
-export type CollectedIssue = Readonly<{ id: IssueId; round: number; scope: CorrectionScope; made: number | null }>;
+export type CollectedIssue = Readonly<{ id: IssueId; round: number; scope: CorrectionScope; made: number | null; withoutReview: boolean }>;
+
+/**
+ * Issue #273, the one statement of the rule's review-time half: a code-review issue Codex states `records` does not count
+ * toward the review's agreement where Codex states that nothing in the work would differ (requirements Q1), or where the
+ * execution's report was already corrected in this code review (Q2).
+ */
+export const uncountedRecords = (issue: ValidatedIssue, reportCorrected: boolean): boolean =>
+  issue.correctionScope === "records" && (reportCorrected || issue.workEffect?.kind === "none");
+
+/** Issue #273: the ids of a review's issues uncountedRecords holds for. */
+export const uncountedIds = (review: ValidatedReview, reportCorrected: boolean): ReadonlySet<IssueId> =>
+  new Set(review.issues.filter((i) => uncountedRecords(i, reportCorrected)).map((i) => i.id));
 /** Issue #269, S13: a correction made in place and not pending again, with the cycle at whose end it was made. */
 export type MadeInPlace = Readonly<{ id: string; round: number }>;
 /** Issue #269, S26: a correction pending at a code review's end, with the cycle of its first pending acceptance. */

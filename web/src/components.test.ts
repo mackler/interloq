@@ -492,7 +492,7 @@ describe("TimelineRail", () => {
     const root = showRail({
       busy: true,
       timeline: [
-        { ...fresh, phase: { kind: "update" }, label: "Bring Up to Date", state: "done", groups: [{ subject: "update", heading: "Bring Up to Date", rounds: [cycle(1, 1), cycle(2, 0)], corrections: 1, result: "converged", done: true }], steps: [], plan: null },
+        { ...fresh, phase: { kind: "update" }, label: "Bring Up to Date", state: "done", groups: [{ subject: "update", heading: "Bring Up to Date", rounds: [cycle(1, 1), cycle(2, 0)], corrections: 1, result: "converged", done: true, batches: [] }], steps: [], plan: null },
         { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "active", groups: [], steps: [], plan: null },
       ],
     });
@@ -503,8 +503,8 @@ describe("TimelineRail", () => {
     const root = showRail({
       busy: true,
       timeline: [
-        { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "done", groups: [{ subject: "questions", heading: "Question review", rounds: [cycle(1, 0)], corrections: 0, result: "converged", done: true }], steps: [], plan: null },
-        { ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "active", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 3, 1), cycle(3, null)], corrections: 2, result: null, done: false }], steps: [], plan: null },
+        { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "done", groups: [{ subject: "questions", heading: "Question review", rounds: [cycle(1, 0)], corrections: 0, result: "converged", done: true, batches: [] }], steps: [], plan: null },
+        { ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "active", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 3, 1), cycle(3, null)], corrections: 2, result: null, done: false, batches: [] }], steps: [], plan: null },
       ],
     });
     const entries = [...root.querySelectorAll("[data-state]")].map((e) => `${e.getAttribute("data-state")}:${e.querySelector("[data-label]")?.textContent?.trim()}`);
@@ -522,7 +522,7 @@ describe("TimelineRail", () => {
 
   test("a finished loop collapses to its one line, for each way it can end", () => {
     const finished = (result: "converged" | "proceed" | "revise", corrections: number) =>
-      showRail({ busy: false, timeline: [{ ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "done", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 0)], corrections, result, done: true }], steps: [], plan: null }] });
+      showRail({ busy: false, timeline: [{ ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "done", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 0)], corrections, result, done: true, batches: [] }], steps: [], plan: null }] });
     const summary = (root: HTMLElement) => [...root.querySelectorAll("[data-summary]")].map((e) => e.textContent?.trim());
     const converged = finished("converged", 2);
     expect(summary(converged)).toEqual([prompts.loopSummary(2, 2, "converged")]);
@@ -532,7 +532,7 @@ describe("TimelineRail", () => {
   });
 
   // Issue #21: Gather Requirements shows its steps, the clarification's count, and #14's labels and cycle lines with them.
-  const questionReview = { subject: "questions" as const, heading: "Question review", rounds: [cycle(1, 1), cycle(2, 0)], corrections: 1, result: "converged" as const, done: true };
+  const questionReview = { subject: "questions" as const, heading: "Question review", rounds: [cycle(1, 1), cycle(2, 0)], corrections: 1, result: "converged" as const, done: true, batches: [] };
   const gather = (state: TimelineEntry["state"], steps: TimelineStep[]): TimelineEntry => ({ ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state, groups: [], steps, plan: null });
   const step = (kind: TimelineStep["kind"], label: string, state: TimelineStep["state"], count: TimelineStep["count"], groups: RoundGroup[] = []): TimelineStep => ({ kind, label, state, count, base: { answered: 0, total: 0 }, groups });
   const stepRows = (root: HTMLElement) => [...root.querySelectorAll("[data-step]")].map((e) => `${e.getAttribute("data-step")}:${e.querySelector("[data-step-label]")?.textContent?.trim()}:${e.getAttribute("aria-current") ?? "-"}`);
@@ -580,7 +580,7 @@ describe("TimelineRail", () => {
 
   // The re-check after #21: #14's labels and cycle lines render beside the steps of Gather Requirements.
   test("Gather Requirements with its steps, a planning loop's cycles and Implementation, together", () => {
-    const planning: TimelineEntry = { ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "done", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 0)], corrections: 2, result: "converged", done: true }], steps: [], plan: null };
+    const planning: TimelineEntry = { ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning 1", state: "done", groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [cycle(1, 2), cycle(2, 0)], corrections: 2, result: "converged", done: true, batches: [] }], steps: [], plan: null };
     const implementation: TimelineEntry = { ...fresh, phase: { kind: "execution", n: 1 }, label: "Implementation 1", state: "active", groups: [], steps: [], plan: null };
     const root = showRail({ busy: false, timeline: [gather("done", [step("formulate", prompts.stepLabel("formulate"), "done", null, [questionReview]), step("clarification", prompts.stepLabel("clarification"), "done", { answered: 2, total: 2 })]), planning, implementation] });
     expect([...root.querySelectorAll("[data-label]")].map((e) => e.textContent?.trim())).toEqual(["Gather Requirements", "Planning 1", "Implementation 1"]);
@@ -3581,7 +3581,7 @@ describe("TimelineRail: the tree that collapses", () => {
     acted,
     plan: plan(statuses),
   });
-  const planning = (state: TimelineEntry["state"]): TimelineEntry => ({ ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning", state, began: "2026-09-29T09:00:00.000Z", ended: state === "done" ? "2026-09-29T09:11:02.000Z" : null, groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [{ round: 1, raised: 2, counted: 2, reviewIds: [] }], corrections: 0, result: state === "done" ? "converged" : null, done: state === "done" }], steps: [], plan: null });
+  const planning = (state: TimelineEntry["state"]): TimelineEntry => ({ ...fresh, phase: { kind: "planning", n: 1 }, label: "Planning", state, began: "2026-09-29T09:00:00.000Z", ended: state === "done" ? "2026-09-29T09:11:02.000Z" : null, groups: [{ subject: { plan: 1 }, heading: "Planning phase 1", rounds: [{ round: 1, raised: 2, counted: 2, reviewIds: [] }], corrections: 0, result: state === "done" ? "converged" : null, done: state === "done", batches: [] }], steps: [], plan: null });
   const phaseScope = (key: string): UiScope => ({ _tag: "RailPhase", phase: key });
   const stageScope = (n: number): UiScope => ({ _tag: "RailBranch", phase: "execution-1", branch: `stage:current-${n}` });
   type Shown = { timeline: TimelineEntry[]; busy?: boolean; executing?: boolean; flags?: { scope: UiScope; open: boolean }[]; pending?: boolean; onToggle?: (scope: UiScope, open: boolean) => void };
@@ -3711,7 +3711,7 @@ describe("TimelineRail: the tree that collapses", () => {
     const closed = render({ timeline: [implementation(null, { S3: "done" })], flags: [{ scope: phaseScope("execution-1"), open: true }, { scope: stageScope(2), open: false }] });
     const stage = row(closed, prompts.stageHeading(2, "second"));
     expect(leftOf(one(stage, "[data-collapsed]")), "a collapsed stage's summary starts right of the stage").toBeGreaterThan(leftOf(stage));
-    const review = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true };
+    const review = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true, batches: [] };
     const gatherStep: TimelineStep = { kind: "formulate", label: prompts.stepLabel("formulate"), state: "done", count: null, base: { answered: 0, total: 0 }, groups: [review] };
     const gather: TimelineEntry = { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "active", began: "2026-09-29T09:00:00.000Z", groups: [], steps: [gatherStep], plan: null };
     const g = render({ timeline: [gather], flags: [{ scope: phaseScope("questions"), open: true }] });
@@ -3724,7 +3724,7 @@ describe("TimelineRail: the tree that collapses", () => {
     expect(toggleOf(row(done, "Planning")).getAttribute("aria-label")).toBe(prompts.railToggleName("Planning", prompts.TIMELINE_STATE_LABEL.done, null, null));
     const busy = render({ timeline: [planning("active")], busy: true });
     expect(toggleOf(row(busy, "Planning")).getAttribute("aria-label")).toBe(prompts.railToggleName("Planning", prompts.stepWorkingLabel("phaseStep"), null, null));
-    const group = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true };
+    const group = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true, batches: [] };
     const step: TimelineStep = { kind: "formulate", label: prompts.stepLabel("formulate"), state: "done", count: null, base: { answered: 0, total: 0 }, groups: [group] };
     const gather: TimelineEntry = { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "active", began: "2026-09-29T09:00:00.000Z", groups: [], steps: [step], plan: null };
     const g = render({ timeline: [gather] });
@@ -3774,7 +3774,7 @@ describe("TimelineRail: the tree that collapses", () => {
     const open = render({ timeline: [implementation(null, {})], flags: [{ scope: phaseScope("execution-1"), open: true }, { scope: stageScope(2), open: true }] });
     expect(controlled(open, toggleOf(row(open, "Implementation"))).querySelector("[data-stage]")).not.toBe(null);
     expect(controlled(open, toggleOf(row(open, prompts.stageHeading(2, "second")))).querySelector("[data-plan-step]")).not.toBe(null);
-    const formulateReview = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true };
+    const formulateReview = { subject: "questions" as const, heading: "Question review", rounds: [{ round: 1, raised: 0, counted: 0, reviewIds: [] }], corrections: 0, result: "converged" as const, done: true, batches: [] };
     const gatherStep: TimelineStep = { kind: "formulate", label: prompts.stepLabel("formulate"), state: "done", count: null, base: { answered: 0, total: 0 }, groups: [formulateReview] };
     const gather: TimelineEntry = { ...fresh, phase: { kind: "questions" }, label: "Gather Requirements", state: "active", began: "2026-09-29T09:00:00.000Z", groups: [], steps: [gatherStep], plan: null };
     const stepClosed = render({ timeline: [gather], flags: [{ scope: phaseScope("questions"), open: true }, { scope: { _tag: "RailBranch", phase: "questions", branch: "step:formulate" }, open: false }] });

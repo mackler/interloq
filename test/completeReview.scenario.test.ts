@@ -21,7 +21,7 @@ const read = (dir: string, name: string): string => fs.readFileSync(path.join(di
 const workLog = (dir: string) => (JSON.parse(read(dir, "work-review-log.json")).entries as { id: string; action: string; source: string }[]).filter((e) => e.source === "review");
 const workPrompts = (prompts: readonly string[], k: number): readonly string[] => prompts.filter((p) => p.includes(`work-review-${k}/changes.diff`) && p.includes(prompts_REVIEW_PART));
 const prompts_REVIEW_PART = prompts.REVIEW_PART_MARKER;
-const work = (id: string, round: number) => ({ id: id as IssueId, round, scope: "work" as const, made: null });
+const work = (id: string, round: number) => ({ id: id as IssueId, round, scope: "work" as const, made: null, withoutReview: false });
 
 test("S4 (a): an accepted finding is followed by further cycles, and the review leaves after the cycle with no counted issue, with every finding", async () => {
   const { layer, probe } = testLayer(tempRepo(), {

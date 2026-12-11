@@ -53,3 +53,41 @@ test("every ReviewReceived a code review notifies decodes in the page, live and 
   const decodedReplay = decodeServer(JSON.stringify(replay));
   assert.ok(Result.isSuccess(decodedReplay), Result.isFailure(decodedReplay) ? decodedReplay.failure : "");
 });
+
+// Issue #273 (Q3): the batch a code review makes without review reaches the page's rail: its CorrectionsBatched, with
+// every event of the run, crosses the server's frame, decodes in the page, folds into the code review's group, and the
+// rail's line built from it is the line of the batch the state machine computed.
+import { batchOf, batchRailLine } from "../src/prompts.ts";
+import { emptyRun, foldEvent } from "../web/src/state.ts";
+import type { IssueId } from "../src/round.ts";
+
+test("a batch made without review crosses the protocol and the page's reducer to the rail's line", async () => {
+  const id = "W1-R1-1-1";
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    config: { suiteCommand: "script/test --all" },
+    suite: [passed, passed],
+    execs: [finished, finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}],
+    steps: [
+      { output: { questions_for_user: [] }, plan: "v1" },
+      { output: respond([], { dispositions: [{ id, action: "accepted", rationale: "right", duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: "records" }] as never }) },
+      { output: { amendments: [{ id, text: "listed" }] } },
+    ],
+    reviews: Array.from({ length: 4 }, empty),
+    partReviews: { "stage-1": [{ issues: [{ ...issue(id), location: "S1", [S.CORRECTION_SCOPE_FIELD]: "records", [S.WORK_EFFECT_FIELD]: { kind: "none" } } as never] }] },
+  });
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring))), 0);
+  const expected = batchOf(1, [{ id: id as IssueId, round: 1, scope: "records", made: null, withoutReview: true }]);
+  const emitted = probe.ui.notified.filter((e) => e._tag === "CorrectionsBatched");
+  assert.deepEqual(emitted, [{ _tag: "CorrectionsBatched", subject: { work: 1 }, ...expected }]);
+  const started = { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "1", title: "t" } };
+  const replay = { type: "replay", runs: [{ id: 1, events: [{ time: T, event: started }, ...probe.ui.notified.map((event) => ({ time: T, event: { _tag: "Notified", event } }))] }], ui: [] };
+  const decoded = decodeServer(JSON.stringify(replay));
+  assert.ok(Result.isSuccess(decoded), Result.isFailure(decoded) ? decoded.failure : "");
+  assert.ok(decoded.success.type === "replay");
+  const run = decoded.success.runs[0]!.events.reduce(foldEvent, emptyRun(1));
+  const batches = run.timeline.flatMap((e) => e.groups).flatMap((g) => g.batches);
+  assert.equal(batches.length, 1);
+  assert.equal(batchRailLine(batches[0]!), batchRailLine(expected));
+});

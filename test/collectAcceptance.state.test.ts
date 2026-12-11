@@ -36,14 +36,14 @@ const opensLimit = (t: Transition): boolean => t.commands.some((c) => c.kind ===
 test("S3 (1): a round with an accepted issue is followed by the next round's review, not by the end", () => {
   const t = run(begin(), reviewOf("A"), answer([["A", "accepted"]]), observed);
   assert.equal(last(t).kind, "CallReviewer");
-  assert.deepEqual(t.state.collected, [{ id: "A", round: 1, scope: "work", made: null }]);
+  assert.deepEqual(t.state.collected, [{ id: "A", round: 1, scope: "work", made: null, withoutReview: false }]);
 });
 
 test("S3 (2): a later review with no counted issue leaves with revise and the collected line, and no agreement block", () => {
   const t = run(begin(), reviewOf("A"), answer([["A", "accepted"]]), observed, reviewOf());
   assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
   const text = said(t);
-  assert.ok(text.includes(prompts.collectedLeaveLine("Work review 1", 2, [{ id: "A" as IssueId, round: 1, scope: "work", made: null }])));
+  assert.ok(text.includes(prompts.collectedLeaveLine("Work review 1", 2, [{ id: "A" as IssueId, round: 1, scope: "work", made: null, withoutReview: false }])));
   assert.ok(!text.includes(prompts.reviewConvergedMarkdown("Work review 1", 2, "changes.diff", prompts.passNoun({ work: 1 }))));
 });
 
@@ -118,7 +118,7 @@ const scopedAnswer = (pairs: readonly (readonly [string, Action, S.CorrectionSco
   response: respond([], { self_corrections: selfCorrections, dispositions: pairs.map(([id, action, scope]) => ({ id, action, rationale: "r", duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never) }),
 });
 const amended: TestEvent = { kind: "RecordsAmended" };
-const records = (id: string, round: number) => ({ id: id as IssueId, round, scope: "records" as const, made: null });
+const records = (id: string, round: number) => ({ id: id as IssueId, round, scope: "records" as const, made: null, withoutReview: false });
 /** Issue #269, S12: a batch event, then the observation that follows it where the loop asks for one. */
 const batched = (t: Transition, e: TestEvent): Transition => {
   const next = advance(t.state, e);
@@ -140,7 +140,7 @@ test("issue #267 (1), issue #269: a correction both agents state records amends 
 });
 
 // Issue #269: checks and trivial edits are made in place too, and reviewed in the next cycle; a work correction leaves with all.
-const scoped = (id: string, round: number, scope: S.CorrectionScope, made: number | null = null) => ({ id: id as IssueId, round, scope, made });
+const scoped = (id: string, round: number, scope: S.CorrectionScope, made: number | null = null) => ({ id: id as IssueId, round, scope, made, withoutReview: false });
 /** S33: a response event carrying one question of Claude Code's own for the developer. */
 const withQuestion = (e: TestEvent): TestEvent => {
   const r = e as Extract<TestEvent, { kind: "ResponseDecoded" }>;
@@ -198,7 +198,7 @@ test("issue #269 (5): CorrectedInPlace outside a batch changes nothing", () => {
 test("issue #267 (2): a work correction, a disagreement or a self-correction still leaves with revise and the new leave line", () => {
   const work = run(begin(), scopedReview(["A", "records"], ["B", "work"]), scopedAnswer([["A", "accepted", "records"], ["B", "accepted", "work"]]), observed, reviewOf());
   assert.deepEqual(last(work), { kind: "Finish", result: "revise" });
-  assert.ok(said(work).includes(prompts.collectedLeaveLine("Work review 1", 2, [records("A", 1), { id: "B" as IssueId, round: 1, scope: "work", made: null }])));
+  assert.ok(said(work).includes(prompts.collectedLeaveLine("Work review 1", 2, [records("A", 1), { id: "B" as IssueId, round: 1, scope: "work", made: null, withoutReview: false }])));
   const disagreement = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "work"]]), observed, reviewOf());
   assert.deepEqual(last(disagreement), { kind: "Finish", result: "revise" });
   const self = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]], [{ id: "", new_action: "plan_error", explanation: "x", concern: "c", remedy: "m", resolution: null } as never]), observed, reviewOf());
@@ -208,7 +208,7 @@ test("issue #267 (2): a work correction, a disagreement or a self-correction sti
 test("issue #267 (3): an id accepted records and then work is work; nothing collected converges; the limit still leaves", () => {
   const promoted = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, scopedReview(["A", "work"]), scopedAnswer([["A", "accepted", "work"]]), observed, reviewOf());
   assert.deepEqual(last(promoted), { kind: "Finish", result: "revise" });
-  assert.deepEqual(promoted.state.collected, [{ id: "A", round: 1, scope: "work", made: null }]);
+  assert.deepEqual(promoted.state.collected, [{ id: "A", round: 1, scope: "work", made: null, withoutReview: false }]);
   assert.deepEqual(last(run(begin(), reviewOf())), { kind: "Finish", result: "converged" });
   const limit = run(begin({}, 1), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
   assert.deepEqual(last(limit), { kind: "Finish", result: "revise" });
@@ -536,7 +536,7 @@ test("issue #269 (property): leave with all where a pending correction is work; 
             history.set(f.id, kinds);
             const at = entries.findIndex((e) => e.id === f.id && e.made === null);
             const scope = uniform(kinds);
-            if (at < 0) entries = [...entries, { id: f.id as IssueId, round, scope, made: null }];
+            if (at < 0) entries = [...entries, { id: f.id as IssueId, round, scope, made: null, withoutReview: false }];
             else entries = entries.map((e, k) => (k === at ? { ...e, scope } : e));
           }
           if (!Array.isArray(c)) {
@@ -560,10 +560,12 @@ test("issue #269 (property): leave with all where a pending correction is work; 
 // Issue #269, S11 (W1-R1-S3-1): an id keeps a kind other than work only where every acceptance of it in the review,
 // those before a batch made it included, stated the same kind.
 
-test("S11 (1): records, amended, then records again: amended again", () => {
+// Issue #273 (Q2): once the report was corrected, the records issue raised again is uncounted, so cycle 3 is a closing
+// round whose amendment is made without review; before issue #273 cycle 4 amended it and cycle 5 reviewed it.
+test("S11 (1): records, amended, then records again: amended again, without review", () => {
   const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
-  const again = run(batched(t, amended), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
-  assert.deepEqual(last(again), { kind: "AmendRecords", round: 4, issues: [records("A", 3)] });
+  const again = run(batched(t, amended), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
+  assert.deepEqual(last(again), { kind: "AmendRecords", round: 3, issues: [{ ...records("A", 3), withoutReview: true }] });
 });
 
 test("S11 (2): records, amended, then trivial: the next review with no counted issue leaves with revise naming the id", () => {
@@ -586,16 +588,25 @@ test("S11 (property): over one id's acceptances interleaved with batches, the lo
     fc.property(fc.array(fc.constantFrom<S.CorrectionScope>(...S.CorrectionScope.literals), { minLength: 1, maxLength: 4 }), (kinds) => {
       let t = begin({}, 20);
       const seen: S.CorrectionScope[] = [];
+      // Issue #273 (Q2): once the report was corrected, a records issue does not count, so its cycle is a closing round
+      // whose amendment is made without review and ends the review.
+      let reportCorrected = false;
       for (const kind of kinds) {
-        t = run(t, scopedReview(["A", kind]), scopedAnswer([["A", "accepted", kind]]), observed, reviewOf());
+        const uncounted = kind === "records" && reportCorrected;
+        t = run(t, scopedReview(["A", kind]), scopedAnswer([["A", "accepted", kind]]), observed, ...(uncounted ? [] : [reviewOf()]));
         seen.push(kind);
         const c = last(t);
         const agreed = seen.every((k) => k === seen[0]) && seen[0] !== "work";
         if (!agreed) return assert.deepEqual(c, { kind: "Finish", result: "revise" });
         const n = t.state.round;
+        if (uncounted) {
+          assert.equal(c.kind, "AmendRecords");
+          return assert.deepEqual(last(batched(t, amended)), { kind: "Finish", result: "converged" });
+        }
         if (kind === "records") {
           assert.equal(c.kind, "AmendRecords");
           t = batched(t, amended);
+          reportCorrected = true;
         } else {
           assert.deepEqual(c, { kind: "CorrectInPlace", round: n, issues: [scoped("A", n - 1, kind)] });
           t = batched(t, corrected(["A", true]));
@@ -711,8 +722,12 @@ test("S19 (property): over one id's acceptances, withdrawals and batches beside 
       let aWithdrawn = false;
       let bPending = false;
       let t = begin({}, 40);
+      // Issue #273 (Q2): once a batch corrected the report, an accepted records issue is uncounted and made without
+      // review, which test/recordsWithoutReview.state.test.ts models; this property skips such a step.
+      let reportCorrected = false;
       const uniform = (): S.CorrectionScope => (history.every((k) => k === history[0]) ? history[0]! : "work");
       for (const st of steps) {
+        if ((st.kind === "acceptA" && st.scope === "records" || st.kind === "acceptB" && bKind === "records" || st.kind === "withdrawA") && reportCorrected) continue;
         if (st.kind === "acceptA") {
           t = runSettled(t, scopedReview(["A", st.scope]), scopedAnswer([["A", "accepted", st.scope]]), observed);
           history.push(st.scope);
@@ -744,6 +759,7 @@ test("S19 (property): over one id's acceptances, withdrawals and batches beside 
           const aMade = end.kind === "AmendRecords" || st.aMade;
           const outcomes = ids.map((id) => [id, id === "A" ? aMade : true] as const);
           t = settle(batched(t, end.kind === "AmendRecords" ? amended : corrected(...outcomes)));
+          if ((end as Extract<ReviewCommand, { kind: "CorrectInPlace" }>).issues.some((i) => i.scope === "records" && (i.id !== "A" || aMade))) reportCorrected = true;
           if (aPending && !aMade) history.push("work");
           aPending = aPending && !aMade;
           bPending = false;
@@ -814,6 +830,8 @@ test("S21 (property): the identical-content lines equal a model that keeps every
       const lines: string[] = [];
       let t = startAt(start);
       let fresh = 0;
+      // Issue #273 (Q2): after a records batch an accepted records issue is made without review; this property skips it.
+      let reportCorrected = false;
       const respond = (hash: string): void => {
         const round = t.state.round;
         const prior = kept.find((o) => o.hash === hash);
@@ -828,6 +846,8 @@ test("S21 (property): the identical-content lines equal a model that keeps every
           t = advance(t.state, seenAt(c.hash));
           lines.push(...identicalLines(t));
         } else {
+          if (c.scope === "records" && reportCorrected) continue;
+          if (c.scope === "records") reportCorrected = true;
           const id = `A${++fresh}`;
           t = run(t, scopedReview([id, c.scope]), scopedAnswer([[id, "accepted", c.scope]]));
           respond(c.hash);
@@ -851,10 +871,10 @@ test("S21 (property): the identical-content lines equal a model that keeps every
 // Issue #269, S26 (W3-R1-S19-4): the corrections pending at a review's end, each id once with its least pending cycle.
 test("S26: pendingListOf names each pending id once with its earliest pending cycle, and no id only made", () => {
   const collected: CollectedIssue[] = [
-    { id: "A" as IssueId, round: 1, scope: "trivial", made: 2 },
-    { id: "A" as IssueId, round: 3, scope: "trivial", made: null },
-    { id: "B" as IssueId, round: 2, scope: "work", made: null },
-    { id: "C" as IssueId, round: 1, scope: "records", made: 1 },
+    { id: "A" as IssueId, round: 1, scope: "trivial", made: 2, withoutReview: false },
+    { id: "A" as IssueId, round: 3, scope: "trivial", made: null, withoutReview: false },
+    { id: "B" as IssueId, round: 2, scope: "work", made: null, withoutReview: false },
+    { id: "C" as IssueId, round: 1, scope: "records", made: 1, withoutReview: false },
   ];
   assert.deepEqual(pendingListOf(collected), [{ id: "A", round: 3 }, { id: "B", round: 2 }]);
 });
@@ -962,8 +982,8 @@ test("S27: reopenedByDecision against its invariants", () => {
   fc.assert(
     fc.property(history, fc.subarray(pool), fc.array(fc.record({ id: fc.constantFrom(...pool), scope: fc.constantFrom(...S.CorrectionScope.literals) }), { maxLength: 4 }), fc.integer({ min: 1, max: 9 }), (hs, targets, kinds, round) => {
       const collected: CollectedIssue[] = hs.flatMap((h) => [
-        ...h.made.map((m) => ({ id: h.id as IssueId, round: 1, scope: h.scope, made: m })),
-        ...(h.pending ? [{ id: h.id as IssueId, round: 1, scope: h.scope, made: null }] : []),
+        ...h.made.map((m) => ({ id: h.id as IssueId, round: 1, scope: h.scope, made: m, withoutReview: false })),
+        ...(h.pending ? [{ id: h.id as IssueId, round: 1, scope: h.scope, made: null, withoutReview: false }] : []),
       ]);
       const out = reopenedByDecision(collected, kinds, targets, round);
       const exemptBefore = exemptOfState(collected);
@@ -972,7 +992,7 @@ test("S27: reopenedByDecision against its invariants", () => {
       for (const e of exemptBefore) if (!targets.includes(e.id)) assert.ok(exemptAfter.some((x) => x.id === e.id && x.round === e.round));
       const reopened = targets.filter((id) => exemptBefore.some((e) => e.id === id));
       assert.deepEqual(out.collected.slice(0, collected.length), collected);
-      assert.deepEqual(out.collected.slice(collected.length), reopened.map((id) => ({ id, round, scope: "work", made: null })));
+      assert.deepEqual(out.collected.slice(collected.length), reopened.map((id) => ({ id, round, scope: "work", made: null, withoutReview: false })));
       assert.deepEqual(out.kinds, [...kinds, ...reopened.map((id) => ({ id, scope: "work" }))]);
       for (const id of pool) assert.ok(out.collected.filter((c) => c.id === id && c.made === null).length <= 1);
     }),

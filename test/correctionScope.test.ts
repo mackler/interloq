@@ -24,8 +24,8 @@ import type { CollectedIssue } from "../src/correctionScope.ts";
 import type { IssueId } from "../src/round.ts";
 import { logOf } from "./correctionScopeFixtures.ts";
 
-const A: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null };
-const B: CollectedIssue = { id: "B" as IssueId, round: 1, scope: "records", made: null };
+const A: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null, withoutReview: false };
+const B: CollectedIssue = { id: "B" as IssueId, round: 1, scope: "records", made: null, withoutReview: false };
 
 test("amendableAfter keeps an id accepted and then raised again and rejected", () => {
   assert.deepEqual(amendableAfter([A], logOf([{ issues: [["A", "partially_accepted"]] }, { issues: [["A", "rejected"]] }]), 1), { amend: [A], withdrawn: [] });
@@ -72,10 +72,10 @@ test("both agents stating check on an accepted issue agree on check; differing k
 
 test("inPlaceProblems reports each kind, by kind and then by id", () => {
   const issues: CollectedIssue[] = [
-    { id: "A" as IssueId, round: 1, scope: "check", made: null },
-    { id: "B" as IssueId, round: 1, scope: "trivial", made: null },
-    { id: "C" as IssueId, round: 1, scope: "records", made: null },
-    { id: "D" as IssueId, round: 1, scope: "records", made: null },
+    { id: "A" as IssueId, round: 1, scope: "check", made: null, withoutReview: false },
+    { id: "B" as IssueId, round: 1, scope: "trivial", made: null, withoutReview: false },
+    { id: "C" as IssueId, round: 1, scope: "records", made: null, withoutReview: false },
+    { id: "D" as IssueId, round: 1, scope: "records", made: null, withoutReview: false },
   ];
   const got = inPlaceProblems(issues, [
     { id: "A", outcome: { kind: "trivial", change: "x", commit: "abc" } },
@@ -103,4 +103,33 @@ test("S34: reopenedAfterLoop changes nothing for a non-applying answer, a target
   assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["C"], applies: true, round: 4 }]), { made, pending });
   assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["W"], applies: true, round: 4 }]), { made, pending });
   assert.deepEqual(reopenedAfterLoop(made, pending, [{ targets: ["A"], applies: true, round: 4 }, { targets: ["A"], applies: true, round: 5 }]), { made: [], pending: [...pending, { id: "A", round: 4 }] }, "added once");
+});
+
+// Issue #273: a records issue does not count toward the review's agreement where Codex states no effect on the work, or
+// once the report was corrected in this code review.
+import { uncountedIds, uncountedRecords } from "../src/correctionScope.ts";
+import type { ValidatedIssue } from "../src/round.ts";
+
+const NONE = { kind: "none" } as const;
+const DIFFERS = { kind: "differs", difference: "d" } as unknown as NonNullable<ValidatedIssue["workEffect"]>;
+const stated = (scope: Sch.CorrectionScope | null, effect: ValidatedIssue["workEffect"], id = "A"): ValidatedIssue => ({ ...issueWith(scope), id: id as IssueId, workEffect: effect });
+
+test("a records issue Codex states changes nothing in the work is uncounted", () => {
+  assert.equal(uncountedRecords(stated("records", NONE), false), true);
+});
+test("a records issue with an effect on the work counts until the report was corrected, and not after", () => {
+  assert.equal(uncountedRecords(stated("records", DIFFERS), false), false);
+  assert.equal(uncountedRecords(stated("records", DIFFERS), true), true);
+  assert.equal(uncountedRecords(stated("records", null), true), true);
+});
+test("check, trivial, work and an unstated scope always count", () => {
+  for (const scope of ["check", "trivial", "work", null] as const) {
+    assert.equal(uncountedRecords(stated(scope, NONE), false), false);
+    assert.equal(uncountedRecords(stated(scope, NONE), true), false);
+  }
+});
+test("uncountedIds names the review's uncounted issues", () => {
+  const review = { issues: [stated("records", NONE, "A"), stated("records", DIFFERS, "B"), stated("check", NONE, "C"), stated(null, NONE, "D")] };
+  assert.deepEqual([...uncountedIds(review, false)], ["A"]);
+  assert.deepEqual([...uncountedIds(review, true)].sort(), ["A", "B"]);
 });

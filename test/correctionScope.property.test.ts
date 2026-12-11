@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { agreedScope, inPlaceProblems, reopenedAfterLoop } from "../src/correctionScope.ts";
+import { agreedScope, inPlaceProblems, reopenedAfterLoop, uncountedIds, uncountedRecords } from "../src/correctionScope.ts";
 import * as S from "../src/schema.ts";
-import type { IssueId } from "../src/round.ts";
+import type { IssueId, ValidatedIssue } from "../src/round.ts";
 import { dispositionWith, issueWith } from "./correctionScopeFixtures.ts";
 
 const action = fc.constantFrom("accepted", "partially_accepted", "rejected", "no_change_needed", "clarification_requested" as const);
@@ -28,7 +28,7 @@ test("inPlaceProblems is empty exactly where each id is named once with its agre
   const text = fc.constantFrom("x", " ", "");
   fc.assert(
     fc.property(fc.uniqueArray(fc.constantFrom("A", "B", "C"), { minLength: 1 }).chain((ids) => fc.tuple(fc.constant(ids), fc.array(kind, { minLength: ids.length, maxLength: ids.length }), fc.array(fc.record({ id: fc.constantFrom("A", "B", "C", "D"), kind: outcomeKind, text }), { maxLength: 5 }))), ([ids, kinds, replies]) => {
-      const issues: CollectedIssue[] = ids.map((id, k) => ({ id: id as IssueId, round: 1, scope: kinds[k]!, made: null }));
+      const issues: CollectedIssue[] = ids.map((id, k) => ({ id: id as IssueId, round: 1, scope: kinds[k]!, made: null, withoutReview: false }));
       const outcome = (r: { kind: string; text: string }): S.InPlaceOutcome =>
         r.kind === "records" ? { kind: "records", text: r.text } : r.kind === "check" ? { kind: "check", command: r.text, passed: true, result: r.text } : r.kind === "trivial" ? { kind: "trivial", change: r.text, commit: r.text } : { kind: "notMade", reason: r.text };
       const corrections = replies.map((r) => ({ id: r.id, outcome: outcome(r) }));
@@ -60,7 +60,7 @@ test("amendableAfter partitions the collected ids, withdrawing exactly where an 
         if (r.review === "accepted" || r.review === "partially_accepted") state = "accepted";
         else if (r.review === "none" && r.self === "rejected") state = "withdrawn";
       }
-      const a: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null };
+      const a: CollectedIssue = { id: "A" as IssueId, round: 1, scope: "records", made: null, withoutReview: false };
       const got = amendableAfter([a], logOf(specs), 1);
       assert.deepEqual(got, state === "accepted" ? { amend: [a], withdrawn: [] } : { amend: [], withdrawn: [a] });
     }),
@@ -84,6 +84,21 @@ test("S34: reopenedAfterLoop removes every made id an applying answer targets an
       assert.deepEqual(result.pending, [...pending, ...[...first].map(([id, round]) => ({ id, round }))]);
       const both = result.made.filter((m) => result.pending.some((p) => p.id === m.id));
       assert.deepEqual(both, []);
+    }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #273: uncountedRecords and uncountedIds against a reference predicate.
+test("uncountedRecords holds exactly for a records issue with no effect or after the report's correction; uncountedIds is its set", () => {
+  const effect = fc.constantFrom<ValidatedIssue["workEffect"]>({ kind: "none" }, { kind: "differs", difference: "d" } as never, null);
+  const one = fc.record({ id: fc.constantFrom("A", "B", "C", "D"), scope, effect });
+  fc.assert(
+    fc.property(fc.uniqueArray(one, { selector: (i) => i.id, maxLength: 4 }), fc.boolean(), (raw, corrected) => {
+      const issues = raw.map((r): ValidatedIssue => ({ ...issueWith(r.scope), id: r.id as IssueId, workEffect: r.effect }));
+      const model = (i: ValidatedIssue): boolean => i.correctionScope === "records" && (corrected || i.workEffect?.kind === "none");
+      for (const i of issues) assert.equal(uncountedRecords(i, corrected), model(i));
+      assert.deepEqual([...uncountedIds({ issues }, corrected)].sort(), issues.filter(model).map((i) => i.id).sort());
     }),
     { numRuns: 300 },
   );

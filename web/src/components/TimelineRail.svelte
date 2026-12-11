@@ -16,7 +16,7 @@
   // ring while closed, filled while open, flat while held open, so the row shows it opens before it is touched; the row
   // keeps one glyph.
   import { LinearProgress } from "m3-svelte";
-  import { AGENT_WORKING_LABEL, partCountsText, SUITE_PART_NOTE, SUITE_PART_STATE_LABEL, clarificationProgress, commandReportText, RAIL_CONDITION_LABEL, RAIL_HELD_OPEN_LABEL, railToggleName, stepsCompleteLabel, cycleLine, loopSummary, NO_PHASE_YET, PLAN_LIST_LABEL, PLAN_STEP_STATE_LABEL, planStepLabel, PROGRESS_HEADING, runningFor, stageHeading, stepWorkingLabel, suiteResultText, TIMELINE_STATE_LABEL } from "../../../src/prompts.ts";
+  import { AGENT_WORKING_LABEL, partCountsText, SUITE_PART_NOTE, SUITE_PART_STATE_LABEL, clarificationProgress, commandReportText, RAIL_CONDITION_LABEL, RAIL_HELD_OPEN_LABEL, railToggleName, stepsCompleteLabel, cycleLine, loopSummary, batchRailLine, NO_PHASE_YET, PLAN_LIST_LABEL, PLAN_STEP_STATE_LABEL, planStepLabel, PROGRESS_HEADING, runningFor, stageHeading, stepWorkingLabel, suiteResultText, TIMELINE_STATE_LABEL } from "../../../src/prompts.ts";
   import { elapsedMs } from "../time.ts";
   import { bandKey, currentPlanStep, planStepState, type RoundGroup, type TimelineEntry } from "../state.ts";
   import CircularIndeterminate from "./CircularIndeterminate.svelte";
@@ -137,9 +137,10 @@
       {#if groups.length > 1}<span class="m3-font-label-medium">{group.heading}</span>{/if}
       <ul>
         {#if group.result === null}
-          {#each group.rounds as r (r.round)}<li class="m3-font-body-small" data-cycle>{cycleLine(r.round, r.raised, r.counted)}</li>{/each}
+          {#each group.rounds as r (r.round)}<li class="m3-font-body-small" data-cycle>{cycleLine(r.round, r.raised, r.counted)}</li>{#each group.batches.filter((x) => x.round === r.round) as batch, k (k)}<li class="m3-font-body-small batch-line" data-batch>{batchRailLine(batch)}</li>{/each}{/each}
         {:else}
           <li class="m3-font-body-small" data-summary>{loopSummary(group.rounds.length, group.corrections, group.result)}</li>
+          {#each group.batches as batch, k (k)}<li class="m3-font-body-small batch-line" data-batch>{batchRailLine(batch)}</li>{/each}
         {/if}
       </ul>
     </div>
@@ -272,6 +273,8 @@
   .count { display: block; }
   .group { margin: 0.25rem 0 0 0.25rem; }
   .group.done { color: var(--m3c-on-surface-variant); }
+  /* Issue #273 (Q3): the line of a batch of corrections made in place wraps within the 14rem rail, as the cycle lines do. */
+  .batch-line { overflow-wrap: anywhere; min-width: 0; }
   /* Issue #261: a suite's parts, each with its mark in a column of its own, as a stage's plan steps. */
   .suite-parts { margin: 0.25rem 0 0; padding-left: 1.5rem; }
   .suite-part { position: relative; padding: 0.125rem 0 0.125rem 1.5rem; overflow-wrap: anywhere; }

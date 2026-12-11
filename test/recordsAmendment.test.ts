@@ -13,7 +13,7 @@ import * as S from "../src/schema.ts";
 import { recordsAmendmentValidation } from "../src/subjects.ts";
 import { TEST_ROOT } from "./helpers.ts";
 
-const collected = (id: string, round = 1): CollectedIssue => ({ id: id as IssueId, round, scope: "records", made: null });
+const collected = (id: string, round = 1): CollectedIssue => ({ id: id as IssueId, round, scope: "records", made: null, withoutReview: false });
 const outcome: ExecOutcome = {
   status: "finished",
   summary: "the navigation rail is labeled",

@@ -170,3 +170,15 @@ test("issue #269: two parts stating check merge to check; check and trivial merg
   assert.equal(merge("trivial", "trivial"), "trivial");
   assert.equal(merge("check", "trivial"), "work");
 });
+
+// Issue #273: a logged id raised by several parts keeps Codex's statement that nothing in the work would differ only
+// where every part stated it, else the first difference.
+test("mergePartReviews keeps work_effect none only where every part stated none", () => {
+  const stated = (effect: S.WorkEffectReply): S.WorkIssue => ({ ...scopedIssue("A", "records"), [S.WORK_EFFECT_FIELD]: effect });
+  const none = { kind: "none" } as const;
+  const differs = { kind: "differs", difference: "the report would list more" } as const;
+  const merge = (a: S.WorkEffectReply, b: S.WorkEffectReply) => mergePartReviews(new Set(["A"]), [{ key: "stage-1", review: { issues: [stated(a)] } }, { key: "whole", review: { issues: [stated(b)] } }]).issues[0]![S.WORK_EFFECT_FIELD];
+  assert.deepEqual(merge(none, none), none);
+  assert.deepEqual(merge(none, differs), differs);
+  assert.deepEqual(merge(differs, none), differs);
+});

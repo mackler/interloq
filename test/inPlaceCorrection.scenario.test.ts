@@ -149,7 +149,10 @@ test("(6) the in-place reply's validation: a missing id is repaired; a second fa
   assert.ok(read(halted.probe.dir, "conversation.md").includes(prompts.inPlaceCorrectionInvalidText([{ kind: "missing", id: A }])));
 });
 
-test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in the report's amendments, each note in the cycle after it alone, each thread kept", async () => {
+// Issue #273 (Q2): the mixed batch at cycle 2 corrected the report, so C, a records issue raised in cycle 3, does not count:
+// cycle 3 is a closing round whose amendment is made without review and ends the review. Before issue #273 the amendment
+// was made at cycle 4's end and reviewed by cycle 5.
+test("(7) a mixed batch at cycle 2, then a records issue after the report's correction amended without review at cycle 3: both in the report's amendments, no fourth cycle", async () => {
   const A = "W1-R1-1-1", B = "W1-R1-1-2", C = "W1-R3-1-1";
   const { probe, code } = runProgram({
     steps: [
@@ -160,25 +163,21 @@ test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in th
       { output: { amendments: [{ id: C, text: "second" }] } },
     ],
     reviews: reviews(6),
-    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(B, "check")] }, empty(), { issues: [scoped(C, "records")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(B, "check")] }, empty(), { issues: [scoped(C, "records")] }] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.ok(!exists(probe.dir, "planning-2"));
   assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: A, round: 1, text: "first" }, { id: C, round: 3, text: "second" }]);
-  assert.ok(exists(probe.dir, "work-review-1/in-place-2.json") && exists(probe.dir, "work-review-1/in-place-4.json"));
+  assert.ok(exists(probe.dir, "work-review-1/in-place-2.json") && exists(probe.dir, "work-review-1/in-place-3.json"));
+  assert.ok(!exists(probe.dir, "work-review-1/review-4.json"), "no fourth cycle");
   const cycles = codeReviewPrompts(probe);
-  assert.equal(cycles.length, 5);
-  const notes = cycles.map((p) => [p.includes("in-place-2.json"), p.includes("in-place-4.json")]);
-  assert.deepEqual(notes, [[false, false], [false, false], [true, false], [false, false], [false, true]]);
-  // S13: from the cycle after a batch, every cycle names the corrections made in place and not pending again.
+  assert.equal(cycles.length, 3);
+  assert.deepEqual(cycles.map((p) => p.includes("in-place-2.json")), [false, false, true]);
   const first = prompts.madeInPlaceExemption([{ id: A, round: 2 }, { id: B, round: 2 }]);
-  const both = prompts.madeInPlaceExemption([{ id: A, round: 2 }, { id: B, round: 2 }, { id: C, round: 4 }]);
   assert.ok(!cycles[0]!.includes(first) && !cycles[1]!.includes(first), "cycles 1 and 2 carry no note");
-  assert.ok(cycles[2]!.includes(first) && cycles[3]!.includes(first), "cycles 3 and 4 name the first batch's ids");
-  assert.ok(cycles[4]!.includes(both), "cycle 5 names both batches' ids");
-  assert.equal(probe.reviewer.partPrompts.length, 5);
+  assert.ok(cycles[2]!.includes(first), "cycle 3 names the first batch's ids");
+  assert.equal(probe.reviewer.partPrompts.length, 3);
   assert.equal(new Set(probe.reviewer.callPhases.slice(1)).size, 1, "the whole-work part keeps one thread across the batches");
-  assert.equal(probe.reviewer.phases, 3, "one thread each: the plan review, the whole work and the step");
 });
 
 test("(8) a delayed batch: records accepted in cycle 1 and a check in cycle 2, made at cycle 3's end, reach cycle 4 alone", async () => {
@@ -231,8 +230,9 @@ test("(10) S11: records amended at cycle 2's end, then raised again as trivial i
       response(disposition(A, "trivial")),
       { output: noQuestions },
     ],
-    reviews: reviews(8),
-    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    // Issue #273: cycle 3 follows a batch of records alone, so the whole-work request alone raises A again.
+    reviews: [empty(), empty(), empty(), { issues: [scoped(A, "trivial")] }, ...reviews(5)],
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty(), empty(), empty(), empty()] },
   });
   const exit = await code.catch((e: unknown) => e);
   assert.equal(inPlaceCalls(probe), 0, "no in-place call");
@@ -325,7 +325,9 @@ test("(13) S13: corrections made in place and raised again are pending, not exem
   const names = (text: string, cycle: number) => [A, B].every((id) => text.includes(`${id} (made at the end of cycle ${cycle})`));
   assert.ok(names(cycles[2]!, 2), "cycle 3 names both");
   assert.ok(!cycles[3]!.includes("(made at the end of cycle"), "cycle 4 names neither, since both are pending again");
-  assert.ok(names(cycles[4]!, 4) && !cycles[4]!.includes("(made at the end of cycle 2)"), "cycle 5 names both with cycle 4");
+  // Issue #273 (Q2): the batch at cycle 2 corrected the report, so B, raised again in cycle 3 as records, is made at
+  // cycle 4's end without review, and cycle 5's exemption names A alone.
+  assert.ok(cycles[4]!.includes(`${A} (made at the end of cycle 4)`) && !cycles[4]!.includes(`${B} (made at the end of cycle`) && !cycles[4]!.includes("(made at the end of cycle 2)"), "cycle 5 names A with cycle 4, and not B");
 });
 
 test("(14) S14: after a batch, a step part's schema, validation and collision repair turns each carry the cycle's note once", async () => {
@@ -362,22 +364,23 @@ test("(15) S19: A check withdrawn, B records amended, A raised again trivial: wo
       response(disposition(A, "trivial")),
       { output: noQuestions },
     ],
-    reviews: reviews(12),
-    partReviews: { "stage-1": [{ issues: [scoped(A, "check"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    // Issue #273: cycle 4 follows a batch of records alone, so the whole-work request alone raises A again.
+    reviews: [empty(), empty(), empty(), empty(), { issues: [scoped(A, "trivial")] }, ...reviews(7)],
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, empty(), empty(), empty(), empty()] },
   });
   const ended = await code.catch((e: unknown) => e);
   assert.equal(inPlaceCalls(probe), 0, "no in-place call");
   assert.equal(ended, 0, read(probe.dir, "conversation.md").slice(-3000));
   const conversation = read(probe.dir, "conversation.md");
   assert.deepEqual(JSON.parse(read(probe.dir, "work-review-1/in-place-3.json")).corrections.map((c: { id: string }) => c.id), [B]);
-  assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [{ id: A as never, round: 1, scope: "check", made: null }])), conversation.slice(-3000));
+  assert.ok(conversation.includes(prompts.correctionsWithdrawnLine("Work review 1", [{ id: A as never, round: 1, scope: "check", made: null, withoutReview: false }])), conversation.slice(-3000));
   assert.ok(exists(probe.dir, "planning-2"));
   const revision = [...probe.planner.history.values()].flat().find((p) => p.includes("Correct every issue accepted in those cycles"));
   assert.ok(revision !== undefined, "planning phase 2 revises from the code review");
   // S26 (W3-R1-S19-4): the revision prompt names A, pending at the review's end, as to be corrected in this revision.
   assert.ok(revision.includes(`${A} (first accepted in cycle 4)`) && revision.includes("are to be made in this revision"), revision);
   // The leave line names A as pending work.
-  assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null }], [{ id: B as never, round: 1, scope: "records", made: 3 }])), conversation.slice(-3000));
+  assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null, withoutReview: false }], [{ id: B as never, round: 1, scope: "records", made: 3, withoutReview: false }])), conversation.slice(-3000));
 });
 
 // Issue #269, S20 (W2-R1-1): the revision is told only the corrections still made at the review's end.
@@ -568,7 +571,9 @@ const s34 = async (timing: Timing, form: IdForm, batch: Batch, codex: boolean) =
   const finalCycle = parts.length + 1;
   const reviewsOf: ReviewStep[] = reviews(16);
   if (timing === "finishingBoundary") reviewsOf[finalCycle] = { issues: [], gate: () => taken.promise };
-  const stepParts: ReviewStep[] = [...parts, { issues: [], ...(timing === "finishingBoundary" ? { onCall: () => asked.resolve() } : {}) }, empty(), empty(), empty()];
+  // Issue #273: after a batch of records alone, cycle 3 calls the whole-work request alone, which raises its issues.
+  if (batch === "AmendRecords") reviewsOf[3] = parts[2]!;
+  const stepParts: ReviewStep[] = [...parts.filter((_, k) => batch !== "AmendRecords" || k !== 2), { issues: [], ...(timing === "finishingBoundary" ? { onCall: () => asked.resolve() } : {}) }, empty(), empty(), empty()];
   const { probe, code } = runProgram({
     config: { ...config, maxRounds: 12 },
     steps: [

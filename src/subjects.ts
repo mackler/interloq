@@ -440,11 +440,13 @@ export function workSubject(task: string, phase: number, withRequirements: boole
       yield* (yield* Store).saveInPlaceCorrection(phase, { version: 2, phase, round, corrections });
     });
   /** Issue #269: the note of a cycle: the previous cycle's batch in full, then the exemption; null where neither exists. */
-  const cycleNote = (round: number, exempt: readonly MadeInPlace[]) =>
+  // Issue #273: the corrections made without review are in neither the batch text nor the exemption.
+  const cycleNote = (round: number, exempt: readonly MadeInPlace[], withoutReview: readonly string[]) =>
     Effect.gen(function* () {
       const store = yield* Store;
-      const batch = yield* store.loadInPlaceCorrection(phase, round - 1);
-      const parts = [...(Option.isSome(batch) ? [prompts.inPlaceReviewText(batch.value, store.root)] : []), ...(exempt.length > 0 ? [prompts.madeInPlaceExemption(exempt)] : [])];
+      const loaded = yield* store.loadInPlaceCorrection(phase, round - 1);
+      const reviewed = Option.isSome(loaded) ? { ...loaded.value, corrections: loaded.value.corrections.filter((c) => !withoutReview.includes(c.id)) } : null;
+      const parts = [...(reviewed !== null && reviewed.corrections.length > 0 ? [prompts.inPlaceReviewText(reviewed, store.root)] : []), ...(exempt.length > 0 ? [prompts.madeInPlaceExemption(exempt)] : [])];
       return parts.length === 0 ? null : parts.join("\n");
     });
   return {
@@ -477,7 +479,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     }),
     // Issue #269: every part of a cycle is told of the batch made at the previous cycle's end, where one was made, and
     // (S13) of the corrections made in place and not pending again, which it may raise again under their ids.
-    reviewNote: (round, exempt) => cycleNote(round, exempt),
+    reviewNote: (round, exempt, withoutReview) => cycleNote(round, exempt, withoutReview),
     // Issue #267: one read-only call in this code review's own session writes the amendment. Since issue #269 the batch is
     // recorded in work-review-<k>/in-place-<n>.json, appended to execution-<k>/report-amendment.json, and reviewed by Codex
     // in the next cycle.

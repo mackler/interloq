@@ -1197,6 +1197,12 @@ export const REFACTOR_SENTENCE =
   "Then, the refactor: the code is improved without changing its behavior, and the step's tests and the suites the change touches are run again unchanged and pass. A test that has to change is evidence of a change of behavior, which belongs in a step of its own. The step records what the refactor improved, or that nothing needed it.";
 export const END_TO_END_SENTENCE =
   "A step's end-to-end and layout tests belong to the step that changes the page: they are written or adjusted before its code and seen to fail against the page as it stood, and the step's check runs the targeted scenario after the page is built with the project's own build command, within the step check's time limit. They are never planned in a later step or stage than the code they specify. The run's final command still runs the whole end-to-end suite.";
+/** Issue #273: a step requiring the execution's report to hold an exhaustive inventory, which no reviewer can finish checking. */
+export const REPORT_INVENTORY_SENTENCE = "A step that requires the execution's report to hold an exhaustive inventory (every function on a transitive call path, every use of a command, each with a result) has no natural end: each review can find an entry the report does not name. Such a step names instead a check a reviewer can repeat in one command, with its expected result, for example `grep -wn -e dirname -e mv` over the files the job sources, expecting no output.";
+/** Issue #273: the plan writer's rule, built from REPORT_INVENTORY_SENTENCE. */
+export const REPORT_INVENTORY_RULE = `No step requires the execution's report to hold an exhaustive inventory. ${REPORT_INVENTORY_SENTENCE}`;
+/** Issue #273: the plan review's criterion, built from REPORT_INVENTORY_SENTENCE. */
+export const REPORT_INVENTORY_REVIEW_CRITERION = `Raise an issue for a remaining step that requires the execution's report to hold an exhaustive inventory, naming as its remedy a check a reviewer can repeat in one command with its expected result. ${REPORT_INVENTORY_SENTENCE}`;
 export const TEST_FIRST_RULE =
   `Every code step's text states, in this order, the types it settles where they apply, each test that specifies its change with the failure expected of each, and its refactor, and the step is carried out in that order. ${TYPES_FIRST_SENTENCE} ${TESTS_FIRST_SENTENCE} ${LEAST_CODE_SENTENCE} ${REFACTOR_SENTENCE} ${END_TO_END_SENTENCE} ${CODE_STEP_SENTENCE} ${TYPE_CHECKER_SENTENCE}`;
 /** The plan review's criterion, the counterpart of TEST_FIRST_RULE, judged in the writer's own words. */
@@ -1260,6 +1266,7 @@ ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${planIdRule(root)}${extra === null ? "" : `\n${extra}`}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
@@ -1274,6 +1281,7 @@ ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${planIdRule(root)}
 ${phase === null ? "" : `${keepCorrectionsApplyRule(root, pathOf({ kind: "log", subject: { plan: phase } }))}\n`}Do not modify any file.
 Return an empty questions_for_user array.`;
@@ -1300,10 +1308,12 @@ ${STEP_CHECK_REVIEW_CRITERION}
 The plan writer was given this rule on committing the run's changes:
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${COMMIT_STEP_REVIEW_CRITERION}
 The plan writer was given this rule on how a code step is developed:
 ${TEST_FIRST_RULE}
 ${TEST_FIRST_REVIEW_CRITERION}
+${REPORT_INVENTORY_REVIEW_CRITERION}
 The plan writer was given this rule on its questions to the user:
 ${PLAN_QUESTIONS_RULE}
 ${PLAN_QUESTIONS_REVIEW_CRITERION}
@@ -1371,13 +1381,47 @@ export const collectedLeaveLine = (heading: string, round: number, issues: reado
  * without a new plan; issue #269: the next cycle reviews the amendment.
  */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and raised none in cycle ${round}; Claude Code amends the report, and cycle ${round + 1} reviews it.`;
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues)}; Claude Code amends the report${batchClause(batchOf(round, issues), "it")}`;
 /** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session. */
 export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and raised none in cycle ${round}; Claude Code makes them in this review's session, and cycle ${round + 1} reviews them.`;
+  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues)}; Claude Code makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
 /** Issue #269: a collecting code review whose corrections were all made in place converges without a new plan. */
 export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[]): string =>
-  `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and raised none in cycle ${round}; Interloq goes on without a new plan.`;
+  `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and ${endingClause(round, made)}; Interloq goes on without a new plan.`;
+/**
+ * Issue #273: a batch of corrections made in place at the end of cycle `round`, divided into those the next cycle
+ * reviews and those made without review. The reviewing cycle is always `round + 1`, derived wherever `reviewed` is not empty.
+ */
+export type BatchCase = Readonly<{ round: number; reviewed: readonly string[]; withoutReview: readonly string[] }>;
+/** Issue #273: the batch of the given corrections, from each one's `withoutReview`. */
+export const batchOf = (round: number, issues: readonly CollectedIssue[]): BatchCase => ({
+  round,
+  reviewed: issues.filter((i) => !i.withoutReview).map((i) => i.id),
+  withoutReview: issues.filter((i) => i.withoutReview).map((i) => i.id),
+});
+/** Issue #273 (Q3): the rail's line under the batch's cycle, worded so that it stays true after the corrections finish. */
+export const batchRailLine = (batch: BatchCase): string =>
+  batch.withoutReview.length === 0
+    ? `Corrections made in place; reviewed by cycle ${batch.round + 1}.`
+    : batch.reviewed.length === 0
+      ? "Corrections made in place without review; no further cycle."
+      : `Corrections made in place: ${batch.reviewed.length} reviewed by cycle ${batch.round + 1}, ${batch.withoutReview.length} made without review.`;
+/**
+ * Issue #273: what follows a batch, in its three cases: every correction reviewed by the next cycle (the text before
+ * issue #273), none (the review ends), or the ids of each.
+ */
+const batchClause = (batch: BatchCase, pronoun: "it" | "them"): string =>
+  batch.withoutReview.length === 0
+    ? `, and cycle ${batch.round + 1} reviews ${pronoun}.`
+    : batch.reviewed.length === 0
+      ? "; the review ends with no further cycle."
+      : `; cycle ${batch.round + 1} reviews ${batch.reviewed.join(", ")}, and ${batch.withoutReview.join(", ")} ${batch.withoutReview.length === 1 ? "is" : "are"} made without review.`;
+/**
+ * Issue #273: how a line names its own cycle. A cycle that raised an issue made without review was a closing round: it
+ * raised no counted issue, but not none.
+ */
+const endingClause = (round: number, issues: readonly CollectedIssue[]): string =>
+  issues.some((i) => i.round === round && i.withoutReview) ? `raised no counted issue in cycle ${round}` : `raised none in cycle ${round}`;
 /** Issue #267: records-only corrections whose rejected self-correction followed their acceptance, so no amendment records them. */
 export const correctionsWithdrawnLine = (heading: string, issues: readonly CollectedIssue[]): string =>
   `${heading}: the correction${issues.length === 1 ? "" : "s"} of ${cycleGroups(issues)} ${issues.length === 1 ? "was" : "were"} withdrawn before the amendment, so Interloq did not record ${issues.length === 1 ? "it" : "them"}.`;
@@ -1403,7 +1447,9 @@ const CORRECTION_SCOPE_MEANINGS: Readonly<Record<CorrectionScope, string>> = {
   work: "everything else: a change of what the program does that a test must specify under the test-first rule, a test to write or change that is more than a trivial edit, a documentation change that is more than a trivial edit, or anything else",
 };
 const CORRECTION_SCOPE_DEFINITIONS = CorrectionScope.literals.map((kind) => `"${kind}": ${CORRECTION_SCOPE_MEANINGS[kind]}.`).join(" ");
-const CORRECTION_SCOPE_CONSEQUENCES = `Where in doubt, give "work"; a non-trivial test or documentation change is "work". A kind other than "work" applies only where both you and the other agent state it; otherwise the correction is "work". A review whose accepted corrections are all "records", "check" or "trivial" has them made in place in this review's session, with no new plan, and reviewed in the next cycle; any accepted "work" correction returns the run to planning with all of the review's accepted corrections. The severity of an issue decides none of this.`;
+/** Issue #273: which records corrections are made without a further review. */
+export const WITHOUT_REVIEW_SENTENCE = `A "records" correction on which Codex states that nothing in the work would differ, and every "records" correction once the execution's report has been corrected in this code review, does not count toward the review's agreement and is made in place without a further review; only the review's other corrections made in place are reviewed in the next cycle.`;
+const CORRECTION_SCOPE_CONSEQUENCES = `Where in doubt, give "work"; a non-trivial test or documentation change is "work". A kind other than "work" applies only where both you and the other agent state it; otherwise the correction is "work". A review whose accepted corrections are all "records", "check" or "trivial" has them made in place in this review's session, with no new plan. ${WITHOUT_REVIEW_SENTENCE} Any accepted "work" correction returns the run to planning with all of the review's accepted corrections. The severity of an issue decides none of this.`;
 /** Issues #267 and #269: Codex's rule on stating what carrying out each issue's correction changes, in the code review. */
 export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: what carrying out its correction would change, one of four kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${CORRECTION_SCOPE_CONSEQUENCES}`;
 /** Issues #267 and #269: Claude Code's rule on stating what carrying out each correction it accepts changes, in the code review's response. */
@@ -1421,6 +1467,7 @@ ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${planIdRule(root)}
 Do not modify any file.`;
 }
@@ -2446,6 +2493,7 @@ ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${planIdRule(root)}
 If no change to the plan is required, return it as it is. Do not modify any file. Do not implement anything.
 ${questions}
@@ -5061,6 +5109,7 @@ ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${planIdRule(root)}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}

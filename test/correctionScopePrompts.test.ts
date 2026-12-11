@@ -22,7 +22,7 @@ test("both rules name the field and every kind as the schema has them, that both
     assert.match(rule, /both/);
     assert.match(rule, /where in doubt/i);
     // Issue #269: the corrections are made in place where none is work, and severity decides none of it.
-    assert.match(rule, /made in place in this review's session, with no new plan, and reviewed in the next cycle/);
+    assert.match(rule, /made in place in this review's session, with no new plan\. .*are reviewed in the next cycle/);
     assert.match(rule, /severity/);
   }
 });
@@ -54,4 +54,12 @@ test("a reply with the field decodes through the work's schemas and keeps its sc
   const round = validateRound(validated.success, response, [], 1, 1, "W");
   assert.ok(Result.isSuccess(round));
   assert.deepEqual([validated.success.issues[0]!.correctionScope, round.success.dispositions[0]!.correctionScope], ["records", "records"]);
+});
+
+// Issue #273: both scope rules say which records corrections are made without a further review, from one constant.
+test("both scope rules carry the sentence on corrections made without review", () => {
+  assert.ok(prompts.WITHOUT_REVIEW_SENTENCE.length > 0);
+  assert.ok(prompts.correctionScopeReviewRule.includes(prompts.WITHOUT_REVIEW_SENTENCE));
+  assert.ok(prompts.CORRECTION_SCOPE_RESPONSE_RULE.includes(prompts.WITHOUT_REVIEW_SENTENCE));
+  assert.ok(!prompts.correctionScopeReviewRule.includes("reviewed in the next cycle;"));
 });

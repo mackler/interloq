@@ -13,7 +13,7 @@ import type { Asked, Countdown as AnswerCountdown, ChainFrameSettings, CurrentRu
 import { RUN_MODES, type RunMode } from "../../src/runMode.ts";
 import { added, afterHello as noticesAfterHello, type ConnectionCondition, dismissed, EMPTY_NOTICES, type NoticeId, type Notices } from "./notices.ts";
 import type { PresentedQuestion } from "../../src/question.ts";
-import { LIST_TAB, runTabName, waitingTabName, endedTabName, chainEndedText, chainEntryText, chainRunsLine, chainStatusText, type TimeText, usageLimitActivity, limitRefusalsLine, analysisProgressLine, clarificationProgress, cycleHeading, reconnectingActivity, retryActivity, networkRetryActivity, trackerRateLimitActivity, cycleLine, clarificationHelp, pagePromptText, progressLine, purposeLabel, stepLabel, stepOfPhase, planWrittenHeading, planWrittenBody, documentLabel, modelLine, NO_UNANSWERED_QUESTIONS, SUMMARY_PROPOSED_HEADING, noIssueLine } from "../../src/prompts.ts";
+import { LIST_TAB, runTabName, waitingTabName, endedTabName, chainEndedText, chainEntryText, chainRunsLine, chainStatusText, type TimeText, usageLimitActivity, limitRefusalsLine, analysisProgressLine, clarificationProgress, cycleHeading, reconnectingActivity, retryActivity, networkRetryActivity, trackerRateLimitActivity, cycleLine, clarificationHelp, pagePromptText, progressLine, purposeLabel, stepLabel, stepOfPhase, planWrittenHeading, planWrittenBody, documentLabel, modelLine, NO_UNANSWERED_QUESTIONS, SUMMARY_PROPOSED_HEADING, noIssueLine, type BatchCase } from "../../src/prompts.ts";
 import { clarificationSays, renderResponse, renderReview, subjectHeading } from "../../src/render.ts";
 import { piecesText } from "../../src/pieces.ts";
 import { isDecide, isTermsRequest } from "../../src/input.ts";
@@ -56,7 +56,8 @@ export type Cycle = Readonly<{ round: number; raised: number | null; counted: nu
  * The rounds of one review loop within a phase: its cycles, the corrections of its responses (accepted and partially
  * accepted dispositions, effective self-corrections), and how it ended (null while it runs; `done` with it).
  */
-export type RoundGroup = Readonly<{ subject: SubjectId; heading: string; rounds: readonly Cycle[]; corrections: number; result: LoopResult | null; done: boolean }>;
+/** Issue #273 (Q3): `batches`, the batches of corrections made in place at the end of the loop's cycles, kept for the run. */
+export type RoundGroup = Readonly<{ subject: SubjectId; heading: string; rounds: readonly Cycle[]; corrections: number; result: LoopResult | null; done: boolean; batches: readonly BatchCase[] }>;
 /** A step of Gather Requirements (issue #21): its cycles and, for a clarification, the answered questions of the total. */
 /**
  * The state of a phase or step (issue #6): foreseen and not yet begun ("ahead"), running, done, stopped, or never reached
@@ -830,7 +831,7 @@ const freshCycle = (round: number): Cycle => ({ round, raised: null, counted: nu
 const withRound = (groups: readonly RoundGroup[], subject: SubjectId, round: number): readonly RoundGroup[] => {
   const open = groups.findIndex((g) => sameSubject(g.subject, subject) && !g.done);
   return open < 0
-    ? [...groups, { subject, heading: subjectHeading(subject), rounds: [freshCycle(round)], corrections: 0, result: null, done: false }]
+    ? [...groups, { subject, heading: subjectHeading(subject), rounds: [freshCycle(round)], corrections: 0, result: null, done: false, batches: [] }]
     : groups.map((g, i) => (i === open ? { ...g, rounds: [...g.rounds, freshCycle(round)] } : g));
 };
 /**
@@ -954,6 +955,11 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
     case "TermsBegan":
       // Issue #142: terms written before the first question open their step, whether or not a review follows.
       return { ...run, timeline: inQuestionPhase(run.timeline, termsStep) };
+    case "CorrectionsBatched": {
+      // Issue #273 (Q3): the batch stays on its loop's group for the run, so the rail shows why another cycle follows.
+      const batch: BatchCase = { round: event.round, reviewed: event.reviewed, withoutReview: event.withoutReview };
+      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => ({ ...g, batches: [...g.batches, batch] })) };
+    }
     case "LoopFinished":
       return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => ({ ...g, result: event.result, done: true })) };
     case "ReviewReceived": {

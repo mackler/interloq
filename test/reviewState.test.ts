@@ -82,7 +82,7 @@ test("Begin: round 1 starts with the Codex review and the initial observation is
   const t = start();
   assert.match(says(t), /^\nPlanning phase 1, cycle 1: Codex review \.\.\.$/m);
   assert.doesNotMatch(says(t), /limit|round/);
-  assert.deepEqual(last(t), { kind: "CallReviewer", round: 1, unexplained: null, exempt: [] });
+  assert.deepEqual(last(t), { kind: "CallReviewer", round: 1, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.deepEqual(t.state.observations, [{ round: 0, stage: "start", hash: "h0" }]);
   assert.equal(t.state.round, 1);
 });
@@ -183,7 +183,7 @@ test("an unexplained change asks nothing: the line is said and written, and the 
   const [sayLine, converse] = unexplainedRecord(change1);
   assert.ok(t.commands.some((c) => JSON.stringify(c) === JSON.stringify(sayLine)), says(t));
   assert.ok(t.commands.some((c) => JSON.stringify(c) === JSON.stringify(converse)));
-  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: change1, exempt: [] });
+  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: change1, exempt: [], parts: "all", withoutReview: [] });
   assert.deepEqual(t.state.observations.at(-1), { round: 1, stage: "response", hash: "h1" });
   assert.equal(t.state.idle, 1);
   assert.equal(t.state.unexplained, null);
@@ -192,13 +192,13 @@ test("an unexplained change asks nothing: the line is said and written, and the 
 test("the change is sent with one review only", () => {
   const t = run(startText("a\nb\n"), { kind: "ReviewDecoded", review: { issues: [issue("A")] } }, response([["A", "rejected"]]), { kind: "FileObserved", hash: "h1", text: "a\nc\n" });
   const next = run(t, { kind: "ReviewDecoded", review: { issues: [issue("B")] } }, response([["B", "accepted"]]), { kind: "FileObserved", hash: "h2", text: "a\nd\n" });
-  assert.deepEqual(last(next), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [] });
+  assert.deepEqual(last(next), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 test("at the round limit the question is opened beside the review, and the review after it still carries the change", () => {
   const t = run(startText("a\nb\n", { maxRounds: 1 }), { kind: "ReviewDecoded", review: { issues: [issue("A")] } }, response([["A", "rejected"]]), { kind: "FileObserved", hash: "h1", text: "a\nc\n" });
   assert.equal(besides(t, "limit").length, 1);
-  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: change1, exempt: [] });
+  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: change1, exempt: [], parts: "all", withoutReview: [] });
 });
 
 const mentionsUnexplained = (t: Transition): boolean =>
@@ -207,7 +207,7 @@ const mentionsUnexplained = (t: Transition): boolean =>
 test("an accepted issue with a changed file records no unexplained change", () => {
   const accepted = run(startText("a\nb\n"), { kind: "ReviewDecoded", review: { issues: [issue("A")] } }, response([["A", "accepted"]]), { kind: "FileObserved", hash: "h1", text: "a\nc\n" });
   assert.ok(!says(accepted).includes(prompts.UNEXPLAINED_CHANGE_HEADING));
-  assert.deepEqual(last(accepted), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(accepted), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 test("a self-correction with a changed file records no unexplained change", () => {
@@ -216,7 +216,7 @@ test("a self-correction with a changed file records no unexplained change", () =
   assert.deepEqual(last(responded), { kind: "ObserveFile", stage: "response" });
   const observed = advance(responded.state, { kind: "FileObserved", hash: "h1", text: "a\nc\n" });
   assert.ok(![responded, observed].some(mentionsUnexplained), says(observed));
-  assert.deepEqual(last(observed), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(observed), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 test("an applied decision with a changed file records no unexplained change", () => {
@@ -234,7 +234,7 @@ test("an applied decision with a changed file records no unexplained change", ()
     steps.push(step);
   }
   assert.ok(!steps.some(mentionsUnexplained), steps.map(says).join("\n"));
-  assert.deepEqual(last(step), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(step), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 test("a silent change back to an earlier round's content is said, then recorded as identical content, asking nothing", () => {
@@ -269,7 +269,7 @@ test("idle rounds: a question beside the review after maxIdleRounds; an answer a
   assert.deepEqual(last(applied), { kind: "ObserveFile", stage: "decision" });
   const next = advance(applied.state, { kind: "FileObserved", hash: "h5", text: "" });
   assert.deepEqual(next.state.observations.at(-1), { round: 1, stage: "decision", hash: "h5" });
-  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.equal(t.state.idle, 1);
 });
 
@@ -459,7 +459,7 @@ test("work review exit (iii): an answer for Codex's position on a reraised issue
 test("work review: an empty answer to the idle question continues the loop as for the plan", () => {
   const idleAsk = run(workStart({ maxIdleRounds: 1 }), { kind: "ReviewDecoded", review: { issues: [issue("A")] } }, response([["A", "rejected"]]), { kind: "FileObserved", hash: "h0", text: "" });
   const [q] = besides(idleAsk, "idle");
-  assert.deepEqual(last(answering(idleAsk, { key: q!.key, text: "" })), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(answering(idleAsk, { key: q!.key, text: "" })), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 // Decision support, plan step 1.3 (P1-R1-1): decision 2 inside phase 1 generates D2-… ids, and its log entries carry phase 1.
@@ -572,7 +572,7 @@ test("(a) an accepted issue with the file unchanged gets a corrective turn; its 
   assert.deepEqual(last(reply), { kind: "ObserveFile", stage: "response" });
   const next = advance(reply.state, amended);
   assert.deepEqual(changeOf(loggedBy(next).find((e) => e.id === "A")), { changed: true, added: 1, removed: 0 });
-  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 test("(b) a corrective turn that changes accepted to rejected resolves the condition; the log holds the new disposition", () => {
@@ -630,7 +630,7 @@ test("the question: Retry takes another corrective turn, Proceed continues with 
   const retry = answering(t, { key: q!.key, text: "retry" });
   assert.deepEqual(last(retry), { kind: "CallCorrective", round: 1, attempt: 2 });
   const proceed = answering(t, { key: q!.key, text: "proceed" });
-  assert.deepEqual(last(proceed), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(proceed), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.ok(proceed.commands.some((c) => c.kind === "Converse" && /proceed with plan\.md unchanged after cycle 1/.test(c.markdown)));
   assert.equal(halt(answering(t, { key: q!.key, text: "stop" }))._tag, "AcceptedWithoutChange");
 });
@@ -643,7 +643,7 @@ test("the requirements (pause) open the question at once, whose Retry is another
   const retry = answering(t, { key: q!.key, text: "retry" });
   assert.deepEqual(last(retry), { kind: "Amend", round: 1 });
   const again = run(retry, { kind: "Amended" }, amended);
-  assert.deepEqual(last(again), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(again), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 // Issue #112: a subject whose disputes are settled by the agents asks none of the five disputed pauses of behavior 7;
@@ -988,7 +988,7 @@ test("#243: a round limit opens one question beside the review, and the next rou
   assert.equal(opened(t).length, 1);
   assert.equal(opened(t)[0].beside.question.kind, "limit");
   assert.ok(!kinds(t).includes("AskDecision"));
-  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(t), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.match(says(t), /goes on/);
   assert.equal(t.state.limit, 2);
 });
@@ -996,7 +996,7 @@ test("#243: a round limit opens one question beside the review, and the next rou
 test("#243: a second limit with the question still open extends again without a second question", () => {
   const second = atBoundary(acceptedRound(limited(), "h2"));
   assert.equal(opened(second).length, 0);
-  assert.deepEqual(last(second), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [] });
+  assert.deepEqual(last(second), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.equal(second.state.limit, 3);
 });
 
@@ -1005,7 +1005,7 @@ test("#243: a count answered at the boundary sets the limit from the current rou
   const key = keyOf(t, "limit");
   const counted = atBoundary(acceptedRound(t, "h2"), { key, text: "4" });
   assert.equal(counted.state.limit, 6);
-  assert.deepEqual(last(counted), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [] });
+  assert.deepEqual(last(counted), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   const proceeded = atBoundary(acceptedRound(t, "h2"), { key, text: "p" });
   assert.deepEqual(last(proceeded), { kind: "Finish", result: "proceed" });
   assert.equal(halt(atBoundary(acceptedRound(t, "h2"), { key, text: "0" }))._tag, "RoundLimitStop");
@@ -1017,7 +1017,7 @@ test("#243: the idle limit restarts the count and opens one question; the review
   assert.equal(opened(t)[0].beside.question.kind, "idle");
   assert.equal(t.state.idle, 0);
   const next = atBoundary(t);
-  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [] });
+  assert.deepEqual(last(next), { kind: "CallReviewer", round: 2, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 const corrective: ReviewSetup = { ...setup, onUnchanged: "corrective" };
@@ -1058,7 +1058,7 @@ test("#243: content identical to an earlier round is recorded and asks nothing",
   const back = run(acceptedRound(start(), "h1"), { kind: "ReviewDecoded", review: { issues: [issue("B")] } }, response([["B", "accepted"]]), { kind: "FileObserved", hash: "h0", text: "" });
   assert.ok(!kinds(back).includes("AskDecision") && opened(back).length === 0);
   assert.match(back.commands.flatMap((c) => (c.kind === "Converse" ? [c.markdown] : [])).join(""), new RegExp(prompts.IDENTICAL_CONTENT_HEADING));
-  assert.deepEqual(last(back), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [] });
+  assert.deepEqual(last(back), { kind: "CallReviewer", round: 3, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });
 
 const disputed = (s: ReviewSetup): Transition =>
@@ -1145,5 +1145,5 @@ test("#243 (review P1-R1-1): a planner-position dispute answer collected at a co
 
 test("#243: initialState continuing from round 4 makes the first review round 5", () => {
   const t = advance(initialState(setup, { maxRounds: 5, maxIdleRounds: 2, countMinor: true }, { round: 4 }), { kind: "Begin", hash: "h0", text: "", log: [] });
-  assert.deepEqual(last(t), { kind: "CallReviewer", round: 5, unexplained: null, exempt: [] });
+  assert.deepEqual(last(t), { kind: "CallReviewer", round: 5, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
 });

@@ -66,14 +66,14 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "CloseBeside": return { kind, key };
     case "AcknowledgeDisputes": return { kind, keys: [key] };
     case "AwaitBoundary": return { kind };
-    case "CallReviewer": return { kind, round: p.round, unexplained: null, exempt: [] };
+    case "CallReviewer": return { kind, round: p.round, unexplained: null, exempt: [], parts: "all", withoutReview: [] };
     case "CallPlanner": return { kind, round: p.round, investigating: ids };
     case "CallInvestigation": return { kind, round: p.round, ids, attempt: p.attempt };
     case "CallCorrective": return { kind, round: p.round, attempt: p.attempt };
     case "ApplyDecisions": return { kind };
     case "Amend": return { kind, round: p.round };
-    case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records", made: null })) };
-    case "CorrectInPlace": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "check", made: null })) };
+    case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records", made: null, withoutReview: false })) };
+    case "CorrectInPlace": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "check", made: null, withoutReview: false })) };
     case "ObserveFile": return { kind, stage: "response" };
     case "Halt": return { kind, error: new RoundLimitStop({ heading: p.text }) };
     case "Finish": return { kind, result: "revise" };

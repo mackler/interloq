@@ -12,7 +12,7 @@ import * as S from "../src/schema.ts";
 import { inPlaceValidation } from "../src/subjects.ts";
 import { TEST_ROOT } from "./helpers.ts";
 
-const collected = (id: string, scope: S.CorrectionScope, round = 1): CollectedIssue => ({ id: id as IssueId, round, scope, made: null });
+const collected = (id: string, scope: S.CorrectionScope, round = 1): CollectedIssue => ({ id: id as IssueId, round, scope, made: null, withoutReview: false });
 const outcome: S.ExecOutcome = { status: "finished", summary: "the rail is labeled", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] };
 const entry = (id: string): S.LogEntry =>
   ({ id, phase: 1, round: 1, source: "review", severity: "minor", location: "S1", problem: `problem of ${id}`, evidence: `evidence of ${id}`, action: "accepted", rationale: `rationale of ${id}`, duplicate_of: null, reverses: null, reviewer_position: null, planner_position: null, resolution: null, investigations: [], superseded: false, task_dispute: false, work_effects: null, kept_passages: [], file_change: null }) as unknown as S.LogEntry;

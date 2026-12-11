@@ -458,6 +458,18 @@ describe("the cycles of a review loop in the timeline", () => {
     expect(runOf(replayed(finished), "implementation")?.timeline).toEqual(runOf(s, "implementation")?.timeline);
   });
 
+  // Issue #273 (Q3): a batch of corrections made in place is kept on its loop's group for the run, the loop's end included.
+  test("CorrectionsBatched adds its batch to the running loop's group, LoopFinished keeps it, and a decision's batch changes nothing", () => {
+    const batch = { round: 2, reviewed: ["A"], withoutReview: ["B"] };
+    const batched = [...events, notified({ _tag: "CorrectionsBatched", subject: plan, ...batch })];
+    expect(groupOf(fold(live(batched)))?.batches).toEqual([batch]);
+    const finished = [...batched, notified({ _tag: "LoopFinished", subject: plan, result: "converged" })];
+    expect(groupOf(fold(live(finished)))?.batches).toEqual([batch]);
+    expect(runOf(replayed(finished), "implementation")?.timeline).toEqual(runOf(fold(live(finished)), "implementation")?.timeline);
+    const decision = [...events, notified({ _tag: "CorrectionsBatched", subject: { decision: 1 }, ...batch })];
+    expect(runOf(fold(live(decision)), "implementation")?.timeline).toEqual(runOf(fold(live(events)), "implementation")?.timeline);
+  });
+
   // Issue #30 (P1-R2-2): a corrective turn's reply is a second ResponseReceived of the same round; it replaces the
   // round's contribution instead of adding to it.
   test("a second response of the same round replaces that round's corrections", () => {
@@ -2247,7 +2259,7 @@ describe("the rail as a tree that collapses", () => {
   });
 
   test("railView's rows follow the table of what has children, for any timeline entry", () => {
-    const group = { subject: { plan: 1 }, heading: "h", rounds: [], corrections: 0, result: null, done: false } as const;
+    const group = { subject: { plan: 1 }, heading: "h", rounds: [], corrections: 0, result: null, done: false, batches: [] } as const;
     const recorded = (id: string) => ({ id, number: 1, label: id, text: id, status: "pending" as const });
     const arbEntry = fc.record({
       groups: fc.integer({ min: 0, max: 2 }),

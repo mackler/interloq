@@ -7,14 +7,16 @@ import fc from "fast-check";
 import { Result } from "effect";
 import { advance, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, roundCheckOf, type Transition } from "../src/reviewState.ts";
 import { validateReview } from "../src/round.ts";
+import * as S from "../src/schema.ts";
 import type { Action, Review } from "../src/schema.ts";
 import { issue, respond } from "./helpers.ts";
 
-const PRODUCING = new Set(["AwaitBoundary", "CallCorrective", "CallInvestigation", "AskDecision", "CallReviewer", "CallPlanner", "ApplyDecisions", "Amend", "ObserveFile", "Halt", "Finish"]);
+const PRODUCING = new Set(["AwaitBoundary", "CallCorrective", "CallInvestigation", "AskDecision", "CallReviewer", "CallPlanner", "ApplyDecisions", "Amend", "AmendRecords", "CorrectInPlace", "ObserveFile", "Halt", "Finish"]);
 const ACTIONS: readonly Action[] = ["accepted", "partially_accepted", "rejected", "no_change_needed", "clarification_requested"];
 
 /** `resolution` (issue #38): the resolution each disposition not accepted in full carries, none, an agreed one, or one only the developer may authorize. */
-type Round = Readonly<{ fresh: number; reraise: boolean; actions: readonly Action[]; selfReject: boolean; changed: boolean; resolution: "none" | "agreed" | "authority" }>;
+/** `records` (issue #273): in a collecting code review, the round's issues are records corrections Codex states change nothing in the work. */
+type Round = Readonly<{ fresh: number; reraise: boolean; actions: readonly Action[]; selfReject: boolean; changed: boolean; resolution: "none" | "agreed" | "authority"; records: boolean }>;
 const arbRound: fc.Arbitrary<Round> = fc.record({
   fresh: fc.integer({ min: 1, max: 2 }),
   reraise: fc.boolean(),
@@ -22,16 +24,20 @@ const arbRound: fc.Arbitrary<Round> = fc.record({
   selfReject: fc.boolean(),
   changed: fc.boolean(),
   resolution: fc.constantFrom("none" as const, "agreed" as const, "authority" as const),
+  records: fc.boolean(),
 });
 const arbSetup: fc.Arbitrary<ReviewSetup> = fc
   .record({
     disputesSettledBy: fc.constantFrom("user" as const, "agents" as const, "noWorkEffect" as const),
     onUnchanged: fc.constantFrom("corrective" as const, "pause" as const, null),
-    leave: fc.boolean(),
+    acceptance: fc.constantFrom("continue" as const, "leave" as const, "collect" as const),
     maxRounds: fc.integer({ min: 1, max: 3 }),
     maxIdleRounds: fc.integer({ min: 1, max: 3 }),
   })
-  .map(({ disputesSettledBy, onUnchanged, leave, maxRounds, maxIdleRounds }) => ({
+  .map(({ disputesSettledBy, onUnchanged, acceptance, maxRounds, maxIdleRounds }) => {
+    // Issue #273: a collecting code review, whose records corrections made without review end it after their batch.
+    const leave = acceptance !== "continue";
+    return {
     subject: leave ? { work: 1 } : { plan: 1 },
     heading: "H",
     fileLabel: "f",
@@ -40,14 +46,15 @@ const arbSetup: fc.Arbitrary<ReviewSetup> = fc
     idNumber: 1,
     proceed: leave ? null : "proceed",
     hasAmend: onUnchanged === "pause",
-    onAcceptance: leave ? "leave" : "continue",
+    onAcceptance: acceptance,
     leaveOnDecision: leave,
     onUnchanged: leave ? null : onUnchanged,
     disputesSettledBy,
     maxRounds,
     maxIdleRounds,
     countMinor: true,
-  }));
+  } satisfies ReviewSetup;
+  });
 type Answer = Readonly<{ text: string; after: number }>;
 const arbAnswer: fc.Arbitrary<Answer> = fc.record({ text: fc.constantFrom("", "p", "0", "2", "retry", "proceed", "stop", "Claude Code's position", "do it"), after: fc.integer({ min: 0, max: 3 }) });
 
@@ -102,7 +109,8 @@ const drive = (setup: ReviewSetup, rounds: readonly Round[], answers: readonly A
         const r = rounds[command.round - 1];
         const ids = r === undefined ? [] : Array.from({ length: r.fresh }, (_, i) => `R${command.round}-${i}`);
         const earlier = r?.reraise === true && command.round > 1 ? [`R${command.round - 1}-0`] : [];
-        const review: Review = { issues: [...earlier, ...ids].map((id) => issue(id)) };
+        const scoped = (i: Review["issues"][number]) => (r?.records === true ? ({ ...i, [S.CORRECTION_SCOPE_FIELD]: "records", [S.WORK_EFFECT_FIELD]: { kind: "none" } } as Review["issues"][number]) : i);
+        const review: Review = { issues: [...earlier, ...ids].map((id) => scoped(issue(id))) };
         event = { kind: "ReviewDecoded", review, validated: Result.getOrThrow(validateReview(review)) };
         break;
       }
@@ -117,7 +125,8 @@ const drive = (setup: ReviewSetup, rounds: readonly Round[], answers: readonly A
           ids.map((id, i) => [id, r.actions[i % 3]!] as [string, Action]),
           r.selfReject && selfId !== undefined ? { self_corrections: [{ id: selfId, new_action: "rejected" as const, explanation: "e", concern: "c", remedy: "m", resolution }] } : {},
         );
-        const response = { ...base, dispositions: base.dispositions.map((d) => (d.action === "accepted" ? d : { ...d, concern: "c", remedy: "m", resolution })) };
+        const scope = r.records ? { [S.CORRECTION_SCOPE_FIELD]: "records" } : {};
+        const response = { ...base, dispositions: base.dispositions.map((d) => ({ ...(d.action === "accepted" ? d : { ...d, concern: "c", remedy: "m", resolution }), ...scope })) };
         const round = roundCheckOf(t.state)(response);
         fc.pre(Result.isSuccess(round));
         if (Result.isFailure(round)) throw new Error("unreachable");
@@ -143,6 +152,12 @@ const drive = (setup: ReviewSetup, rounds: readonly Round[], answers: readonly A
       case "Amend":
         event = { kind: "Amended" };
         break;
+      case "AmendRecords":
+        event = { kind: "RecordsAmended" };
+        break;
+      case "CorrectInPlace":
+        event = { kind: "CorrectedInPlace", outcomes: command.issues.map((i) => ({ id: i.id, made: true })) };
+        break;
       case "ObserveFile": {
         const r = rounds[t.state.round - 1];
         if (r?.changed === true) hash += 1;
@@ -164,6 +179,8 @@ test("property: with no answer given, nothing waits, and the loop ends converged
       const { finished, last, problems } = drive(setup, rounds, null);
       assert.deepEqual(problems, []);
       if (setup.onAcceptance === "leave" && finished === "revise") return;
+      // Issue #273: a collecting review ends at a batch made without review, or leaves, before its last scripted round.
+      if (setup.onAcceptance === "collect") return assert.ok(finished === "converged" || finished === "revise", finished);
       assert.equal(finished, "converged");
       assert.equal(last, rounds.length + 1, "converged at the review with no counted issue");
     }),
