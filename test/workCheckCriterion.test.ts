@@ -8,7 +8,7 @@ import { TEST_ROOT } from "./helpers.ts";
 // Issue #281 (the developer's decision of 11 Dec 2026): the code review judges no step's checks at all.
 test("issue #281: no part of the code review carries a check criterion or the checks a step reported", () => {
   for (const [round, thread] of [[1, "continued"], [3, "new"]] as const)
-    for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "l", text: "t", record: null } as const]) {
+    for (const part of [{ _tag: "Whole" } as const, { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "l", text: "t", record: null }] } as const]) {
       const text = prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, part, null);
       assert.ok(!text.includes("that its reported checks do not include"), `${part._tag} ${round}`);
       assert.ok(!text.includes("npm run test:unit"), `${part._tag} ${round}`);

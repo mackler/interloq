@@ -508,7 +508,7 @@ SCENARIOS.concurrentLimitWaits = {
   steps: [{ output: noQuestions, plan: "v1" }],
   reviews: [{ issues: [] }, { issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }],
   // W4-R1-S35-1: the step part's call after its wait's end is held 5 s, so the page shows it running.
-  partReviews: { "step-S1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [], gate: () => new Promise<void>((r) => setTimeout(r, 5_000)), callEvents: true }] },
+  partReviews: { "stage-1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [], gate: () => new Promise<void>((r) => setTimeout(r, 5_000)), callEvents: true }] },
   execs: [finished],
   execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
 };

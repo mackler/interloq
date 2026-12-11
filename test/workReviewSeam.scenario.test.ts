@@ -17,7 +17,7 @@ const T = "2026-11-28T09:00:00.000Z";
 const empty = () => ({ issues: [] });
 
 test("every ReviewReceived a code review notifies decodes in the page, live and in a replay", async () => {
-  const id = "W1-R1-S1-1";
+  const id = "W1-R1-1-1";
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     config: { suiteCommand: "script/test --all" },
@@ -30,7 +30,7 @@ test("every ReviewReceived a code review notifies decodes in the page, live and 
       { output: { questions_for_user: [] } },
     ],
     reviews: Array.from({ length: 5 }, empty),
-    partReviews: { "step-S1": [{ issues: [{ ...issue(id), location: "S1" }] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [{ ...issue(id), location: "S1" }] }, empty(), empty()] },
   });
   const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
   assert.equal(code, 0);

@@ -61,7 +61,7 @@ const runOf = () => {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [], failure: UNREAD }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [], failure: UNREAD }, { issues: [], failure: UNREAD, gate: () => wholeWritten }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [], failure: UNREAD }, { issues: [], failure: UNREAD, gate: () => wholeWritten }, { issues: [] }] },
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
     store,

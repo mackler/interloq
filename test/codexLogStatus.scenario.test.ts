@@ -40,7 +40,7 @@ test("a code review whose two parts are refused with #261's halt waits for each,
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [], failure: HALT }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [], failure: HALT }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [], failure: HALT }, { issues: [] }] },
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
   });
@@ -136,7 +136,7 @@ test("a plan review's recorded 503 whose log names ENETDOWN opens the transport 
     config: { maxTransportRetries: 1 },
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
     reviews: [{ issues: [], failure: R503 }, { issues: [], failure: R503 }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [] }] },
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
   });

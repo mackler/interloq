@@ -22,7 +22,7 @@ const config = { suiteCommand: "script/test --all", endToEndCommand: "script/e2e
 const read = (dir: string, name: string): string => fs.readFileSync(path.join(dir, name), "utf8");
 const exists = (dir: string, name: string): boolean => fs.existsSync(path.join(dir, name));
 const report: S.ExecOutcome = { ...finished, summary: "the navigation rail is labeled", testFirst: [{ step: "S1", tests: [{ test: "rail.test.ts", observed: "expected the name Notes" }], refactor: "nothing needed it" }] };
-const ID = "W1-R1-S1-1";
+const ID = "W1-R1-1-1";
 const AMENDED = "The name after selection was not recorded: the probe and its output were deleted in S3.";
 const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "minor" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
 const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition["action"] = "partially_accepted") =>
@@ -54,7 +54,7 @@ test("case 1, the run of item #139: a report-only correction is amended, the fin
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
     // Issue #269: cycle 3 reviews the amendment.
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
     store: (store) => ({ ...store, saveExecution: (phase, outcome) => Effect.tap(store.saveExecution(phase, outcome), () => Effect.sync(() => (saved.text ??= read(probe.dir, "execution-1/result.json")))) }),
   });
   assert.equal(await code, 0);
@@ -96,20 +96,20 @@ const replans = (probe: ReturnType<typeof runProgram>["probe"]) => {
 
 test("case 2, a mixed review: a second correction stated work re-plans with both, the leave line naming each with its cycle", async () => {
   const { probe, code } = runProgram({
-    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition("W1-R1-S1-2", "work")), { output: noQuestions }],
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition("W1-R1-1-2", "work")), { output: noQuestions }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped("W1-R1-S1-2", "work")] }, { issues: [] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records"), scoped("W1-R1-1-2", "work")] }, { issues: [] }, { issues: [] }] },
   });
   assert.equal(await code, 0, endedWith(probe));
   replans(probe);
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [collected(ID, 1), collected("W1-R1-S1-2", 1, "work")])));
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [collected(ID, 1), collected("W1-R1-1-2", 1, "work")])));
 });
 
 test("case 3, a scope disagreement: Codex states records and Claude Code work, and the run re-plans", async () => {
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "work")), { output: noQuestions }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
   });
   assert.equal(await code, 0, endedWith(probe));
   replans(probe);
@@ -119,7 +119,7 @@ test("case 4, a promoted id: accepted records in cycle 1 and work in cycle 2, th
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(ID, "work", "accepted")), { output: noQuestions }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "work")] }, { issues: [] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "work")] }, { issues: [] }, { issues: [] }] },
   });
   assert.equal(await code, 0, endedWith(probe));
   replans(probe);
@@ -129,7 +129,7 @@ test("case 5, the amendment's validation: a reply missing the id is repaired; a 
   const repaired = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), { output: { amendments: [] } }, amendment(ID)],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
   });
   assert.equal(await repaired.code, 0);
   assert.ok(exists(repaired.probe.dir, "execution-1/report-amendment.json"));
@@ -137,7 +137,7 @@ test("case 5, the amendment's validation: a reply missing the id is repaired; a 
   const halted = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), { output: { amendments: [] } }, { output: { amendments: [] } }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }] },
   });
   assert.equal(await halted.code, 1);
   const conversation = read(halted.probe.dir, "conversation.md");
@@ -147,12 +147,12 @@ test("case 5, the amendment's validation: a reply missing the id is repaired; a 
 
 // Issue #267, S9 (W1-R1-1): a correction withdrawn by Claude Code's rejected self-correction in a later cycle, whose
 // question is opened beside the review; the answers are read before any amendment.
-const Z = "W1-R2-S1-1";
+const Z = "W1-R2-1-1";
 const withdrawing = () => ({ output: respond([], { dispositions: [disposition(Z, "records", "rejected")], self_corrections: [{ id: ID, new_action: "rejected", explanation: "the report already says it", concern: "c", remedy: "m", resolution: null }] as never }) });
 const withdrawalScript = (answers: TestOptions["answers"], after: readonly never[] = [], laterReviews = 0): TestOptions => ({
   steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), ...after],
   reviews: Array.from({ length: 4 + laterReviews }, () => ({ issues: [] })),
-  partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, ...Array.from({ length: laterReviews }, () => ({ issues: [] }))] },
+  partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, ...Array.from({ length: laterReviews }, () => ({ issues: [] }))] },
   answers,
 });
 /**
@@ -284,7 +284,7 @@ test("case 9, the amendment call reads the report the Store loads, not the one t
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), amendment(ID)],
       reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
       store: (store) => ({ ...store, loadExecution: (phase: number) => Effect.map(store.loadExecution(phase), (o) => ({ ...o, summary: `${o.summary} ${MARKER}` })) }),
     }, stop.signal);
     assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
@@ -309,7 +309,7 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
         amendment(ID),
       ],
       reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
     }, stop.signal);
     assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
@@ -331,7 +331,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
   const stop = new AbortController();
   const failures: unknown[] = [];
   try {
-    const B = "W1-R3-S1-1";
+    const B = "W1-R3-1-1";
     const ref0: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
     // The answer is given only once A's withdrawal question is presented (W3-R1-S17-1).
     const withdrawalPresented = (): number | undefined => {
@@ -355,7 +355,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), withdrawing(), withdrawing(), response(disposition(B, "records")), amendment(B)],
       // The investigation turn of cycle 2 is reviewed by the whole-work request again, so five whole-work reviews in all.
       reviews: Array.from({ length: 6 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [], onCall: () => { atCycle5.seen ??= atReviewOf(ref.dir(), 4); } }] },
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [scoped(B, "records")] }, { issues: [], onCall: () => { const dir = ref.dir(); atCycle4.log ??= dir !== null && exists(dir, "work-review-log.json") ? read(dir, "work-review-log.json") : ""; } }, { issues: [], onCall: () => { atCycle5.seen ??= atReviewOf(ref.dir(), 4); } }] },
       answers: [{ beside: "2", when }],
     }, stop.signal);
     ref.dir = () => probe.dir;
@@ -393,7 +393,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     assert.ok(seen5 !== null && seen5.record !== null, "the batch's record exists when cycle 5 reviews");
     assert.deepEqual((seen5.amendment as { amendments: unknown }).amendments, [{ id: B, round: 3, text: AMENDED }]);
     assert.ok(probe.reviewer.partPrompts[4]!.includes(prompts.inPlaceReviewText(seen5.record, rootOf(probe.dir))), "cycle 5 carries the amendment's note");
-    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [6, 0], "every scripted review consumed");
+    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["stage-1"]!.length], [6, 0], "every scripted review consumed");
   } finally {
     stop.abort();
   }
@@ -418,7 +418,7 @@ test("case 11, an answer to the review's idle question given while the amendment
         config: { ...config, maxIdleRounds: 1 },
         steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }, { output: noQuestions }],
         reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
-        partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
+        partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
         answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
       }, stop.signal);
       ref.probe = probe;
@@ -449,7 +449,7 @@ test("case 11, an answer to the review's idle question given while the amendment
         config: { ...config, maxIdleRounds: 1 },
         steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), amendment(ID)],
         reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
-        partReviews: { "step-S1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
+        partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
         answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
         suite: [{ gate, result: passed }, passed, passed, passed],
       }, stop.signal);
@@ -470,7 +470,7 @@ test("case 11, an answer to the review's idle question given while the amendment
 });
 
 test("case 12, a dispute in the run's registry, unanswered when the loop amends and ends, answered after it for Codex's position: the run revises", async () => {
-  const B = "W1-R1-S1-2";
+  const B = "W1-R1-1-2";
   const stop = new AbortController();
   const ref: { probe: ReturnType<typeof runProgram>["probe"] | null } = { probe: null };
   const failures: unknown[] = [];
@@ -485,7 +485,7 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     const { probe, code } = runProgram({
       steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records"), disposition(B, "records")), withdrawing(), withdrawing(), amendment(B), { output: noQuestions }],
       reviews: Array.from({ length: 7 }, () => ({ issues: [] })),
-      partReviews: { "step-S1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [], onCall: () => { atCycle4.seen ??= atReviewOf(ref.probe?.dir ?? null, 3); } }, { issues: [] }] },
+      partReviews: { "stage-1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [], onCall: () => { atCycle4.seen ??= atReviewOf(ref.probe?.dir ?? null, 3); } }, { issues: [] }] },
       answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
@@ -504,7 +504,7 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
     assert.ok(seen4 !== null && seen4.record !== null, "the batch's record exists when cycle 4 reviews");
     assert.deepEqual((seen4.amendment as { amendments: unknown }).amendments, [{ id: B, round: 1, text: AMENDED }]);
     assert.ok(probe.reviewer.partPrompts[3]!.includes(prompts.inPlaceReviewText(seen4.record, rootOf(probe.dir))), "cycle 4 carries the amendment's note");
-    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["step-S1"]!.length], [7, 0], "every scripted review consumed");
+    assert.deepEqual([probe.reviewer.prompts.length, probe.reviewer.partReviews["stage-1"]!.length], [7, 0], "every scripted review consumed");
   } finally {
     stop.abort();
     answered();

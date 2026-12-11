@@ -95,28 +95,29 @@ Read both files again and review ${runDir(root)}/${file} again under the same ru
  * that phase's number, which the step's part of a code review is given in place of the checks it reported.
  */
 export type StepRecord = Readonly<{ phase: number; testFirst: readonly StepTestFirst[] }>;
+/** Issue #282: a step recorded done, as its stage's part of a code review gives it, with its record (issue #281). */
+export type StageStep = Readonly<{ id: string; label: string; text: string; record: StepRecord | null }>;
 /**
- * Issue #252 (requirements Q2): a part of a code review's cycle, one Codex request each: the whole work, or one step
- * recorded done.
+ * Issue #252 (requirements Q2): a part of a code review's cycle, one Codex request each: the whole work, or, since issue
+ * #282 (the developer's decision of 11 Dec 2026), one stage of the plan with the steps of it recorded done, never none.
  */
-export type ReviewPart = Readonly<{ _tag: "Whole" }> | Readonly<{ _tag: "Step"; id: string; label: string; text: string; record: StepRecord | null }>;
+export type ReviewPart =
+  | Readonly<{ _tag: "Whole" }>
+  | Readonly<{ _tag: "Stage"; number: number; title: string; steps: readonly [StageStep, ...StageStep[]] }>;
 const WHOLE_PART: ReviewPart = { _tag: "Whole" };
 /** Issue #252: the earlier code review whose last-read tree work-review-<k>/since-previous.diff starts from, or none. */
 export type SinceReview = Readonly<{ review: number }> | null;
 /** The first line of a part's review prompt, by which the scripted reviewer routes a request to its part. */
 export const REVIEW_PART_MARKER = "Interloq review part:";
-/**
- * A part's key, used in file names and to route a part's requests: `whole`, or `step-` and the step's id with every
- * character outside [A-Za-z0-9-] written as `_<hex code point>_`, so distinct ids give distinct keys.
- */
-export const reviewPartKey = (part: ReviewPart): string =>
-  part._tag === "Whole" ? "whole" : `step-${[...part.id].map((c) => (/^[A-Za-z0-9-]$/.test(c) ? c : `_${(c.codePointAt(0) ?? 0).toString(16)}_`)).join("")}`;
+/** A part's key, used in file names and to route a part's requests: `whole`, or `stage-` and the stage's number (issue #282). */
+export const reviewPartKey = (part: ReviewPart): string => (part._tag === "Whole" ? "whole" : `stage-${part.number}`);
 export const reviewPartLine = (part: ReviewPart): string => `${REVIEW_PART_MARKER} ${reviewPartKey(part)}.`;
 /**
  * The form of a part's new issue ids: `<prefix>-R<round>-` for the whole work (the code review's form before issue #252)
- * and `<prefix>-R<round>-<step id>-` for a step, which cannot equal a generated self-correction id (`<prefix>-S<round>-<k>`).
+ * and `<prefix>-R<round>-<stage number>-` for a stage (issue #282), which cannot equal a generated self-correction id
+ * (`<prefix>-S<round>-<k>`).
  */
-export const idForm = (prefix: string, round: number, part: ReviewPart): string => (part._tag === "Whole" ? `${prefix}-R${round}-` : `${prefix}-R${round}-${part.id}-`);
+export const idForm = (prefix: string, round: number, part: ReviewPart): string => (part._tag === "Whole" ? `${prefix}-R${round}-` : `${prefix}-R${round}-${part.number}-`);
 
 /**
  * The opening of a later round's prompt in a new Codex thread (issue #165, requirements Q1): the thread has not seen the
@@ -138,7 +139,7 @@ const byThread = (round: number, thread: ReviewThread, logFile: string, root: Ru
  * (issue #165, the requirements' open point).
  */
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
-const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `step ${part.id}`})`);
+const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `stage ${part.number}`})`);
 export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: Codex's last turn took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
 
@@ -2175,11 +2176,13 @@ export const testFirstLines = (entries: readonly StepTestFirst[]): string =>
   entries.length === 0
     ? NO_TEST_FIRST_REPORTED
     : entries.map((r) => [...r.tests.map((t) => `- ${codeSpan(t.test)} first failed: ${t.observed}`), `- refactor: ${r.refactor}`].join("\n")).join("\n");
-/** Issue #281: a step's part's record, named by the phase that reported it, or that no phase reported one. */
-export const stepRecordText = (part: Extract<ReviewPart, { _tag: "Step" }>): string =>
-  part.record === null
-    ? `No execution phase reported a test-first record for step ${part.id}.`
-    : `The tests execution phase ${part.record.phase} reported as first failing for step ${part.id}, and its refactor:\n${testFirstLines(part.record.testFirst)}`;
+/** Issue #281: a step's record, named by the phase that reported it, or that no phase reported one. */
+export const stepRecordText = (step: StageStep): string =>
+  step.record === null
+    ? `No execution phase reported a test-first record for step ${step.id}.`
+    : `The tests execution phase ${step.record.phase} reported as first failing for step ${step.id}, and its refactor:\n${testFirstLines(step.record.testFirst)}`;
+/** Issue #282: how a stage's part applies the criteria written for one step. */
+export const STAGE_STEPS_SENTENCE = "Apply each criterion below that speaks of a step to each of these steps in turn, with that step's id in the location field where the criterion asks for a step's id.";
 /** Issue #252: a step's named tests and scenarios checked in one review. */
 export const NAMED_TESTS_CHECK = "Check every test and scenario the step's text names, and raise an issue for each named one that was not written, with the step's id in the location field.";
 /**
@@ -2218,18 +2221,21 @@ ${logRules(root, log, prefix, round, part)}`;
 Review the work against the plan in ${runDir(root)}/plan.json. ${planStatuses(root)} Steps with status 'done' are implemented; review their work against the plan. Missing work of a step with another status is not an issue.
 ${requirements}`;
   if (part._tag === "Whole") {
-    return `${opening}Each step with status 'done' is reviewed by a request of its own. This request reviews every change that no completed step accounts for, and the defects that span steps.
+    return `${opening}Each stage with a step with status 'done' is reviewed by a request of its own. This request reviews every change that no completed step accounts for, and the defects that span steps.
 Raise an issue for work that does not implement a completed step, contradicts the plan or the requirements, or introduces a defect.
 Put the file path, with a line number where it helps, in the location field.
 ${shared}`;
   }
-  return `${opening}This request reviews one completed step, ${part.id} (${part.label}). Its text in the plan:
-${part.text}
-Review every hunk of ${runDir(root)}/${changes} that implements or touches this step against its text, ${runDir(root)}/plan.json and the requirements, opening any file you need and following a defect into other code that shares its lifecycle.
-Raise an issue for work that does not implement this step, contradicts the plan or the requirements, or introduces a defect.
+  const steps = part.steps.map((st) => `Step ${st.id} (${st.label}). Its text in the plan:
+${st.text}
+${stepRecordText(st)}`).join("\n");
+  return `${opening}This request reviews the completed steps of stage ${part.number} (${part.title}): ${part.steps.map((st) => st.id).join(", ")}.
+${steps}
+Review every hunk of ${runDir(root)}/${changes} that implements or touches these steps against their texts, ${runDir(root)}/plan.json and the requirements, opening any file you need and following a defect into other code that shares its lifecycle.
+Raise an issue for work that does not implement one of these steps, contradicts the plan or the requirements, or introduces a defect.
 Put the file path, with a line number where it helps, in the location field, except where a criterion below says to put the step's id.
+${STAGE_STEPS_SENTENCE}
 ${NAMED_TESTS_CHECK}
-${stepRecordText(part)}
 ${TEST_FIRST_WORK_CRITERION}
 ${shared}`;
 }

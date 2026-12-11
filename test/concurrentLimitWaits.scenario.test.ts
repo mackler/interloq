@@ -44,7 +44,7 @@ export const overlapping = (store?: (s: StoreShape) => StoreShape) => {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [], failure: LONG }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [], failure: SHORT }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [], failure: SHORT }, { issues: [] }] },
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
     ...(store === undefined ? {} : { store }),

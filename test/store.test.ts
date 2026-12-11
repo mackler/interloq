@@ -858,8 +858,8 @@ test("issue #252: a part's raw reply is written beside the cycle's review", asyn
   const repo = tempRepo();
   const store = await storeOf(repo);
   await run(store.init("task"));
-  await run(store.saveRawReply({ work: 1 }, 1, { reviewPart: "step-S2" }, { issues: [] }));
-  assert.ok(fs.existsSync(recordFile(repo, "work-review-1/review-1-step-S2.json")));
+  await run(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-2" }, { issues: [] }));
+  assert.ok(fs.existsSync(recordFile(repo, "work-review-1/review-1-stage-2.json")));
 });
 
 test("issue #252: two trees built at the same instant share no temporary file", async () => {

@@ -56,7 +56,6 @@ const appendTo = (repo: string, text: string) => () => fs.appendFileSync(path.jo
 const twoSteps = {
   stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }, { id: "S2", number: 2, label: "Second", text: "Write test/second.test.ts." }] }],
 };
-const withThird = { stages: [...twoSteps.stages, { number: 2, title: "the fix", steps: [{ id: "S3", number: 1, label: "Fix", text: "Correct it." }] }] };
 
 test("S7 (c): code review 2 is given the change since code review 1 as well as the cumulative diff", async () => {
   const repo = tempRepo();
@@ -79,21 +78,36 @@ test("S7 (c): code review 2 is given the change since code review 1 as well as t
   assert.ok(!fs.existsSync(path.join(probe.dir, "work-review-1/since-previous.diff")));
 });
 
-test("S7 (d): a code review with two completed steps sends three requests a cycle, and leaves after the cycle that raises nothing, with every finding", async () => {
+// Issue #282: one request per stage with a step done, so two stages of two completed steps each are three requests a cycle.
+const twoStages = {
+  stages: [
+    { number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }, { id: "S2", number: 2, label: "Second", text: "Write test/second.test.ts." }] },
+    { number: 2, title: "the rest", steps: [{ id: "S3", number: 1, label: "Third", text: "Write test/third.test.ts." }, { id: "S4", number: 2, label: "Fourth", text: "Write test/fourth.test.ts." }] },
+  ],
+};
+const withFifth = { stages: [...twoStages.stages, { number: 3, title: "the fix", steps: [{ id: "S5", number: 1, label: "Fix", text: "Correct it." }] }] };
+
+test("S7 (d), issue #282: a code review of two stages of two completed steps sends three requests a cycle, each stage's naming its two steps, and leaves after the cycle that raises nothing, with every finding", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
-    steps: [{ output: { ...noQuestions, plan: twoSteps } }, { output: respond([["W1-R1-S1-1", "accepted"]]) }, { output: { ...noQuestions, plan: withThird } }],
+    steps: [{ output: { ...noQuestions, plan: twoStages } }, { output: respond([["W1-R1-1-1", "accepted"]]) }, { output: { ...noQuestions, plan: withFifth } }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [{ ...issue("W1-R1-S1-1"), location: "S1" }] }] },
+    partReviews: { "stage-1": [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }] },
     execs: [finished, finished],
-    execScripts: [{ reports: [["S1", "started"], ["S1", "done"], ["S2", "started"], ["S2", "done"]] }, { reports: [["S3", "started"], ["S3", "done"]] }],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"], ["S2", "started"], ["S2", "done"], ["S3", "started"], ["S3", "done"], ["S4", "started"], ["S4", "done"]] }, { reports: [["S5", "started"], ["S5", "done"]] }],
   });
   assert.equal(await runTask(layer), 2);
   const review1 = probe.reviewer.partPrompts.filter((p) => p.includes("work-review-1/changes.diff"));
-  assert.equal(review1.length, 4, "two step parts in each of two cycles");
+  assert.equal(review1.length, 4, "two stage parts in each of two cycles");
   assert.equal(workPrompts(probe.reviewer.prompts, 1).length, 2, "one whole-work request in each cycle");
-  assert.ok(review1.some((p) => p.startsWith(prompts.reviewPartLine({ _tag: "Step", id: "S2", label: "", text: "", record: null })) && p.includes("Write test/second.test.ts.")));
-  assert.deepEqual(workLog(probe.dir).map((e) => [e.id, e.action]), [["W1-R1-S1-1", "accepted"]]);
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [work("W1-R1-S1-1", 1)])));
+  const stage1 = review1.filter((p) => p.startsWith("Interloq review part: stage-1."));
+  const stage2 = review1.filter((p) => p.startsWith("Interloq review part: stage-2."));
+  assert.equal(stage1.length, 2);
+  assert.equal(stage2.length, 2);
+  // Cycle 1's prompts carry the steps' texts; a later cycle in the same thread refers to them.
+  assert.ok(stage1[0]!.includes("Write test/first.test.ts.") && stage1[0]!.includes("Write test/second.test.ts.") && !stage1[0]!.includes("Write test/third.test.ts."));
+  assert.ok(stage2[0]!.includes("Write test/third.test.ts.") && stage2[0]!.includes("Write test/fourth.test.ts.") && !stage2[0]!.includes("Write test/first.test.ts."));
+  assert.deepEqual(workLog(probe.dir).map((e) => [e.id, e.action]), [["W1-R1-1-1", "accepted"]]);
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [work("W1-R1-1-1", 1)])));
 });
 
 test("S7 (e): an execution that stopped with no step done is still reviewed by the whole-work request", async () => {

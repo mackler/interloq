@@ -45,12 +45,12 @@ const commitEdit = (project: () => string) => () => {
 const codeReviewPrompts = (probe: ReturnType<typeof runProgram>["probe"]): readonly string[] => probe.reviewer.prompts.slice(1);
 
 test("(1) code review 4 of the run of issue #261, replayed: one work correction and six records go to planning phase 2 together", async () => {
-  const ids = ["W1-R1-S1-1", "W1-R1-S1-2", "W1-R1-S1-3", "W1-R1-S1-4", "W1-R1-S1-5", "W1-R1-S1-6", "W1-R1-S1-7"];
+  const ids = ["W1-R1-1-1", "W1-R1-1-2", "W1-R1-1-3", "W1-R1-1-4", "W1-R1-1-5", "W1-R1-1-6", "W1-R1-1-7"];
   const scopes: S.CorrectionScope[] = ["work", "records", "records", "records", "records", "records", "records"];
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(...ids.map((id, k) => disposition(id, scopes[k]!))), { output: noQuestions }],
     reviews: reviews(5),
-    partReviews: { "step-S1": [{ issues: ids.map((id, k) => scoped(id, scopes[k]!)) }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: ids.map((id, k) => scoped(id, scopes[k]!)) }, empty(), empty()] },
   });
   assert.equal(await code, 0);
   assert.ok(exists(probe.dir, "planning-2"));
@@ -62,7 +62,7 @@ test("(1) code review 4 of the run of issue #261, replayed: one work correction 
 
 test("(2) records, check and trivial corrections are made in place by one call, reviewed in the next cycle, and the run finishes with one planning phase", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", C = "W1-R1-S1-3";
+  const A = "W1-R1-1-1", B = "W1-R1-1-2", C = "W1-R1-1-3";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -70,7 +70,7 @@ test("(2) records, check and trivial corrections are made in place by one call, 
       { output: { corrections: [{ id: A, outcome: { kind: "records", text: "the report omitted it" } }, { id: B, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "12 passed" } }, { id: C, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
     ],
     reviews: reviews(4),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "records"), scoped(B, "check"), scoped(C, "trivial")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(B, "check"), scoped(C, "trivial")] }, empty(), empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
@@ -89,17 +89,17 @@ test("(2) records, check and trivial corrections are made in place by one call, 
 });
 
 test("(3) a check reported failed: Codex raises it in the next cycle, accepted as work, and the run returns to planning", async () => {
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
       response(disposition(A, "check")),
       { output: { corrections: [{ id: A, outcome: { kind: "check", command: "npm run test:unit", passed: false, result: "1 failed" } }] } },
-      response(disposition("W1-R3-S1-1", "work")),
+      response(disposition("W1-R3-1-1", "work")),
       { output: noQuestions },
     ],
     reviews: reviews(7),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty(), { issues: [scoped("W1-R3-S1-1", "work")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), { issues: [scoped("W1-R3-1-1", "work")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.equal(inPlaceCalls(probe), 1);
@@ -107,11 +107,11 @@ test("(3) a check reported failed: Codex raises it in the next cycle, accepted a
 });
 
 test("(4) the agents disagree on a kind (Codex trivial, Claude Code check): work, planning phase 2, no in-place call", async () => {
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: noQuestions }],
     reviews: reviews(5),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), empty()] },
   });
   assert.equal(await code, 0);
   assert.equal(inPlaceCalls(probe), 0);
@@ -119,11 +119,11 @@ test("(4) the agents disagree on a kind (Codex trivial, Claude Code check): work
 });
 
 test("(5) a correction reported not made: the next end leaves for planning", async () => {
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [{ id: A, outcome: { kind: "notMade", reason: "the command needs a server" } }] } }, { output: noQuestions }],
     reviews: reviews(6),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.equal(inPlaceCalls(probe), 1);
@@ -131,26 +131,26 @@ test("(5) a correction reported not made: the next end leaves for planning", asy
 });
 
 test("(6) the in-place reply's validation: a missing id is repaired; a second failure halts with exit 1", async () => {
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const ok = { output: { corrections: [{ id: A, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } };
   const repaired = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [] } }, ok],
     reviews: reviews(4),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), empty()] },
   });
   assert.equal(await repaired.code, 0);
   assert.ok(exists(repaired.probe.dir, "work-review-1/in-place-2.json"));
   const halted = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [] } }, { output: { corrections: [] } }],
     reviews: reviews(3),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty()] },
   });
   assert.equal(await halted.code, 1);
   assert.ok(read(halted.probe.dir, "conversation.md").includes(prompts.inPlaceCorrectionInvalidText([{ kind: "missing", id: A }])));
 });
 
 test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in the report's amendments, each note in the cycle after it alone, each thread kept", async () => {
-  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", C = "W1-R3-S1-1";
+  const A = "W1-R1-1-1", B = "W1-R1-1-2", C = "W1-R3-1-1";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -160,7 +160,7 @@ test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in th
       { output: { amendments: [{ id: C, text: "second" }] } },
     ],
     reviews: reviews(6),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "records"), scoped(B, "check")] }, empty(), { issues: [scoped(C, "records")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(B, "check")] }, empty(), { issues: [scoped(C, "records")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.ok(!exists(probe.dir, "planning-2"));
@@ -182,7 +182,7 @@ test("(7) a mixed batch at cycle 2 and a records-only one at cycle 4: both in th
 });
 
 test("(8) a delayed batch: records accepted in cycle 1 and a check in cycle 2, made at cycle 3's end, reach cycle 4 alone", async () => {
-  const A = "W1-R1-S1-1", B = "W1-R2-S1-1";
+  const A = "W1-R1-1-1", B = "W1-R2-1-1";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -191,7 +191,7 @@ test("(8) a delayed batch: records accepted in cycle 1 and a check in cycle 2, m
       { output: { corrections: [{ id: A, outcome: { kind: "records", text: "t" } }, { id: B, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } },
     ],
     reviews: reviews(5),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "records")] }, { issues: [scoped(B, "check")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, { issues: [scoped(B, "check")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   const batch = JSON.parse(read(probe.dir, "work-review-1/in-place-3.json"));
@@ -201,7 +201,7 @@ test("(8) a delayed batch: records accepted in cycle 1 and a check in cycle 2, m
 
 for (const [label, file] of [["the previous batch's record", "work-review-1/in-place-2.json"], ["the report's amendments", "execution-1/report-amendment.json"]] as const) {
   test(`(9) the records guard: an in-place call that edits ${label} halts with RecordsChanged`, async () => {
-    const A = "W1-R1-S1-1", D = "W1-R1-S1-2", B = "W1-R3-S1-1";
+    const A = "W1-R1-1-1", D = "W1-R1-1-2", B = "W1-R3-1-1";
     const { probe, code } = runProgram({
       steps: [
         { output: noQuestions, plan: "v1" },
@@ -211,7 +211,7 @@ for (const [label, file] of [["the previous batch's record", "work-review-1/in-p
         { output: { corrections: [{ id: B, outcome: { kind: "trivial", change: "c", commit: "abc" } }] }, editRecord: { file, content: "{}" } },
       ],
       reviews: reviews(5),
-      partReviews: { "step-S1": [{ issues: [scoped(A, "records"), scoped(D, "check")] }, empty(), { issues: [scoped(B, "trivial")] }, empty()] },
+      partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(D, "check")] }, empty(), { issues: [scoped(B, "trivial")] }, empty()] },
     });
     assert.equal(await code, 1);
     const conversation = read(probe.dir, "conversation.md");
@@ -222,7 +222,7 @@ for (const [label, file] of [["the previous batch's record", "work-review-1/in-p
 }
 
 test("(10) S11: records amended at cycle 2's end, then raised again as trivial in cycle 3: work, planning phase 2, no in-place call", async () => {
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -232,7 +232,7 @@ test("(10) S11: records amended at cycle 2's end, then raised again as trivial i
       { output: noQuestions },
     ],
     reviews: reviews(8),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
   });
   const exit = await code.catch((e: unknown) => e);
   assert.equal(inPlaceCalls(probe), 0, "no in-place call");
@@ -249,7 +249,7 @@ const shownDiffs = (probe: ReturnType<typeof runProgram>["probe"]): readonly str
 
 test("(11) S12: a trivial edit made in place and then the round limit: the saved and shown change record holds the edit", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     config: { ...config, maxRounds: 2 },
     steps: [
@@ -259,7 +259,7 @@ test("(11) S12: a trivial edit made in place and then the round limit: the saved
       { output: noQuestions },
     ],
     reviews: reviews(8),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
@@ -273,7 +273,7 @@ test("(11) S12: a trivial edit made in place and then the round limit: the saved
 
 test("(12) S12: a trivial edit made in place while the idle question is answered: the boundary leaves, and the change record holds the edit", async () => {
   const ref: { project: string; probe: ReturnType<typeof runProgram>["probe"] | null } = { project: "", probe: null };
-  const A = "W1-R1-S1-1", Z = "W1-R2-S1-1";
+  const A = "W1-R1-1-1", Z = "W1-R2-1-1";
   let started: () => void = () => {};
   const inPlace = new Promise<void>((r) => (started = r));
   const deadline = Date.now() + 120_000;
@@ -293,7 +293,7 @@ test("(12) S12: a trivial edit made in place while the idle question is answered
       { output: noQuestions },
     ],
     reviews: reviews(10),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, { issues: [scoped(Z, "trivial")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, { issues: [scoped(Z, "trivial")] }, empty(), empty(), empty()] },
     answers: [{ beside: "1", when: () => inPlace }],
   });
   ref.project = probe.project;
@@ -309,12 +309,12 @@ test("(12) S12: a trivial edit made in place while the idle question is answered
 
 test("(13) S13: corrections made in place and raised again are pending, not exempt, until their next batch is made", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1", B = "W1-R1-S1-2";
+  const A = "W1-R1-1-1", B = "W1-R1-1-2";
   const batch = { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }, { id: B, outcome: { kind: "records", text: "the report omitted it" } }] }, onCall: commitEdit(() => ref.project) };
   const { probe, code } = runProgram({
     steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "trivial"), disposition(B, "records")), batch, response(disposition(A, "trivial"), disposition(B, "records")), batch],
     reviews: reviews(8),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), { issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), { issues: [scoped(A, "trivial"), scoped(B, "records")] }, empty(), empty(), empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
@@ -329,7 +329,7 @@ test("(13) S13: corrections made in place and raised again are pending, not exem
 });
 
 test("(14) S14: after a batch, a step part's schema, validation and collision repair turns each carry the cycle's note once", async () => {
-  const A = "W1-R1-S1-1", X = "W1-R3-S1-1", W = "W1-R3-1";
+  const A = "W1-R1-1-1", X = "W1-R3-1-1", W = "W1-R3-1";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -338,7 +338,7 @@ test("(14) S14: after a batch, a step part's schema, validation and collision re
       response(disposition(W, "work", "rejected")),
     ],
     reviews: [empty(), empty(), empty(), { issues: [scoped(W, "work")] }, empty(), empty()],
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check")] }, empty(), { issues: [], raw: "not json" }, { issues: [scoped(X, "work"), scoped(X, "work")] }, { issues: [scoped(W, "work")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), { issues: [], raw: "not json" }, { issues: [scoped(X, "work"), scoped(X, "work")] }, { issues: [scoped(W, "work")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   const note = prompts.madeInPlaceExemption([{ id: A, round: 2 }]);
@@ -350,7 +350,7 @@ test("(14) S14: after a batch, a step part's schema, validation and collision re
 
 // Issue #269, S19 (W1-R1-S3-1, code review 2): a withdrawal of a pending correction does not erase its id's kind history.
 test("(15) S19: A check withdrawn, B records amended, A raised again trivial: work, planning phase 2, no in-place call", async () => {
-  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", Z = "W1-R2-S1-1";
+  const A = "W1-R1-1-1", B = "W1-R1-1-2", Z = "W1-R2-1-1";
   const withdrawing = (): PlanningStep => ({ output: respond([], { dispositions: [disposition(Z, "records", "rejected")], self_corrections: [{ id: A, new_action: "rejected", explanation: "the check is already reported", concern: "c", remedy: "m", resolution: null }] as never }) });
   const { probe, code } = runProgram({
     steps: [
@@ -363,7 +363,7 @@ test("(15) S19: A check withdrawn, B records amended, A raised again trivial: wo
       { output: noQuestions },
     ],
     reviews: reviews(12),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "check"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
   });
   const ended = await code.catch((e: unknown) => e);
   assert.equal(inPlaceCalls(probe), 0, "no in-place call");
@@ -384,7 +384,7 @@ test("(15) S19: A check withdrawn, B records amended, A raised again trivial: wo
 for (const again of [true, false]) {
   test(`(16${again ? "a" : "b"}) S20: A trivial made at cycle 2's end, then ${again ? "A raised again with" : "only"} a work correction W in cycle 3: the revision ${again ? "is not told A was made" : "names A as made"}`, async () => {
     const ref: { project: string } = { project: "" };
-    const A = "W1-R1-S1-1", W = "W1-R3-S1-1";
+    const A = "W1-R1-1-1", W = "W1-R3-1-1";
     const { probe, code } = runProgram({
       steps: [
         { output: noQuestions, plan: "v1" },
@@ -394,7 +394,7 @@ for (const again of [true, false]) {
         { output: noQuestions },
       ],
       reviews: reviews(10),
-      partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: again ? [scoped(A, "trivial"), scoped(W, "work")] : [scoped(W, "work")] }, empty(), empty(), empty()] },
+      partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: again ? [scoped(A, "trivial"), scoped(W, "work")] : [scoped(W, "work")] }, empty(), empty(), empty()] },
     });
     ref.project = probe.project;
     assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
@@ -413,7 +413,7 @@ for (const again of [true, false]) {
 // Issue #269, S21 (W2-R1-S12-1): the identical-content check ignores the observations taken after a batch.
 test("(17) S21: an edit made in place and undone by a second batch: cycle 5's line names the start observation", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1", B = "W1-R3-S1-1", Z = "W1-R5-S1-1";
+  const A = "W1-R1-1-1", B = "W1-R3-1-1", Z = "W1-R5-1-1";
   const undoEdit = () => {
     const file = path.join(ref.project, "a.txt");
     fs.writeFileSync(file, read(ref.project, "a.txt").replace(/trivial edit\n$/, ""));
@@ -430,7 +430,7 @@ test("(17) S21: an edit made in place and undone by a second batch: cycle 5's li
       response(disposition(Z, "trivial", "rejected")),
     ],
     reviews: reviews(10),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), { issues: [scoped(Z, "trivial")] }, empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), { issues: [scoped(Z, "trivial")] }, empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
@@ -442,7 +442,7 @@ test("(17) S21: an edit made in place and undone by a second batch: cycle 5's li
 // Issue #269, S22 (W2-R1-S13-1): a later cycle in a new thread carries the clause allowing a correction made in place to be raised again.
 test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input limit, and each part's prompt carries the reraise clause once", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     config: { ...config, reviewTurnInputLimit: 1000 },
     steps: [
@@ -451,12 +451,12 @@ test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input 
       { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
     ],
     reviews: [empty(), empty(), { issues: [], inputTokens: 2000 }, ...reviews(4)],
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, { issues: [], inputTokens: 2000 }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, { issues: [], inputTokens: 2000 }, empty(), empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   const conversation = read(probe.dir, "conversation.md");
-  for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "", text: "", record: null } as const])
+  for (const part of [{ _tag: "Whole" } as const, { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "", text: "", record: null }] } as const])
     assert.ok(conversation.includes(prompts.threadRestartLine("Work review 1", 3, 2000, 1000, part)), conversation.slice(-3000));
   const count = (text: string): number => text.split(prompts.MADE_IN_PLACE_RERAISE).length - 1;
   const cycles = codeReviewPrompts(probe);
@@ -481,7 +481,7 @@ const assertKeptMade = (revision: string, A: string): void => {
 for (const codex of [true, false]) {
   test(`(19${codex ? "a" : "b"}) S27: A trivial made at cycle 2's end, raised again and rejected until its dispute opens, answered for ${codex ? "Codex's" : "Claude Code's"} position`, async () => {
     const ref: { project: string } = { project: "" };
-    const A = "W1-R1-S1-1", W = "W1-R3-S1-1";
+    const A = "W1-R1-1-1", W = "W1-R3-1-1";
     const reject = response(disposition(A, "trivial", "rejected"));
     const { probe, code } = runProgram({
       steps: [
@@ -495,7 +495,7 @@ for (const codex of [true, false]) {
         { output: noQuestions },
       ],
       reviews: reviews(14),
-      partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial"), scoped(W, "work")] }, { issues: [scoped(A, "trivial")] }, { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+      partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial"), scoped(W, "work")] }, { issues: [scoped(A, "trivial")] }, { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
       answers: [{ beside: codex ? "1" : "2" }],
     });
     ref.project = probe.project;
@@ -514,7 +514,7 @@ for (const codex of [true, false]) {
 // corrections first, so a correction made in place and accepted again is planned, not named as made.
 test("(20) S33: A trivial made at cycle 2's end, accepted again in cycle 3 by a response whose own question the developer answers: the revision makes A", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1";
+  const A = "W1-R1-1-1";
   const asking: PlanningStep = { output: respond([], { dispositions: [disposition(A, "trivial")], questions_for_user: [questionOf({ context: "c", question: "Which way should the edit go?", terms: [], options: [] })] }) };
   const { probe, code } = runProgram({
     steps: [
@@ -525,7 +525,7 @@ test("(20) S33: A trivial made at cycle 2's end, accepted again in cycle 3 by a 
       { output: noQuestions },
     ],
     reviews: reviews(10),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "trivial")] }, empty(), { issues: [scoped(A, "trivial")] }, empty(), empty(), empty()] },
     answers: ["the other way"],
   });
   ref.project = probe.project;
@@ -549,7 +549,7 @@ const deferred = () => {
 };
 const s34 = async (timing: Timing, form: IdForm, batch: Batch, codex: boolean) => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1", W = "W1-R3-S1-1", N = "W1-R4-S1-1";
+  const A = "W1-R1-1-1", W = "W1-R3-1-1", N = "W1-R4-1-1";
   const scope: S.CorrectionScope = batch === "CorrectInPlace" ? "trivial" : "records";
   const inPlace: PlanningStep = batch === "CorrectInPlace"
     ? { output: { corrections: [{ id: A, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) }
@@ -580,7 +580,7 @@ const s34 = async (timing: Timing, form: IdForm, batch: Batch, codex: boolean) =
       { output: noQuestions },
     ],
     reviews: reviewsOf,
-    partReviews: { "step-S1": stepParts },
+    partReviews: { "stage-1": stepParts },
     answers: [{ beside: codex ? "1" : "2", when: () => asked.promise }],
     openQuestions: (q) => ({
       ...q,
@@ -645,7 +645,7 @@ test("(21) S34: afterLoop, own, CorrectInPlace: an answer for Claude Code's posi
 // colon-prefixed ignorePaths entry aborted through check-ignore; case (2)'s script with such an entry.
 test("W2-R3-1: a batch made in place is reviewed with colon-prefixed ignorePaths", async () => {
   const ref: { project: string } = { project: "" };
-  const A = "W1-R1-S1-1", B = "W1-R1-S1-2", C = "W1-R1-S1-3";
+  const A = "W1-R1-1-1", B = "W1-R1-1-2", C = "W1-R1-1-3";
   const { probe, code } = runProgram({
     config: { ...config, ignorePaths: [":(glob)foo"] },
     steps: [
@@ -654,7 +654,7 @@ test("W2-R3-1: a batch made in place is reviewed with colon-prefixed ignorePaths
       { output: { corrections: [{ id: A, outcome: { kind: "records", text: "the report omitted it" } }, { id: B, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "12 passed" } }, { id: C, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] }, onCall: commitEdit(() => ref.project) },
     ],
     reviews: reviews(4),
-    partReviews: { "step-S1": [{ issues: [scoped(A, "records"), scoped(B, "check"), scoped(C, "trivial")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(B, "check"), scoped(C, "trivial")] }, empty(), empty()] },
   });
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));

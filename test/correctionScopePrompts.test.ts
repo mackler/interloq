@@ -9,7 +9,7 @@ import * as S from "../src/schema.ts";
 import { TEST_ROOT, issue, workExecution } from "./helpers.ts";
 
 const SCOPES = S.CorrectionScope.literals;
-const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "the label", text: "the text", record: null };
+const step: prompts.ReviewPart = { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "the label", text: "the text", record: null }] };
 const work = (round: number, thread: "continued" | "new", part: prompts.ReviewPart) => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, part, null);
 const context = { review: { issues: [] }, log: [], records: { changes: "", requirements: null, decisions: "" } };
 const respondText = prompts.workRespondPrompt(TEST_ROOT, 1, 1, context, workExecution, "t");

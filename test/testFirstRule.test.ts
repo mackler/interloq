@@ -114,7 +114,7 @@ test("issue #228: an outcome and an ExecutionEnded recorded before the field dec
 // ---- S3: the code review's criterion and a step's record -------------------------------------------------------------
 
 const workOf = (testFirst: ReadonlyArray<S.StepTestFirst>) => ({ outcome: { status: "finished" as const, summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst }, plan: "p" });
-const stepPart = (id: string, testFirst: ReadonlyArray<S.StepTestFirst> = []) => ({ _tag: "Step" as const, id, label: "l", text: "t", record: testFirst.length === 0 ? null : { phase: 1, testFirst } });
+const stepPart = (id: string, testFirst: ReadonlyArray<S.StepTestFirst> = []): prompts.ReviewPart => ({ _tag: "Stage", number: 1, title: "t", steps: [{ id, label: "l", text: "t", record: testFirst.length === 0 ? null : { phase: 1, testFirst } }] });
 
 test("issue #228: a step's part of the code review carries the criterion and that step's record alone, in its first round", () => {
   const other: S.StepTestFirst = { step: "S2", tests: [{ test: "test/other.test.ts", observed: "OTHER-FAILURE" }], refactor: "OTHER-REFACTOR" };

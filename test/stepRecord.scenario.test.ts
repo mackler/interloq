@@ -1,4 +1,4 @@
-// Issue #281: a later code review gives each step's part the test-first record of the execution phase that did it, so a
+// Issue #281: a later code review gives each step the test-first record of the execution phase that did it, so a
 // step done in execution phase 1 is reviewed in code review 2 against phase 1's record, and no part judges checks.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -23,8 +23,9 @@ test("code review 2's part of a step done in execution phase 1 carries phase 1's
   });
   assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring))), 0);
   const review2 = probe.reviewer.partPrompts.filter((p) => p.includes("work-review-2/"));
-  const s1 = review2.find((p) => p.includes("one completed step, S1 "));
-  const s2 = review2.find((p) => p.includes("one completed step, S2 "));
+  // Issue #282: S1 and S2 are both in stage 1, so one part carries both steps' records.
+  const s1 = review2.find((p) => p.startsWith("Interloq review part: stage-1."));
+  const s2 = s1;
   assert.ok(s1 !== undefined && s2 !== undefined, review2.map((p) => p.slice(0, 80)).join("\n"));
   assert.ok(s1.includes("The tests execution phase 1 reported as first failing for step S1") && s1.includes("PHASE-ONE-FAILURE"), s1.slice(-800));
   assert.ok(s2.includes("The tests execution phase 2 reported as first failing for step S2") && s2.includes("PHASE-TWO-FAILURE"));

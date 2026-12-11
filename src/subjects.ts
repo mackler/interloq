@@ -412,6 +412,20 @@ const sinceOf = (since: ReviewedTree | null): prompts.SinceReview => (since === 
  * is written; null for code review 1 or where none is left. Each cycle is one Codex request over the whole work and one
  * per step recorded done in plan.json, in plan order.
  */
+const WHOLE_PART: prompts.ReviewPart = { _tag: "Whole" };
+/**
+ * Issue #282 (the developer's decision of 11 Dec 2026): a code review's parts, the whole work first and then one part per
+ * stage with a step recorded done, in plan order, each such step with its record (issue #281); a plan with no step done
+ * gives the whole work alone.
+ */
+export const stagePartsOf = (plan: S.RecordedPlan, recordOf: (step: string) => prompts.StepRecord | null): readonly prompts.ReviewPart[] => [
+  WHOLE_PART,
+  ...plan.stages.flatMap((stage): prompts.ReviewPart[] => {
+    const [first, ...rest] = stage.steps.filter((st) => st.status === "done").map((st): prompts.StageStep => ({ id: st.id, label: st.label, text: st.text, record: recordOf(st.id) }));
+    return first === undefined ? [] : [{ _tag: "Stage", number: stage.number, title: stage.title, steps: [first, ...rest] }];
+  }),
+];
+
 export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null): Subject<S.WorkResponse, PlanWrite> {
   const id = { work: phase };
   const promptOf = (part: prompts.ReviewPart) => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, thread, part, sinceOf(since));
@@ -493,7 +507,6 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     // step is still reviewed by the whole-work request.
     reviewParts: Effect.gen(function* () {
       const plan = yield* (yield* Store).loadPlan();
-      const done = Option.match(plan, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.filter((st) => st.status === "done")) });
       // Issue #281: each step's test-first record from the latest execution phase whose report has an entry for it.
       const reports: (readonly S.StepTestFirst[] | null)[] = [];
       for (let j = phase; j >= 1; j--) reports.push(yield* (yield* Store).loadExecution(j).pipe(Effect.map((outcome) => outcome.testFirst), Effect.orElseSucceed(() => null)));
@@ -501,8 +514,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
         const at = reports.findIndex((entries) => entries !== null && entries.some((r) => r.step === step));
         return at < 0 ? null : { phase: phase - at, testFirst: (reports[at] ?? []).filter((r) => r.step === step) };
       };
-      const parts: readonly prompts.ReviewPart[] = [{ _tag: "Whole" }, ...done.map((st): prompts.ReviewPart => ({ _tag: "Step", id: st.id, label: st.label, text: st.text, record: recordOf(st.id) }))];
-      return parts.map((part) => ({ part, prompt: promptOf(part) }));
+      return Option.match(plan, { onNone: () => [WHOLE_PART], onSome: (p) => stagePartsOf(p, recordOf) }).map((part) => ({ part, prompt: promptOf(part) }));
     }),
     prepare: Effect.gen(function* () {
       const store = yield* Store;

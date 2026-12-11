@@ -13,7 +13,7 @@ test("the line names the heading, the thread, the trimmed message, the round and
   assert.ok(whole.includes(`(${MESSAGE})`), whole);
   assert.ok(whole.includes("round 2 starts a new Codex thread"), whole);
   assert.ok(threadResumeFailedLine("Code review", 2, "t", MESSAGE, { _tag: "Whole" }).startsWith("Code review (the whole work): "));
-  assert.ok(threadResumeFailedLine("Code review", 2, "t", MESSAGE, { _tag: "Step", id: "S1", label: "l", text: "x", record: null }).startsWith("Code review (step S1): "));
+  assert.ok(threadResumeFailedLine("Code review", 2, "t", MESSAGE, { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "l", text: "x", record: null }] }).startsWith("Code review (stage 1): "));
 });
 
 test("property: the line contains the thread id and the message trimmed", () => {

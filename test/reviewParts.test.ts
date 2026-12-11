@@ -15,7 +15,10 @@ import { issue, TEST_ROOT, workExecution } from "./helpers.ts";
 const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
 // Issue #281: a step's part carries the test-first record of the phase that did it, here phase 1 for a code review 2.
 const RECORD: prompts.StepRecord = { phase: 1, testFirst: [{ step: "S1", tests: [{ test: "test/x.test.ts", observed: "an assertion: 1 !== 2" }], refactor: "nothing needed it" }] };
-const step = (id: string, text = `the text of ${id}`, record: prompts.StepRecord | null = RECORD): prompts.ReviewPart => ({ _tag: "Step", id, label: `label of ${id}`, text, record });
+const stepOf = (id: string, text = `the text of ${id}`, record: prompts.StepRecord | null = RECORD): prompts.StageStep => ({ id, label: `label of ${id}`, text, record });
+// Issue #282: a code review's part is a stage of the plan with its steps recorded done.
+const stage = (number: number, ...steps: [prompts.StageStep, ...prompts.StageStep[]]): prompts.ReviewPart => ({ _tag: "Stage", number, title: `title of stage ${number}`, steps });
+const step = (id: string, text = `the text of ${id}`, record: prompts.StepRecord | null = RECORD): prompts.ReviewPart => stage(1, stepOf(id, text, record));
 const prompt = (part: prompts.ReviewPart, round = 1, thread: "continued" | "new" = "continued", since: prompts.SinceReview = null): string =>
   prompts.workReviewPrompt(TEST_ROOT, 2, round, false, thread, part, since);
 /** The sentence of the removed check criterion (issue #281), as it stood before. */
@@ -33,7 +36,7 @@ test("S2: every part's prompt opens with its marker and states its own id form, 
 
 test("S2: the whole work's id form is the code review's form before issue #252", () => {
   assert.equal(prompts.idForm("W2", 3, WHOLE), "W2-R3-");
-  assert.equal(prompts.idForm("W2", 3, step("S4")), "W2-R3-S4-");
+  assert.equal(prompts.idForm("W2", 3, stage(4, stepOf("S9"))), "W2-R3-4-");
 });
 
 test("issue #281: a step's part carries its text, its record named by its phase, the named-tests and lifecycle checks, and no checks", () => {
@@ -48,6 +51,23 @@ test("issue #281: a step's part carries its text, its record named by its phase,
     assert.ok(text.includes(prompts.completenessDemand("work")));
     assert.ok(!text.includes(CHECK_CRITERION));
     assert.ok(!text.includes("The check commands execution phase"));
+  }
+});
+
+test("issue #282: a stage's part names its number and title and each of its steps with its text and record, and asks each criterion of each step", () => {
+  const other: prompts.StepRecord = { phase: 2, testFirst: [{ step: "S2", tests: [{ test: "test/y.test.ts", observed: "SECOND-FAILURE" }], refactor: "r" }] };
+  const part = stage(3, stepOf("S1", "TEXT-ONE"), stepOf("S2", "TEXT-TWO", other), stepOf("S3", "TEXT-THREE", null));
+  for (const [round, thread] of [[1, "continued"], [3, "new"]] as const) {
+    const text = prompt(part, round, thread);
+    assert.ok(text.startsWith("Interloq review part: stage-3."), text.slice(0, 80));
+    assert.ok(text.includes("stage 3 (title of stage 3)"));
+    for (const t of ["TEXT-ONE", "TEXT-TWO", "TEXT-THREE"]) assert.ok(text.includes(t), t);
+    assert.ok(text.includes("The tests execution phase 1 reported as first failing for step S1"));
+    assert.ok(text.includes("The tests execution phase 2 reported as first failing for step S2") && text.includes("SECOND-FAILURE"));
+    assert.ok(text.includes("No execution phase reported a test-first record for step S3."));
+    assert.ok(text.includes(prompts.STAGE_STEPS_SENTENCE));
+    assert.ok(text.includes(prompts.TEST_FIRST_WORK_CRITERION) && text.includes(prompts.NAMED_TESTS_CHECK));
+    assert.ok(text.includes(`${prompts.idForm("W2", round, part)}1`));
   }
 });
 
@@ -86,8 +106,8 @@ const review = (...ids: string[]): Review => ({ issues: ids.map((id) => issue(id
 test("S2: partCollisionValidation passes ids no earlier part raised, and refuses a shared one with its repair prompt", () => {
   const form = prompts.idForm("W2", 1, step("S1"));
   const validation = partCollisionValidation(new Set(["W2-R1-1"]), form);
-  assert.ok(Result.isSuccess(validation(review("W2-R1-S1-1"))));
-  const failed = validation(review("W2-R1-1", "W2-R1-S1-1"));
+  assert.ok(Result.isSuccess(validation(review("W2-R1-1-1"))));
+  const failed = validation(review("W2-R1-1", "W2-R1-1-1"));
   assert.ok(Result.isFailure(failed));
   if (Result.isFailure(failed)) {
     assert.equal(failed.failure.error._tag, "RoundInvalid");
@@ -97,25 +117,24 @@ test("S2: partCollisionValidation passes ids no earlier part raised, and refuses
   }
 });
 
-test("S2 (property): distinct step ids have distinct part keys, each of safe characters", () => {
+test("issue #282 (property): distinct stage numbers have distinct part keys of the form stage-<n>, none the whole's", () => {
   fc.assert(
-    fc.property(fc.string(), fc.string(), (a, b) => {
+    fc.property(fc.integer({ min: 1, max: 10_000 }), fc.integer({ min: 1, max: 10_000 }), (a, b) => {
       fc.pre(a !== b);
-      const ka = prompts.reviewPartKey(step(a));
-      const kb = prompts.reviewPartKey(step(b));
-      return ka !== kb && /^[A-Za-z0-9_-]+$/.test(ka) && /^[A-Za-z0-9_-]+$/.test(kb) && ka !== prompts.reviewPartKey(WHOLE);
+      const ka = prompts.reviewPartKey(stage(a, stepOf("S1")));
+      const kb = prompts.reviewPartKey(stage(b, stepOf("S1")));
+      return ka !== kb && /^stage-[0-9]+$/.test(ka) && /^stage-[0-9]+$/.test(kb) && ka !== prompts.reviewPartKey(WHOLE);
     }),
     { numRuns: 500 },
   );
-  assert.equal(prompts.reviewPartKey(step("a/b")), "step-a_2f_b");
-  assert.equal(prompts.reviewPartKey(step("a_b")), "step-a_5f_b");
+  assert.equal(prompts.reviewPartKey(stage(12, stepOf("S1"))), "stage-12");
 });
 
-test("S2 (property): a step's id form never equals a generated self-correction id's prefix", () => {
+test("issue #282 (property): a stage's id form never equals a generated self-correction id's prefix, nor the whole's form", () => {
   fc.assert(
-    fc.property(fc.integer({ min: 1, max: 99 }), fc.integer({ min: 1, max: 99 }), fc.stringMatching(/^[A-Za-z0-9]{1,6}$/), (phase, round, id) => {
-      const form = prompts.idForm(`W${phase}`, round, step(id));
-      return !form.startsWith(`W${phase}-S`);
+    fc.property(fc.integer({ min: 1, max: 99 }), fc.integer({ min: 1, max: 99 }), fc.integer({ min: 1, max: 99 }), (phase, round, n) => {
+      const form = prompts.idForm(`W${phase}`, round, stage(n, stepOf("S1")));
+      return !form.startsWith(`W${phase}-S`) && form !== prompts.idForm(`W${phase}`, round, WHOLE);
     }),
     { numRuns: 300 },
   );
@@ -126,7 +145,7 @@ const scopedIssue = (id: string, scope: S.CorrectionScope): S.WorkIssue => ({ ..
 
 test("issue #267: merging a logged id stated records by one part and work by another gives work", () => {
   const merged = mergePartReviews(new Set(["A"]), [
-    { key: "step-S1", review: { issues: [scopedIssue("A", "records")] } },
+    { key: "stage-1", review: { issues: [scopedIssue("A", "records")] } },
     { key: "whole", review: { issues: [scopedIssue("A", "work")] } },
   ]);
   assert.deepEqual(merged.issues.map((i) => [i.id, i[S.CORRECTION_SCOPE_FIELD]]), [["A", "work"]]);
@@ -146,7 +165,7 @@ test("issue #267 (property): the merged scope of a logged id is records iff ever
 // Issue #269: a logged id raised by several parts keeps their common kind, and is work where they differ.
 test("issue #269: two parts stating check merge to check; check and trivial merge to work", () => {
   const merge = (a: S.CorrectionScope, b: S.CorrectionScope) =>
-    mergePartReviews(new Set(["A"]), [{ key: "step-S1", review: { issues: [scopedIssue("A", a)] } }, { key: "whole", review: { issues: [scopedIssue("A", b)] } }]).issues[0]![S.CORRECTION_SCOPE_FIELD];
+    mergePartReviews(new Set(["A"]), [{ key: "stage-1", review: { issues: [scopedIssue("A", a)] } }, { key: "whole", review: { issues: [scopedIssue("A", b)] } }]).issues[0]![S.CORRECTION_SCOPE_FIELD];
   assert.equal(merge("check", "check"), "check");
   assert.equal(merge("trivial", "trivial"), "trivial");
   assert.equal(merge("check", "trivial"), "work");

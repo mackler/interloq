@@ -62,7 +62,7 @@ test("(2) a code review of two parts: the declined part and every part of the ne
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: { ...noQuestions, plan: twoSteps } }, { output: respond([["W1-R1-1", "accepted"]]) }, { output: { ...noQuestions, plan: twoSteps } }],
     reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [declined] },
+    partReviews: { "stage-1": [declined] },
     fallbackReviews: [{ issues: [] }, { issues: [] }, { issues: [] }],
     execs: [finished, finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, { reports: [] }],
@@ -125,7 +125,7 @@ test("(6) a repair turn of a Codex reply stays on Codex in a cycle where another
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: { ...noQuestions, plan: oneStep } }],
     reviews: [{ issues: [] }, { issues: [], raw: "not json" }, { issues: [] }],
-    partReviews: { "step-S1": [declined] },
+    partReviews: { "stage-1": [declined] },
     fallbackReviews: [{ issues: [] }],
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],

@@ -57,9 +57,9 @@ test("(b) a code review's step part whose thread cannot be resumed gets a new th
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     store,
-    steps: [{ output: { ...noQuestions, plan: oneStep } }, { output: respond([["W1-R1-S1-1", "accepted"]]) }, { output: { ...noQuestions, plan: oneStep } }],
+    steps: [{ output: { ...noQuestions, plan: oneStep } }, { output: respond([["W1-R1-1-1", "accepted"]]) }, { output: { ...noQuestions, plan: oneStep } }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    partReviews: { "step-S1": [{ issues: [{ ...issue("W1-R1-S1-1"), location: "S1" }] }, { issues: [], failure: HALT }, { issues: [] }] },
+    partReviews: { "stage-1": [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: HALT }, { issues: [] }] },
     execs: [finished, finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}],
   });
@@ -67,13 +67,13 @@ test("(b) a code review's step part whose thread cannot be resumed gets a new th
   // Issue #261's suite run 1: a wrong exit code reports the run's conversation and last lines, so a halt names its record.
   const tail = fs.existsSync(path.join(probe.dir, "conversation.md")) ? conversation(probe.dir).slice(-3000) : "(no conversation.md)";
   assert.equal(code, 0, `the run ended ${code}\n--- conversation.md (tail) ---\n${tail}\n--- said (last 5) ---\n${probe.ui.said.slice(-5).join("\n")}`);
-  const step = { _tag: "Step", id: "S1", label: "", text: "", record: null } as const;
+  const step = { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "", text: "", record: null }] } as const;
   const repeated = probe.reviewer.partPrompts[2]!;
   assert.ok(repeated.startsWith(reviewPartLine(step)), repeated.slice(0, 300));
   assert.ok(repeated.includes(newThreadSentence(captured.root!, "work-review-log.json", 2)), repeated.slice(0, 400));
   const text = conversation(probe.dir);
   const said = probe.ui.said.find((l) => l.includes("could not resume thread"));
-  assert.ok(said !== undefined && said.includes(" (step S1): ") && said.includes("scripted-thread-"), said);
+  assert.ok(said !== undefined && said.includes(" (stage 1): ") && said.includes("scripted-thread-"), said);
   assert.ok(text.includes(said!));
   assert.deepEqual(probe.ui.asked, []);
 });
