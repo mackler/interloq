@@ -494,7 +494,14 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     reviewParts: Effect.gen(function* () {
       const plan = yield* (yield* Store).loadPlan();
       const done = Option.match(plan, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.filter((st) => st.status === "done")) });
-      const parts: readonly prompts.ReviewPart[] = [{ _tag: "Whole" }, ...done.map((st): prompts.ReviewPart => ({ _tag: "Step", id: st.id, label: st.label, text: st.text, record: null }))];
+      // Issue #281: each step's test-first record from the latest execution phase whose report has an entry for it.
+      const reports: (readonly S.StepTestFirst[] | null)[] = [];
+      for (let j = phase; j >= 1; j--) reports.push(yield* (yield* Store).loadExecution(j).pipe(Effect.map((outcome) => outcome.testFirst), Effect.orElseSucceed(() => null)));
+      const recordOf = (step: string): prompts.StepRecord | null => {
+        const at = reports.findIndex((entries) => entries !== null && entries.some((r) => r.step === step));
+        return at < 0 ? null : { phase: phase - at, testFirst: (reports[at] ?? []).filter((r) => r.step === step) };
+      };
+      const parts: readonly prompts.ReviewPart[] = [{ _tag: "Whole" }, ...done.map((st): prompts.ReviewPart => ({ _tag: "Step", id: st.id, label: st.label, text: st.text, record: recordOf(st.id) }))];
       return parts.map((part) => ({ part, prompt: promptOf(part) }));
     }),
     prepare: Effect.gen(function* () {

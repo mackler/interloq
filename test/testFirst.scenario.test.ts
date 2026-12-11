@@ -55,6 +55,6 @@ test("issue #228: a code review raises a completed step whose report shows no ob
   const first = probe.reviewer.partPrompts[0]!;
   assert.ok(prompts.TEST_FIRST_WORK_CRITERION.length > 0);
   assert.ok(first.includes(prompts.TEST_FIRST_WORK_CRITERION), "the step's first part prompt");
-  assert.ok(first.includes(prompts.NO_TEST_FIRST_REPORTED));
+  assert.ok(first.includes("No execution phase reported a test-first record for step S1."), "issue #281: the step has no record in any phase");
   assert.equal(probe.ui.notified.filter((e) => e._tag === "PhaseBegan" && e.phase.kind === "planning").length, 2);
 });
