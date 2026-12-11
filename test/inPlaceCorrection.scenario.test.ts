@@ -456,7 +456,7 @@ test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input 
   ref.project = probe.project;
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   const conversation = read(probe.dir, "conversation.md");
-  for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "", text: "" } as const])
+  for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "", text: "", record: null } as const])
     assert.ok(conversation.includes(prompts.threadRestartLine("Work review 1", 3, 2000, 1000, part)), conversation.slice(-3000));
   const count = (text: string): number => text.split(prompts.MADE_IN_PLACE_RERAISE).length - 1;
   const cycles = codeReviewPrompts(probe);

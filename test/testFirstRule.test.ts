@@ -114,21 +114,22 @@ test("issue #228: an outcome and an ExecutionEnded recorded before the field dec
 // ---- S3: the code review's criterion and a step's record -------------------------------------------------------------
 
 const workOf = (testFirst: ReadonlyArray<S.StepTestFirst>) => ({ outcome: { status: "finished" as const, summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst }, plan: "p" });
-const stepPart = (id: string) => ({ _tag: "Step" as const, id, label: "l", text: "t" });
+const stepPart = (id: string, testFirst: ReadonlyArray<S.StepTestFirst> = []) => ({ _tag: "Step" as const, id, label: "l", text: "t", record: testFirst.length === 0 ? null : { phase: 1, testFirst } });
 
 test("issue #228: a step's part of the code review carries the criterion and that step's record alone, in its first round", () => {
   const other: S.StepTestFirst = { step: "S2", tests: [{ test: "test/other.test.ts", observed: "OTHER-FAILURE" }], refactor: "OTHER-REFACTOR" };
   const work = workOf([record, other]);
   assert.ok(prompts.TEST_FIRST_WORK_CRITERION.length > 0 && prompts.NO_TEST_FIRST_REPORTED.length > 0);
-  const first = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", stepPart("S1"), null);
+  const first = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, "continued", stepPart("S1", [record]), null);
   assert.ok(first.includes(prompts.TEST_FIRST_WORK_CRITERION));
   assert.ok(first.includes(prompts.testFirstText(work.outcome, "S1")) && first.includes(record.tests[0]!.observed));
+  assert.ok(first.includes("execution phase 1 reported as first failing for step S1"));
   assert.ok(!first.includes("OTHER-FAILURE") && !first.includes("OTHER-REFACTOR"), "another step's record");
-  const whole = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", { _tag: "Whole" }, null);
+  const whole = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, "continued", { _tag: "Whole" }, null);
   assert.ok(!whole.includes(prompts.TEST_FIRST_WORK_CRITERION));
-  assert.ok(!prompts.workReviewPrompt(TEST_ROOT, 1, 2, false, work, "continued", stepPart("S1"), null).includes(prompts.TEST_FIRST_WORK_CRITERION), "a later round in the thread");
-  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 3, false, work, "new", stepPart("S1"), null).includes(prompts.TEST_FIRST_WORK_CRITERION), "a new thread's first round");
-  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", stepPart("S3"), null).includes(prompts.NO_TEST_FIRST_REPORTED));
+  assert.ok(!prompts.workReviewPrompt(TEST_ROOT, 1, 2, false, "continued", stepPart("S1"), null).includes(prompts.TEST_FIRST_WORK_CRITERION), "a later round in the thread");
+  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 3, false, "new", stepPart("S1"), null).includes(prompts.TEST_FIRST_WORK_CRITERION), "a new thread's first round");
+  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, "continued", stepPart("S3"), null).includes("No execution phase reported a test-first record for step S3."));
 });
 
 test("issue #228: the writer and both reviewers judge by the same sentences", () => {

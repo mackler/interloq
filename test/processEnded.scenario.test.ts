@@ -56,9 +56,9 @@ test("a continued phase whose process then ended gives the work review the check
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, { reports: [["S2", "started"]] }, {}],
   });
   assert.equal(await runTask(layer), 2);
-  const workReview = probe.reviewer.prompts[1];
-  assert.ok(workReview.includes("- S1: `npm run test:unit`"), "the work review was not given the earlier call's check");
-  assert.ok(!workReview.includes("30 seconds"), "the work review was shown a check's seconds");
-  assert.ok(!workReview.includes("none reported"));
+  // Issue #281: the code review shows no checks; the earlier call's check is kept in the execution's recorded report.
+  const recorded = JSON.parse(fs.readFileSync(path.join(probe.dir, "execution-1", "result.json"), "utf8")) as { checks?: unknown[]; outcome?: { checks: unknown[] } };
+  assert.deepEqual((recorded.outcome?.checks ?? recorded.checks ?? []).map((c) => (c as { command: string }).command), ["npm run test:unit"]);
+  assert.ok(!probe.reviewer.prompts[1]!.includes("`npm run test:unit`"), "the code review was shown a check");
   assert.equal(probe.ui.notified.filter((e) => e._tag === "PhaseBegan" && e.phase.kind === "planning").length, 2);
 });

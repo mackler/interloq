@@ -52,17 +52,15 @@ test("the execution prompt asks for the report's checks by the schema's field na
   for (const field of checkFields) assert.ok(prompts.REPORT_CHECKS_SENTENCE.includes(`'${field}'`), field);
 });
 
-test("the work review's first round shows each step's reported checks without their seconds (issue #245)", () => {
+test("the reported checks render by step without their seconds, for the records amendment's report (issue #245; issue #281)", () => {
   const work = { outcome: outcome([{ step: "S1", command: "npm run test:unit", seconds: 90, selection: false, counts: null }, { step: "S2", command: "npm run test:web", seconds: 20, selection: false, counts: null }, { step: "S1", command: "npm run test:unit", seconds: 90, selection: false, counts: null }]), plan: "the plan" };
-  const review = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", { _tag: "Whole" }, null);
-  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", { _tag: "Step", id: "S1", label: "l", text: "t" }, null).includes(prompts.WORK_CHECK_CRITERION), "issue #252: a step's part carries the criterion");
-  assert.ok(review.includes("- S1: `npm run test:unit`, `npm run test:unit`"), review.slice(-600));
-  assert.ok(review.includes("- S2: `npm run test:web`"));
-  const shown = review.slice(review.indexOf("per step:"));
+  const shown = prompts.reportedChecksText(work);
+  assert.ok(shown.includes("- S1: `npm run test:unit`, `npm run test:unit`"), shown);
+  assert.ok(shown.includes("- S2: `npm run test:web`"));
   assert.ok(!/seconds/u.test(shown), shown);
-  const none = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, { outcome: outcome([]), plan: "p" }, "continued", { _tag: "Whole" }, null);
-  assert.match(none, /none reported/u);
-  assert.ok(!prompts.workReviewPrompt(TEST_ROOT, 1, 2, false, work, "continued", { _tag: "Step", id: "S1", label: "l", text: "t" }, null).includes(prompts.WORK_CHECK_CRITERION), "a later round repeats nothing");
+  assert.match(prompts.reportedChecksText({ outcome: outcome([]), plan: "p" }), /none reported/u);
+  // Issue #281: the code review shows no checks.
+  assert.ok(!prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, "continued", { _tag: "Whole" }, null).includes("npm run test:unit"));
 });
 
 test("checksByStep groups by step in first-seen order, without seconds", () => {
@@ -111,8 +109,8 @@ test("the report's counts are kept, and a negative count becomes null on the rep
   assert.deepEqual(interpretExecution(complete, { question: "q?", input: "a" }).checks, [{ ...negative, counts: null }]);
 });
 
-test("the work review shows a check's counts and selection, and nothing of counts it does not have", () => {
-  const review = prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, { outcome: outcome([counted, build]), plan: "p" }, "continued", { _tag: "Whole" }, null);
+test("the reported checks show a check's counts and selection, and nothing of counts it does not have (issue #281: the records amendment's report)", () => {
+  const review = prompts.reportedChecksText({ outcome: outcome([counted, build]), plan: "p" });
   assert.ok(review.includes("`node --test test/a.test.ts` (40 passed, 0 failed, 1 skipped; a selection)"), review.slice(-600));
   assert.ok(review.includes("`npm run build`") && !review.includes("`npm run build` ("), "a check with no counts and no selection shows its command alone");
 });

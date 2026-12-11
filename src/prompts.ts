@@ -8,7 +8,7 @@ import type { AbandonLabel, ChainEndReason, ChainEntry, ChainState, ParkNote, Sk
 import type { ChainSource } from "./chainQueue.ts";
 import type { ParkedEnding } from "./runEnding.ts";
 import type { CompletedWork, Ending, ItemReturn } from "./ending.ts";
-import { CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, CorrectionScope, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type InPlaceCorrectionFile, type InPlaceOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
+import { type StepTestFirst, CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, CorrectionScope, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type InPlaceCorrectionFile, type InPlaceOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
 import type { ShownBlock } from "./pieces.ts";
 import type { ClarificationStage } from "./uiEvents.ts";
 import type { AttachedKind, PassNoun, PauseOrigin, QuestionOrigin } from "./question.ts";
@@ -94,7 +94,12 @@ Read both files again and review ${runDir(root)}/${file} again under the same ru
  * Issue #252 (requirements Q2): a part of a code review's cycle, one Codex request each: the whole work, or one step
  * recorded done.
  */
-export type ReviewPart = Readonly<{ _tag: "Whole" }> | Readonly<{ _tag: "Step"; id: string; label: string; text: string }>;
+/**
+ * Issue #281: a step's test-first entries, from the latest execution phase whose report has an entry for that step, and
+ * that phase's number, which the step's part of a code review is given in place of the checks it reported.
+ */
+export type StepRecord = Readonly<{ phase: number; testFirst: readonly StepTestFirst[] }>;
+export type ReviewPart = Readonly<{ _tag: "Whole" }> | Readonly<{ _tag: "Step"; id: string; label: string; text: string; record: StepRecord | null }>;
 const WHOLE_PART: ReviewPart = { _tag: "Whole" };
 /** Issue #252: the earlier code review whose last-read tree work-review-<k>/since-previous.diff starts from, or none. */
 export type SinceReview = Readonly<{ review: number }> | null;
@@ -2134,16 +2139,6 @@ export function cycleInvalidText(parts: readonly string[]): string {
 export type WorkReviewEnd = "converged" | Readonly<{ revisedInRound: number; made: readonly MadeInPlace[]; pending: readonly PendingCorrection[] }>;
 
 /**
- * Issue #162 (requirements Q4, P1-R1-1) and issue #245 (the developer's instruction of 3 Nov 2026): the work review's
- * criterion on a step's reported checks raises a step only where its checks bear on the work, for each check its text
- * names or its own selection rule selects that did not run, with the step's id as the issue's location. A time already
- * spent, which no answer can change, is not raised: the two-minute limit has its effect in the plan review
- * (`STEP_CHECK_REVIEW_CRITERION`), and tests its change does not touch or commands besides its named ones bear only on
- * time.
- */
-export const NAMED_CHECK_NOT_RUN = "Raise an issue for a step with status 'done' for each check command its text in the plan names, or that a selection rule written in its text selects (for example \"every script test that names a changed file\"), that its reported checks do not include: the part of its change that check covers may not have been verified. A step that ran other commands besides its named ones is not an issue for that.";
-export const WORK_CHECK_CRITERION = `${NAMED_CHECK_NOT_RUN} For an issue under this criterion, put the step's id, not a file path, in the location field.`;
-/**
  * The checks an execution phase reported, per step, each command with its counts where it gave them (issue #39) and
  * whether it ran a selection. Issue #245: the seconds are recorded in `execution-<k>/result.json` and shown to no agent
  * of the work review.
@@ -2161,9 +2156,6 @@ export const reportedChecksText = (execution: WorkExecution): string => {
   const groups = checksByStep(execution.outcome.checks);
   return groups.length === 0 ? "none reported" : groups.map((group) => `- ${group.step}: ${group.commands.map(shownCheck).join(", ")}`).join("\n");
 };
-/** Issue #252: the checks one step reported, as `reportedChecksText` shows them. */
-const stepChecksText = (execution: WorkExecution, step: string): string =>
-  reportedChecksText({ ...execution, outcome: { ...execution.outcome, checks: execution.outcome.checks.filter((c) => c.step === step) } });
 /**
  * Issue #252: where a defect is found in one stage of a thing's lifecycle, the same lifecycle across every path that
  * shares it, reported together and revised as a whole.
@@ -2177,13 +2169,17 @@ export const TEST_FIRST_WORK_CRITERION = `Where this step is a code step, raise 
 /** Issue #228: a step's record where its execution phase reported none. */
 export const NO_TEST_FIRST_REPORTED = "none reported";
 /** Issue #228: the test-first records one step reported, across its phase's calls, as a Markdown list. */
-export const testFirstText = (outcome: ExecOutcome, step: string): string => {
-  const own = outcome.testFirst.filter((r) => r.step === step);
-  if (own.length === 0) return NO_TEST_FIRST_REPORTED;
-  return own
-    .map((r) => [...r.tests.map((t) => `- ${codeSpan(t.test)} first failed: ${t.observed}`), `- refactor: ${r.refactor}`].join("\n"))
-    .join("\n");
-};
+export const testFirstText = (outcome: ExecOutcome, step: string): string => testFirstLines(outcome.testFirst.filter((r) => r.step === step));
+/** Issue #281: test-first entries as a Markdown list, or NO_TEST_FIRST_REPORTED for none. */
+export const testFirstLines = (entries: readonly StepTestFirst[]): string =>
+  entries.length === 0
+    ? NO_TEST_FIRST_REPORTED
+    : entries.map((r) => [...r.tests.map((t) => `- ${codeSpan(t.test)} first failed: ${t.observed}`), `- refactor: ${r.refactor}`].join("\n")).join("\n");
+/** Issue #281: a step's part's record, named by the phase that reported it, or that no phase reported one. */
+export const stepRecordText = (part: Extract<ReviewPart, { _tag: "Step" }>): string =>
+  part.record === null
+    ? `No execution phase reported a test-first record for step ${part.id}.`
+    : `The tests execution phase ${part.record.phase} reported as first failing for step ${part.id}, and its refactor:\n${testFirstLines(part.record.testFirst)}`;
 /** Issue #252: a step's named tests and scenarios checked in one review. */
 export const NAMED_TESTS_CHECK = "Check every test and scenario the step's text names, and raise an issue for each named one that was not written, with the step's id in the location field.";
 /**
@@ -2195,7 +2191,7 @@ export const sincePreviousText = (root: RunRoot, phase: number, since: SinceRevi
     ? ""
     : `${runDir(root)}/${pathOf({ kind: "changesSince", phase })} is the change from the state of the project code review ${since.review} last read to the current project. Check the code those changes touched for defects they introduced, as well as the whole for anything missed.`;
 /** `part` and `since` (issue #252): the part of the cycle this request reviews, and the earlier code review whose change since is given. */
-export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, execution: WorkExecution, thread: ReviewThread, part: ReviewPart, since: SinceReview): string {
+export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, thread: ReviewThread, part: ReviewPart, since: SinceReview): string {
   const prefix = `W${phase}`;
   const log = pathOf({ kind: "log", subject: { work: phase } });
   const changes = pathOf({ kind: "changes", phase });
@@ -2203,10 +2199,10 @@ export function workReviewPrompt(root: RunRoot, phase: number, round: number, wi
 ${laterRound(root, changes, log, prefix, round, part)}
 ${laterCycleCompleteness("work")}`;
   // S22: a later round in a new thread gets the first round's instructions, so it is told here that a correction made in place may be raised again.
-  const first = () => `${workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, execution, part, since)}${round > 1 && thread === "new" ? `\n${MADE_IN_PLACE_RERAISE}` : ""}`;
+  const first = () => `${workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, part, since)}${round > 1 && thread === "new" ? `\n${MADE_IN_PLACE_RERAISE}` : ""}`;
   return `${reviewPartLine(part)}\n${byThread(round, thread, log, root, later, first)}`;
 }
-function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix: string; log: string; changes: string }>, round: number, withRequirements: boolean, execution: WorkExecution, part: ReviewPart, since: SinceReview): string {
+function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix: string; log: string; changes: string }>, round: number, withRequirements: boolean, part: ReviewPart, since: SinceReview): string {
   const { phase, prefix, log, changes } = names;
   const requirements = withRequirements
     ? `${runDir(root)}/requirements.md contains the user's confirmed answers and decisions. Raise an issue when the work contradicts it or omits something it requires of a completed step.\n`
@@ -2222,11 +2218,9 @@ ${logRules(root, log, prefix, round, part)}`;
 Review the work against the plan in ${runDir(root)}/plan.json. ${planStatuses(root)} Steps with status 'done' are implemented; review their work against the plan. Missing work of a step with another status is not an issue.
 ${requirements}`;
   if (part._tag === "Whole") {
-    return `${opening}Each step with status 'done' is reviewed by a request of its own, in which its own checks are judged. This request reviews every change that no completed step accounts for, and the defects that span steps.
+    return `${opening}Each step with status 'done' is reviewed by a request of its own. This request reviews every change that no completed step accounts for, and the defects that span steps.
 Raise an issue for work that does not implement a completed step, contradicts the plan or the requirements, or introduces a defect.
 Put the file path, with a line number where it helps, in the location field.
-The check commands execution phase ${phase} reported, per step:
-${reportedChecksText(execution)}
 ${shared}`;
   }
   return `${opening}This request reviews one completed step, ${part.id} (${part.label}). Its text in the plan:
@@ -2234,12 +2228,8 @@ ${part.text}
 Review every hunk of ${runDir(root)}/${changes} that implements or touches this step against its text, ${runDir(root)}/plan.json and the requirements, opening any file you need and following a defect into other code that shares its lifecycle.
 Raise an issue for work that does not implement this step, contradicts the plan or the requirements, or introduces a defect.
 Put the file path, with a line number where it helps, in the location field, except where a criterion below says to put the step's id.
-${WORK_CHECK_CRITERION}
 ${NAMED_TESTS_CHECK}
-The check commands execution phase ${phase} reported for step ${part.id}:
-${stepChecksText(execution, part.id)}
-The tests execution phase ${phase} reported as first failing for step ${part.id}, and its refactor:
-${testFirstText(execution.outcome, part.id)}
+${stepRecordText(part)}
 ${TEST_FIRST_WORK_CRITERION}
 ${shared}`;
 }
@@ -2308,8 +2298,6 @@ The report of execution phase ${phase}:
 Status: ${execution.outcome.status}
 Summary: ${execution.outcome.summary || "none"}
 Remaining work: ${execution.outcome.remainingWork || "not reported"}${execution.outcome.question === "" ? "" : `\nQuestion at the stop: ${execution.outcome.question}`}
-Check commands run, per step:
-${reportedChecksText(execution)}
 
 The plan as execution phase ${phase} ended (${runDir(root)}/plan.md):
 ${execution.plan}`;

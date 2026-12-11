@@ -67,7 +67,7 @@ test("(b) a code review's step part whose thread cannot be resumed gets a new th
   // Issue #261's suite run 1: a wrong exit code reports the run's conversation and last lines, so a halt names its record.
   const tail = fs.existsSync(path.join(probe.dir, "conversation.md")) ? conversation(probe.dir).slice(-3000) : "(no conversation.md)";
   assert.equal(code, 0, `the run ended ${code}\n--- conversation.md (tail) ---\n${tail}\n--- said (last 5) ---\n${probe.ui.said.slice(-5).join("\n")}`);
-  const step = { _tag: "Step", id: "S1", label: "", text: "" } as const;
+  const step = { _tag: "Step", id: "S1", label: "", text: "", record: null } as const;
   const repeated = probe.reviewer.partPrompts[2]!;
   assert.ok(repeated.startsWith(reviewPartLine(step)), repeated.slice(0, 300));
   assert.ok(repeated.includes(newThreadSentence(captured.root!, "work-review-log.json", 2)), repeated.slice(0, 400));

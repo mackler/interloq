@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import { program } from "../src/program.ts";
-import { STEP_CHECK_LIMIT_MS, WORK_CHECK_CRITERION } from "../src/prompts.ts";
+import { STEP_CHECK_LIMIT_MS } from "../src/prompts.ts";
 import { fakeTrackerOf, finished, presentedQuestions, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 
 test("issue #245: a step's check reported at 137 s, with nothing else wrong, leads to a code review that finds nothing to correct", async () => {
@@ -27,8 +27,9 @@ test("issue #245: a step's check reported at 137 s, with nothing else wrong, lea
   assert.equal(probe.reviewer.prompts.length, 2);
   assert.equal(probe.reviewer.partPrompts.length, 1, "issue #252: one request for the step S1");
   const workReview = probe.reviewer.partPrompts[0]!;
-  assert.ok(workReview.includes(WORK_CHECK_CRITERION));
-  assert.ok(workReview.includes("`npm run check`"));
+  // Issue #281: the code review judges no step's checks, so its prompt names neither the criterion nor the check.
+  assert.ok(!workReview.includes("that its reported checks do not include"));
+  assert.ok(!workReview.includes("`npm run check`"));
   assert.ok(!workReview.includes("137"), workReview.slice(-800));
   assert.ok(!workReview.includes("seconds"));
   assert.ok(!workReview.includes(`${STEP_CHECK_LIMIT_MS / 60_000} minutes`));

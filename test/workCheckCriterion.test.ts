@@ -4,34 +4,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as prompts from "../src/prompts.ts";
-import type * as S from "../src/schema.ts";
 import { TEST_ROOT } from "./helpers.ts";
 
-const outcome: S.ExecOutcome = { status: "finished", summary: "s", question: "", remainingWork: "", userInput: null, checks: [{ step: "S1", command: "npm run test:unit", seconds: 30, selection: false, counts: null }], testFirst: [] };
-const work = { outcome, plan: "the plan" };
 
-test("the work review's criterion names no duration or limit (issue #245)", () => {
-  assert.ok(!prompts.WORK_CHECK_CRITERION.includes(`${prompts.STEP_CHECK_LIMIT_MS / 60_000} minutes`));
-  assert.doesNotMatch(prompts.WORK_CHECK_CRITERION, /minute|second|took longer|total/iu);
-});
-
-test("the work review's criterion raises a step for each named or selected check that did not run (P1-R1-1)", () => {
-  const prompted = prompts as Record<string, unknown>;
-  const sentence = prompted.NAMED_CHECK_NOT_RUN;
-  assert.equal(typeof sentence, "string", "NAMED_CHECK_NOT_RUN is exported");
-  assert.ok(prompts.WORK_CHECK_CRITERION.includes(sentence as string));
-  assert.match(sentence as string, /for each check command/u);
-  assert.match(sentence as string, /do not include/u);
-  assert.match(prompts.WORK_CHECK_CRITERION, /step's id, not a file path, in the location field/u);
-});
-
-test("the work review's criterion no longer raises tests the change does not touch or extra commands", () => {
-  assert.doesNotMatch(prompts.WORK_CHECK_CRITERION, /does not touch/u);
-});
-
-test("the work review's first round and a new thread carry the criterion in a step's part (issue #252)", () => {
-  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 1, false, work, "continued", { _tag: "Step", id: "S1", label: "l", text: "t" }, null).includes(prompts.WORK_CHECK_CRITERION));
-  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 1, 3, false, work, "new", { _tag: "Step", id: "S1", label: "l", text: "t" }, null).includes(prompts.WORK_CHECK_CRITERION));
+// Issue #281 (the developer's decision of 11 Dec 2026): the code review judges no step's checks at all.
+test("issue #281: no part of the code review carries a check criterion or the checks a step reported", () => {
+  for (const [round, thread] of [[1, "continued"], [3, "new"]] as const)
+    for (const part of [{ _tag: "Whole" } as const, { _tag: "Step", id: "S1", label: "l", text: "t", record: null } as const]) {
+      const text = prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, part, null);
+      assert.ok(!text.includes("that its reported checks do not include"), `${part._tag} ${round}`);
+      assert.ok(!text.includes("npm run test:unit"), `${part._tag} ${round}`);
+    }
+  assert.equal((prompts as Record<string, unknown>).WORK_CHECK_CRITERION, undefined);
+  assert.equal((prompts as Record<string, unknown>).NAMED_CHECK_NOT_RUN, undefined);
 });
 
 test("the issue #183 exemptions, which qualified the removed clauses, are gone", () => {

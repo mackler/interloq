@@ -91,7 +91,7 @@ test("S7 (d): a code review with two completed steps sends three requests a cycl
   const review1 = probe.reviewer.partPrompts.filter((p) => p.includes("work-review-1/changes.diff"));
   assert.equal(review1.length, 4, "two step parts in each of two cycles");
   assert.equal(workPrompts(probe.reviewer.prompts, 1).length, 2, "one whole-work request in each cycle");
-  assert.ok(review1.some((p) => p.startsWith(prompts.reviewPartLine({ _tag: "Step", id: "S2", label: "", text: "" })) && p.includes("Write test/second.test.ts.")));
+  assert.ok(review1.some((p) => p.startsWith(prompts.reviewPartLine({ _tag: "Step", id: "S2", label: "", text: "", record: null })) && p.includes("Write test/second.test.ts.")));
   assert.deepEqual(workLog(probe.dir).map((e) => [e.id, e.action]), [["W1-R1-S1-1", "accepted"]]);
   assert.ok(read(probe.dir, "conversation.md").includes(prompts.collectedLeaveLine("Work review 1", 2, [work("W1-R1-S1-1", 1)])));
 });

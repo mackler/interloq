@@ -14,7 +14,7 @@ import { issue, respond, scriptedRecordedPlan, type TestOptions, TEST_ROOT, temp
 // thread kept across the cycles; their issues are merged into the cycle's one review.
 
 const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
-const step = (id: string): prompts.ReviewPart => ({ _tag: "Step", id, label: `label ${id}`, text: `text ${id}` });
+const step = (id: string): prompts.ReviewPart => ({ _tag: "Step", id, label: `label ${id}`, text: `text ${id}`, record: null });
 const partPrompt = (part: prompts.ReviewPart): ReviewPartPrompt => ({ part, prompt: (_root, round, thread) => `${prompts.reviewPartLine(part)}\nreview round ${round} in a ${thread} thread` });
 const parts: readonly ReviewPartPrompt[] = [partPrompt(WHOLE), partPrompt(step("S1")), partPrompt(step("S2"))];
 const subject = { ...workSubject("task", 1, false, workExecution, NO_STEP_CHECKS, null), reviewParts: Effect.succeed(parts) };

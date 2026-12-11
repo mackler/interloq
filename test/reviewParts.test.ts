@@ -4,7 +4,7 @@ import { Result } from "effect";
 import fc from "fast-check";
 import * as prompts from "../src/prompts.ts";
 import { partCollisionValidation } from "../src/round.ts";
-import type { Review, StepCheckRun } from "../src/schema.ts";
+import type { Review } from "../src/schema.ts";
 import * as S from "../src/schema.ts";
 import { mergePartReviews } from "../src/review.ts";
 import { issue, TEST_ROOT, workExecution } from "./helpers.ts";
@@ -13,11 +13,13 @@ import { issue, TEST_ROOT, workExecution } from "./helpers.ts";
 // unique across its parts, from one source.
 
 const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
-const step = (id: string, text = `the text of ${id}`): prompts.ReviewPart => ({ _tag: "Step", id, label: `label of ${id}`, text });
-const check = (s: string, command: string): StepCheckRun => ({ step: s, command, seconds: 1, selection: true, counts: null });
-const execution = { ...workExecution, outcome: { ...workExecution.outcome, checks: [check("S1", "npm run one"), check("S2", "npm run two")] } };
+// Issue #281: a step's part carries the test-first record of the phase that did it, here phase 1 for a code review 2.
+const RECORD: prompts.StepRecord = { phase: 1, testFirst: [{ step: "S1", tests: [{ test: "test/x.test.ts", observed: "an assertion: 1 !== 2" }], refactor: "nothing needed it" }] };
+const step = (id: string, text = `the text of ${id}`, record: prompts.StepRecord | null = RECORD): prompts.ReviewPart => ({ _tag: "Step", id, label: `label of ${id}`, text, record });
 const prompt = (part: prompts.ReviewPart, round = 1, thread: "continued" | "new" = "continued", since: prompts.SinceReview = null): string =>
-  prompts.workReviewPrompt(TEST_ROOT, 2, round, false, execution, thread, part, since);
+  prompts.workReviewPrompt(TEST_ROOT, 2, round, false, thread, part, since);
+/** The sentence of the removed check criterion (issue #281), as it stood before. */
+const CHECK_CRITERION = "that its reported checks do not include";
 
 test("S2: every part's prompt opens with its marker and states its own id form, in every round and thread", () => {
   for (const part of [WHOLE, step("S1")]) {
@@ -34,24 +36,38 @@ test("S2: the whole work's id form is the code review's form before issue #252",
   assert.equal(prompts.idForm("W2", 3, step("S4")), "W2-R3-S4-");
 });
 
-test("S2: a step's part carries its text, its own checks, the named-tests and lifecycle checks, and not another step's checks", () => {
-  const text = prompt(step("S1", "Write test/x.test.ts first."));
-  assert.ok(text.includes("Write test/x.test.ts first."));
-  assert.ok(text.includes("npm run one"));
-  assert.ok(!text.includes("npm run two"));
-  assert.ok(text.includes(prompts.NAMED_TESTS_CHECK));
+test("issue #281: a step's part carries its text, its record named by its phase, the named-tests and lifecycle checks, and no checks", () => {
+  for (const [round, thread] of [[1, "continued"], [3, "new"]] as const) {
+    const text = prompt(step("S1", "Write test/x.test.ts first."), round, thread);
+    assert.ok(text.includes("Write test/x.test.ts first."));
+    assert.ok(text.includes("The tests execution phase 1 reported as first failing for step S1"), text);
+    assert.ok(text.includes("`test/x.test.ts` first failed: an assertion: 1 !== 2"));
+    assert.ok(text.includes(prompts.NAMED_TESTS_CHECK));
+    assert.ok(text.includes(prompts.TEST_FIRST_WORK_CRITERION));
+    assert.ok(text.includes(prompts.LIFECYCLE_CHECK));
+    assert.ok(text.includes(prompts.completenessDemand("work")));
+    assert.ok(!text.includes(CHECK_CRITERION));
+    assert.ok(!text.includes("The check commands execution phase"));
+  }
+});
+
+test("issue #281: a step with no record says no phase reported one", () => {
+  assert.ok(prompt(step("S2", "t", null)).includes("No execution phase reported a test-first record for step S2."));
+});
+
+test("issue #281: the whole part carries no checks and no check criterion, but the lifecycle check and the demand", () => {
+  const text = prompt(WHOLE);
+  assert.ok(!text.includes(CHECK_CRITERION));
+  assert.ok(!text.includes(prompts.NAMED_TESTS_CHECK));
+  assert.ok(!text.includes("The check commands execution phase"));
+  assert.ok(!text.includes("its own checks are judged"));
   assert.ok(text.includes(prompts.LIFECYCLE_CHECK));
-  assert.ok(text.includes(prompts.NAMED_CHECK_NOT_RUN));
   assert.ok(text.includes(prompts.completenessDemand("work")));
 });
 
-test("S2: the whole part carries no step's check criterion, but the lifecycle check, the demand and every step's checks", () => {
-  const text = prompt(WHOLE);
-  assert.ok(!text.includes(prompts.WORK_CHECK_CRITERION));
-  assert.ok(!text.includes(prompts.NAMED_TESTS_CHECK));
-  assert.ok(text.includes(prompts.LIFECYCLE_CHECK));
-  assert.ok(text.includes(prompts.completenessDemand("work")));
-  assert.ok(text.includes("npm run one") && text.includes("npm run two"));
+test("issue #281: the work response lists no checks", () => {
+  const text = prompts.workRespondPrompt(TEST_ROOT, 1, 1, { review: { issues: [] }, log: [], records: { changes: "", requirements: null, decisions: "" } }, workExecution, "task");
+  assert.ok(!text.includes("Check commands run, per step"));
 });
 
 test("S2: the change since the last code review is named for {review: 1} and absent for null", () => {

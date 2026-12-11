@@ -8,7 +8,7 @@ import { TEST_ROOT, workExecution } from "./helpers.ts";
 // cycles, from one source; no other review carries the demand.
 
 const plan = (round: number, thread: "continued" | "new"): string => prompts.planReviewPrompt(TEST_ROOT, 1, round, false, NO_STEP_CHECKS, thread);
-const work = (round: number, thread: "continued" | "new"): string => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, { _tag: "Whole" }, null);
+const work = (round: number, thread: "continued" | "new"): string => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, { _tag: "Whole" }, null);
 
 test("S1: the plan review's first round and a new thread carry the plan's completeness demand", () => {
   for (const text of [plan(1, "continued"), plan(2, "new")]) assert.ok(text.includes(prompts.completenessDemand("plan")));
@@ -66,9 +66,9 @@ test("S1: the question list's, the terms' and the verdict's reviews carry none o
 import fc from "fast-check";
 
 test("S13: every code-review prompt says the rule concerns an accepted issue whose correction has not been made in place", () => {
-  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t" };
+  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t", record: null };
   for (const part of [{ _tag: "Whole" } as const, step]) {
-    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, part, null);
+    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, part, null);
     for (const text of [at(1, "continued"), at(2, "continued"), at(2, "new")]) assert.match(text, /whose correction has not been made in place/);
     assert.match(at(2, "continued"), /correction made in place may also be raised again under its id/);
   }
@@ -86,10 +86,10 @@ test("S13 (property): madeInPlaceExemption names every id with the cycle at whos
 
 // Issue #269, S22 (W2-R1-S13-1): a later round in a new thread carries the clause that a correction made in place may be raised again.
 test("S22: the made-in-place reraise clause is in every later round of the code review, continued or new thread, once, and not in round 1", () => {
-  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t" };
+  const step: prompts.ReviewPart = { _tag: "Step", id: "S1", label: "l", text: "t", record: null };
   const count = (text: string): number => text.split(prompts.MADE_IN_PLACE_RERAISE).length - 1;
   for (const part of [{ _tag: "Whole" } as const, step]) {
-    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, workExecution, thread, part, null);
+    const at = (round: number, thread: "continued" | "new") => prompts.workReviewPrompt(TEST_ROOT, 1, round, false, thread, part, null);
     assert.equal(count(at(2, "new")), 1, part._tag);
     assert.equal(count(at(2, "continued")), 1, part._tag);
     assert.equal(count(at(1, "continued")), 0, part._tag);

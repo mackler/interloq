@@ -414,7 +414,7 @@ const sinceOf = (since: ReviewedTree | null): prompts.SinceReview => (since === 
  */
 export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null): Subject<S.WorkResponse, PlanWrite> {
   const id = { work: phase };
-  const promptOf = (part: prompts.ReviewPart) => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, execution, thread, part, sinceOf(since));
+  const promptOf = (part: prompts.ReviewPart) => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, thread, part, sinceOf(since));
   /**
    * Issues #267 and #269: what a batch made in place is given: the phase's log entries, and the report as
    * execution-<k>/result.json holds it (W1-R1-S3-2), not the outcome this subject was built with.
@@ -494,7 +494,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     reviewParts: Effect.gen(function* () {
       const plan = yield* (yield* Store).loadPlan();
       const done = Option.match(plan, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.filter((st) => st.status === "done")) });
-      const parts: readonly prompts.ReviewPart[] = [{ _tag: "Whole" }, ...done.map((st): prompts.ReviewPart => ({ _tag: "Step", id: st.id, label: st.label, text: st.text }))];
+      const parts: readonly prompts.ReviewPart[] = [{ _tag: "Whole" }, ...done.map((st): prompts.ReviewPart => ({ _tag: "Step", id: st.id, label: st.label, text: st.text, record: null }))];
       return parts.map((part) => ({ part, prompt: promptOf(part) }));
     }),
     prepare: Effect.gen(function* () {
