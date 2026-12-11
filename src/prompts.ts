@@ -91,14 +91,14 @@ Read both files again and review ${runDir(root)}/${file} again under the same ru
 }
 
 /**
- * Issue #252 (requirements Q2): a part of a code review's cycle, one Codex request each: the whole work, or one step
- * recorded done.
- */
-/**
  * Issue #281: a step's test-first entries, from the latest execution phase whose report has an entry for that step, and
  * that phase's number, which the step's part of a code review is given in place of the checks it reported.
  */
 export type StepRecord = Readonly<{ phase: number; testFirst: readonly StepTestFirst[] }>;
+/**
+ * Issue #252 (requirements Q2): a part of a code review's cycle, one Codex request each: the whole work, or one step
+ * recorded done.
+ */
 export type ReviewPart = Readonly<{ _tag: "Whole" }> | Readonly<{ _tag: "Step"; id: string; label: string; text: string; record: StepRecord | null }>;
 const WHOLE_PART: ReviewPart = { _tag: "Whole" };
 /** Issue #252: the earlier code review whose last-read tree work-review-<k>/since-previous.diff starts from, or none. */

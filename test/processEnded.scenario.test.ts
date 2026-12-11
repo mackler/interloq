@@ -46,8 +46,9 @@ for (const [name, ending] of [
   });
 }
 
-// Issue #162 (W1-R1-1): a continued phase whose later call's process ended keeps the checks its earlier calls reported; since issue #245 shown without their seconds.
-test("a continued phase whose process then ended gives the work review the checks of its earlier call", async () => {
+// Issue #162 (W1-R1-1): a continued phase whose later call's process ended keeps the checks its earlier calls reported in
+// its recorded report; since issue #281 the code review is shown no checks.
+test("a continued phase whose process then ended keeps the checks of its earlier call in its report, and the code review shows none", async () => {
   const continuing: ExecCallOutcome = { status: "continuing", summary: "half", remainingWork: "S2 and S3", checks: [{ step: "S1", command: "npm run test:unit", seconds: 30, selection: false, counts: null }], testFirst: [] };
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [planWrite, { output: respond([["W1-R1-1", "rejected"]]) }, planWrite],
@@ -57,8 +58,8 @@ test("a continued phase whose process then ended gives the work review the check
   });
   assert.equal(await runTask(layer), 2);
   // Issue #281: the code review shows no checks; the earlier call's check is kept in the execution's recorded report.
-  const recorded = JSON.parse(fs.readFileSync(path.join(probe.dir, "execution-1", "result.json"), "utf8")) as { checks?: unknown[]; outcome?: { checks: unknown[] } };
-  assert.deepEqual((recorded.outcome?.checks ?? recorded.checks ?? []).map((c) => (c as { command: string }).command), ["npm run test:unit"]);
+  const recorded = JSON.parse(fs.readFileSync(path.join(probe.dir, "execution-1", "result.json"), "utf8")) as { checks: readonly { command: string }[] };
+  assert.deepEqual(recorded.checks.map((c) => c.command), ["npm run test:unit"]);
   assert.ok(!probe.reviewer.prompts[1]!.includes("`npm run test:unit`"), "the code review was shown a check");
   assert.equal(probe.ui.notified.filter((e) => e._tag === "PhaseBegan" && e.phase.kind === "planning").length, 2);
 });
