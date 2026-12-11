@@ -104,7 +104,7 @@ export type StageStep = Readonly<{ id: string; label: string; text: string; reco
 export type ReviewPart =
   | Readonly<{ _tag: "Whole" }>
   | Readonly<{ _tag: "Stage"; number: number; title: string; steps: readonly [StageStep, ...StageStep[]] }>;
-const WHOLE_PART: ReviewPart = { _tag: "Whole" };
+export const WHOLE_PART: ReviewPart = { _tag: "Whole" };
 /** Issue #252: the earlier code review whose last-read tree work-review-<k>/since-previous.diff starts from, or none. */
 export type SinceReview = Readonly<{ review: number }> | null;
 /** The first line of a part's review prompt, by which the scripted reviewer routes a request to its part. */
