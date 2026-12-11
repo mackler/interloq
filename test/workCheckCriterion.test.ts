@@ -1,11 +1,9 @@
-// Issue #245 (the developer's instruction of 3 Nov 2026): Codex's work-review criterion on a step's checks raises no
-// point about how long they took, a time already spent that no answer can change, and raises a step only for a named
-// or selected check that did not run; the writer's rule and the plan review's criterion keep the two-minute limit.
+// Issue #281 (the developer's decision of 11 Dec 2026, superseding issue #245's criterion): the code review judges no
+// step's checks, and the issue #183 exemptions that qualified the earlier criterion stay removed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as prompts from "../src/prompts.ts";
 import { TEST_ROOT } from "./helpers.ts";
-
 
 // Issue #281 (the developer's decision of 11 Dec 2026): the code review judges no step's checks at all.
 test("issue #281: no part of the code review carries a check criterion or the checks a step reported", () => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as prompts from "../src/prompts.ts";
 import { NO_STEP_CHECKS } from "../src/schema.ts";
-import { TEST_ROOT, workExecution } from "./helpers.ts";
+import { TEST_ROOT } from "./helpers.ts";
 
 // Issue #252, S1: the plan review and the code review demand every defect in one review, in their first and later
 // cycles, from one source; no other review carries the demand.
