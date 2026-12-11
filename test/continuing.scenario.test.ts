@@ -124,16 +124,15 @@ test("a step left started by a continuing call is still started when the continu
   assert.deepEqual(changed, ["1:pending", "1:started", "1:done"]);
 });
 
-// Issue #162 (P1-R1-1): the checks of every call of a continued phase reach the work review, a step reported in two
-// calls grouped once; since issue #245 without their seconds, which the recorded outcome still holds.
-test("issue #162: a continued phase's checks from both calls reach the work review, one step's checks grouped across them", async () => {
+// Issue #162 (P1-R1-1): the checks of every call of a continued phase are kept in the phase's recorded outcome; since
+// issue #281 the code review is shown none of them.
+test("issue #162: a continued phase's checks from both calls are kept in its recorded outcome, and the code review shows none", async () => {
   const first: ExecCallOutcome = { status: "continuing", summary: "part done", remainingWork: "S1", checks: [{ step: "S1", command: "npm run test:unit", seconds: 70, selection: false, counts: null }], testFirst: [] };
   const second: ExecCallOutcome = { ...finished, checks: [{ step: "S1", command: "npm run test:unit", seconds: 60, selection: false, counts: null }] };
   const { layer, probe } = testLayer(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [first, second] });
   assert.equal(await runTask(layer), 1);
   const workReview = probe.reviewer.prompts[1];
-  assert.ok(workReview.includes("S1: `npm run test:unit`, `npm run test:unit`"), workReview.slice(-800));
-  assert.ok(!workReview.includes("seconds in all"), "issue #245: the work review is shown no seconds");
-  const recorded = JSON.parse(fs.readFileSync(path.join(probe.dir, "execution-1", "result.json"), "utf8"));
-  assert.equal(JSON.stringify(recorded).includes('"seconds":70'), true, "the recorded outcome holds the first call's check");
+  assert.ok(!workReview.includes("`npm run test:unit`"), "issue #281: the code review is shown no check");
+  const recorded = JSON.parse(fs.readFileSync(path.join(probe.dir, "execution-1", "result.json"), "utf8")) as { checks: readonly { seconds: number }[] };
+  assert.deepEqual(recorded.checks.map((c) => c.seconds), [70, 60], "the recorded outcome holds both calls' checks");
 });
