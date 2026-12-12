@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, FileSystem, Layer } from "effect";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
+import type { Platform } from "../src/platform.ts";
 import { program } from "../src/program.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
@@ -148,4 +152,85 @@ test("(8) a Codex reply invalid, its repair turn declined and the fallback's rep
   const saved = fs.readdirSync(path.join(probe.dir, "invalid-replies")).sort();
   assert.equal(saved.filter((f) => f.includes("claudeReviewer")).length, 1, saved.join(", "));
   assert.equal(saved.filter((f) => f.includes("codex")).length, 1, saved.join(", "));
+});
+
+// Issue #278: the records guard of a fallback turn never takes a write of Interloq's own for an edit.
+const oneStep = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }] }] };
+/**
+ * A platform whose first write of a path `matches` accepts is held, once the file has landed and before the Store can
+ * journal it, until `released` resolves: the moment the halts of 10 Dec 2026 observed.
+ */
+const heldWrite = (matches: (p: string) => boolean, entered: () => void, released: Promise<void>): Layer.Layer<Platform> => {
+  let held = false;
+  const layer = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      const writeFile: typeof live.writeFile = (p, data, options) =>
+        Effect.suspend(() => {
+          if (held || !matches(p)) return live.writeFile(p, data, options);
+          held = true;
+          const wait = Effect.callback<void>((resume) => {
+            entered();
+            void released.then(() => resume(Effect.void));
+          });
+          return live.writeFile(p, data, options).pipe(Effect.andThen(wait));
+        });
+      return FileSystem.make({ ...live, writeFile });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  return Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(layer, NodePath.layer));
+};
+
+test("(9) a code review's whole part writes its raw reply's temporary file, held before it is journaled, while the fallback's guarded turn of the stage part runs: the run does not halt", async () => {
+  let fallbackStartedAt = 0;
+  let enteredAt = 0;
+  let order = 0;
+  let startFallback = () => {};
+  const fallbackStarted = new Promise<void>((resolve) => (startFallback = resolve));
+  let enter = () => {};
+  const entered = new Promise<void>((resolve) => (enter = resolve));
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const { code, probe } = await runWiring({
+    steps: [{ output: { ...noQuestions, plan: oneStep } }],
+    reviews: [{ issues: [] }, { issues: [], gate: () => fallbackStarted }],
+    partReviews: { "stage-1": [declined] },
+    fallbackReviews: [{ issues: [], onStart: () => { fallbackStartedAt = ++order; startFallback(); }, gate: () => entered }],
+    execs: [finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+    platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); setTimeout(release, 5000); }, released),
+    // The held write is released once the fallback's guard has compared, or 500 ms after it began comparing: a guard that
+    // waits for the write never completes while the write is held.
+    store: (store) => ({
+      ...store,
+      recordsChangedSince: (baseline) =>
+        Effect.sync(() => setTimeout(release, 500)).pipe(Effect.andThen(store.recordsChangedSince(baseline)), Effect.ensuring(Effect.sync(release))),
+    }),
+  });
+  assert.ok(fallbackStartedAt > 0 && enteredAt > fallbackStartedAt, `the fallback's turn began (${fallbackStartedAt}) before the whole part's temporary file was held (${enteredAt})`);
+  assert.doesNotMatch(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
+  assert.equal(code, 0);
+});
+
+test("(7c) a fallback turn of a code review's stage part that writes a new file under the run's records halts with RecordsChanged naming it", async () => {
+  const { code, probe } = await runWiring({
+    steps: [{ output: { ...noQuestions, plan: oneStep } }],
+    reviews: [{ issues: [] }, { issues: [] }],
+    partReviews: { "stage-1": [declined] },
+    fallbackReviews: [{ issues: [], editRecord: "work-review-1/stray.json" }],
+    execs: [finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+  });
+  assert.equal(code, 1);
+  assert.match(read(probe.dir, "conversation.md"), /work-review-1\/stray\.json/);
+});
+
+test("(7d) a fallback turn that leaves a file named like Interloq's own temporary file under the records halts, and the halt says it is Interloq's own", async () => {
+  const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined], fallbackReviews: [{ issues: [], editRecord: "plan.md.tmp-99999-1" }], execs: [finished] });
+  assert.equal(code, 1);
+  const conversation = read(probe.dir, "conversation.md");
+  assert.match(conversation, /a record under plan-review\/ changed/);
+  assert.ok(conversation.includes("plan.md.tmp-99999-1"));
+  assert.ok(conversation.includes("a defect of Interloq"));
 });

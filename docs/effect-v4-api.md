@@ -176,7 +176,7 @@ new name. Material online describes v3 in most cases and is not a source.
 | Name | Line | Notes |
 |---|---|---|
 | `Semaphore.make` | 231 | `(permits: number) => Effect<Semaphore>`; `export * as Semaphore` in index.d.ts:465 |
-| `Semaphore#withPermits` | 76 | `(permits) => <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>`: acquires before, releases when the effect completes (also on failure or interruption). `withPermits(1)` serializes the page's dialogue in `src/webUi.ts`, the step reports in `src/planSteps.ts`, the publisher in `src/runManager.ts` and, since issue #264, conversation.md's writes in `src/store.ts` (`converse`, `converseEntry`) |
+| `Semaphore#withPermits` | 76 | `(permits) => <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>`: acquires before, releases when the effect completes (also on failure or interruption). `withPermits(1)` serializes the page's dialogue in `src/webUi.ts`, the step reports in `src/planSteps.ts`, the publisher in `src/runManager.ts` and, since issue #264, conversation.md's writes in `src/store.ts` (`converse`, `converseEntry`). Since issue #278 `src/store.ts` uses one semaphore as a write-or-read gate (`RECORD_WRITE_PERMITS`: a write takes 1 permit, a records read all), relying on `take`'s documented rule (Semaphore.d.ts:112) that a smaller later request may overtake a larger earlier one, so a write nested in another never waits behind a pending read; and a 1-permit `journalLock`. `Effect.uninterruptible` inside `withPermits` keeps the acquisition interruptible and the held work not |
 
 ## Schema (`effect/dist/Schema.d.ts`)
 

@@ -17,7 +17,7 @@ import * as prompts from "../src/prompts.ts";
 import { platformLayer } from "../src/platform.ts";
 import type { StoreShape } from "../src/services.ts";
 import { allocateRunRoot, makeStore } from "../src/store.ts";
-import { compareRecords } from "../src/snapshot.ts";
+import { compareRecords, isOwnTemporary } from "../src/snapshot.ts";
 import { pathOf, type RunRoot, runRootOf } from "../src/artifacts.ts";
 import { steppingClock, tempRepo, TEST_ROOT } from "./helpers.ts";
 
@@ -1334,4 +1334,131 @@ test("converseEntry, issue #264: an interruption while its rename is held comple
   const text = conversationOf(repo);
   assert.ok(text.endsWith("A\n\nL2\n\nB\n\n"), `the replacement did not complete: ${text}`);
   assert.ok((await run(store.ownWritesSince(mark))).some((w) => w.path === "conversation.md"), "the replacement's write is not in the journal");
+});
+
+// Issue #278: a records snapshot never sees a write of the Store's own half done.
+type Hold = { readonly entered: Promise<void>; readonly enter: () => void; readonly released: Promise<void>; readonly release: () => void; held: boolean; armed: boolean };
+const holdOf = (): Hold => {
+  let enter = () => {};
+  let release = () => {};
+  const entered = new Promise<void>((resolve) => (enter = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  return { entered, enter, released, release, held: false, armed: false };
+};
+/** A platform whose first `method` call on a matching path is held, before the live call or after it, until released. */
+const heldPlatform = (method: "rename" | "makeDirectory", matches: (p: string) => boolean, when: "before" | "after", hold: Hold): Layer.Layer<Platform> => {
+  const wait = Effect.callback<void>((resume) => {
+    hold.enter();
+    void hold.released.then(() => resume(Effect.void));
+  });
+  const held = <A>(p: string, live: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<A, PlatformError.PlatformError> =>
+    Effect.suspend(() => {
+      if (!hold.armed || hold.held || !matches(p)) return live;
+      hold.held = true;
+      return when === "before" ? wait.pipe(Effect.andThen(live)) : live.pipe(Effect.tap(() => wait));
+    });
+  const layer = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.gen(function* () {
+      const live = yield* FileSystem.FileSystem;
+      return FileSystem.make({
+        ...live,
+        rename: (from, to) => (method === "rename" ? held(from, live.rename(from, to)) : live.rename(from, to)),
+        makeDirectory: (p, options) => (method === "makeDirectory" ? held(p, live.makeDirectory(p, options)) : live.makeDirectory(p, options)),
+      });
+    }),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  return Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(layer, NodePath.layer));
+};
+const heldStoreOf = (repo: string, platform: Layer.Layer<Platform>): Promise<StoreShape> => run(makeStore(repo, TEST_ROOT, []).pipe(Effect.provide(platform)));
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+test("issue #278: a records snapshot taken while a journaled write is held between its temporary file and its rename waits for the write, and replays it", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("rename", isOwnTemporary, "before", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] }));
+  await hold.entered;
+  const changed = Effect.runFork(store.recordsChangedSince(baseline));
+  const snapshot = Effect.runFork(store.recordsSnapshot());
+  await realSleep(50);
+  const snapshotWaited = snapshot.pollUnsafe() === undefined;
+  const changedWaited = changed.pollUnsafe() === undefined;
+  hold.release();
+  assert.ok(snapshotWaited, "the snapshot did not wait for the held write");
+  assert.ok(changedWaited, "the comparison did not wait for the held write");
+  await run(Fiber.join(writing));
+  const seen = await run(Fiber.join(snapshot));
+  assert.ok(seen.has("work-review-1/review-1-stage-1.json"));
+  assert.deepEqual([...seen.keys()].filter(isOwnTemporary), []);
+  assert.deepEqual(await run(Fiber.join(changed)), []);
+});
+
+test("issue #278: a file written under the records by another process during a held write is still reported", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("rename", isOwnTemporary, "before", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] }));
+  await hold.entered;
+  fs.writeFileSync(path.join(store.dir, "stray.json"), "{}\n");
+  hold.release();
+  await run(Fiber.join(writing));
+  assert.deepEqual(await run(store.recordsChangedSince(baseline)), [{ kind: "added", path: "stray.json" }]);
+});
+
+test("issue #278: two writes of one destination at once leave a journal that replays", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("rename", (p) => isOwnTemporary(p) && p.includes("review-1.json"), "before", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const first = Effect.runFork(store.saveRawReply({ plan: 1 }, 1, "review", { issues: [], n: 1 }));
+  await hold.entered;
+  const second = Effect.runFork(store.saveRawReply({ plan: 1 }, 1, "review", { issues: [], n: 2 }));
+  await realSleep(50);
+  hold.release();
+  await run(Fiber.join(first));
+  await run(Fiber.join(second));
+  assert.deepEqual(await run(store.recordsChangedSince(baseline)), []);
+});
+
+test("issue #278: two creations of one new directory at once leave a journal that replays", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("makeDirectory", (p) => p.endsWith(`${path.sep}decision-1`), "before", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const first = Effect.runFork(store.saveRawReply({ decision: 1 }, 1, "review", { issues: [] }));
+  await hold.entered;
+  const second = Effect.runFork(store.saveRawReply({ decision: 1 }, 1, "response", { dispositions: [] }));
+  await realSleep(50);
+  hold.release();
+  await run(Fiber.join(first));
+  await run(Fiber.join(second));
+  assert.deepEqual(await run(store.recordsChangedSince(baseline)), []);
+});
+
+test("issue #278: an interrupted write whose rename has landed is journaled before the records gate opens", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("rename", isOwnTemporary, "after", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: ["new"] }));
+  await hold.entered;
+  const interrupting = Effect.runFork(Fiber.interrupt(writing));
+  await realSleep(50);
+  hold.release();
+  await run(Fiber.join(interrupting));
+  assert.deepEqual(await run(store.recordsChangedSince(baseline)), []);
+  assert.match(fs.readFileSync(path.join(store.dir, "work-review-1", "review-1-stage-1.json"), "utf8"), /new/);
 });

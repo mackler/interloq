@@ -187,3 +187,13 @@ export const compareJournaled = (baseline: RecordsSnapshot, writes: readonly Own
     if (now === null) return [{ kind: "removed", path }];
     return [{ kind: "content_changed", path }];
   });
+
+/**
+ * Issue #278: the temporary name of a record Interloq writes and renames into place: `<file>.tmp-<pid>-<n>`, the
+ * process id and a per-store counter. The Store builds the name here and the halt recognizes it here, so both agree.
+ */
+export const temporaryNameOf = (file: string, pid: number, n: number): string => `${file}.tmp-${pid}-${n}`;
+/** The ending of a name `temporaryNameOf` builds. */
+export const OWN_TEMPORARY_PATTERN = /\.tmp-\d+-\d+$/u;
+/** Whether a path is named like a temporary file of Interloq's own record writes. */
+export const isOwnTemporary = (path: string): boolean => OWN_TEMPORARY_PATTERN.test(path);

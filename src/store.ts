@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, temporaryNameOf, compareJournaled, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -71,9 +71,24 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       inspect(path.relative(project, path.join(dir, relative))).pipe(
         Effect.map((entry) => (entry.type === "missing" ? null : entry.type === "file" ? `file:${entry.hash}` : entry.type === "link" ? `link:${entry.target}` : entry.type)),
       );
+    /**
+     * Issue #278: one gate between the Store's own writes and its records snapshots. A write unit (a journaled write, and
+     * every temporary-then-rename sequence as a whole) takes one permit and runs uninterruptibly once it holds it; a records
+     * read takes them all. So a snapshot sees each write of the Store's either not begun or finished and journaled, never
+     * a temporary file or a rename whose journal entry is not yet recorded. A smaller request may overtake a pending larger
+     * one (Semaphore's `take`), so a unit nested inside another never waits behind a pending read.
+     */
+    const recordsGate = yield* Semaphore.make(RECORD_WRITE_PERMITS);
+    const ownWrite = <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => recordsGate.withPermits(1)(Effect.uninterruptible(write));
+    const recordsRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => recordsGate.withPermits(RECORD_WRITE_PERMITS)(read);
+    /**
+     * Issue #278: the journal's transactions one at a time, so each entry's preimage is the state the previous entry left;
+     * `journaled` is a leaf (it never calls itself), so it never nests.
+     */
+    const journalLock = yield* Semaphore.make(1);
     /** Runs a write of `files`, and journals each guarded one it changed, with its entry before and after. */
     const journaled = <A, E>(files: readonly string[], write: Effect.Effect<A, E>): Effect.Effect<A, E | FileSystemError> =>
-      Effect.gen(function* () {
+      ownWrite(journalLock.withPermits(1)(Effect.gen(function* () {
         const guarded = files.flatMap((file) => {
           const relative = guardedPath(file);
           return relative === null ? [] : [relative];
@@ -86,7 +101,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           if (after !== before[i]) yield* Ref.update(journal, (writes) => [...writes, { path: relative, before: before[i] ?? null, after }]);
         }
         return result;
-      });
+      })));
     /** The directory and its ancestors below the run's records directory, outermost first: what a recursive creation may create. */
     const ancestors = (d: string): readonly string[] => (guardedPath(d) === null ? [] : [...ancestors(path.dirname(d)), d]);
     const writeText = (file: string, text: string) => journaled([file], io("write", file, fs.writeFileString(file, text)));
@@ -117,14 +132,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     /** Issue #252: the trees this store has built, so that two built at the same instant name different temporary files. */
     const trees = yield* Ref.make(0);
     const temporaryOf = (file: string): Effect.Effect<string> =>
-      Ref.getAndUpdate(writes, (n) => n + 1).pipe(Effect.map((n) => `${file}.tmp-${process.pid}-${n}`));
+      Ref.getAndUpdate(writes, (n) => n + 1).pipe(Effect.map((n) => temporaryNameOf(file, process.pid, n)));
     const writeRecordText = (file: string, text: string) =>
-      Effect.gen(function* () {
+      ownWrite(Effect.gen(function* () {
         yield* mkdir(path.dirname(file));
         const temporary = yield* temporaryOf(file);
         yield* writeText(temporary, text + "\n");
         yield* renameInto(temporary, file);
-      });
+      }));
     const writeJson = (file: string, value: unknown) => serialize(file, value, 2).pipe(Effect.flatMap((text) => writeRecordText(file, text)));
     /** An instant of the Clock as an ISO string. */
     const iso = (ms: number) => new Date(ms).toISOString();
@@ -231,7 +246,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     // W2-R1-1 (issue #264): the read, the temporary write, the rename and their journaling are one uninterruptible
     // region, so an interruption takes effect before it starts or after it ends, never leaving a rename unjournaled.
     const converseEntry = (entry: ConversationEntry | null, next: string) =>
-      conversationLock.withPermits(1)(Effect.uninterruptible(Effect.gen(function* () {
+      conversationLock.withPermits(1)(ownWrite(Effect.gen(function* () {
         const text = (yield* exists(conversationFile)) ? yield* io("read", conversationFile, fs.readFileString(conversationFile)) : "";
         const held = yield* Ref.get(entries);
         const known = entry === null ? undefined : held.get(entry);
@@ -428,12 +443,12 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     const diffText = (): Effect.Effect<string | null, StoreError> => diffWithTree().pipe(Effect.map((d) => (d === null ? null : d.text)));
     /** A diff file written through a temporary name and renamed into place. */
     const writeDiff = (file: string, text: string) =>
-      Effect.gen(function* () {
+      ownWrite(Effect.gen(function* () {
         yield* mkdir(path.dirname(file));
         const temporary = yield* temporaryOf(file);
         yield* writeText(temporary, text);
         yield* renameInto(temporary, file);
-      });
+      }));
 
     /** A file of an earlier run decoded, or null where it is missing or does not decode; another read failure is a StoreError. */
     const decodedOrNull = <Out extends Schema.ConstraintDecoder<unknown>>(file: string, schema: Out): Effect.Effect<Out["Type"] | null, StoreError> =>
@@ -477,6 +492,20 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         Effect.catchTag("GitError", () => Effect.succeed(false)),
       );
 
+    /**
+     * Every guarded path of the run's own records directory with what is there; the relative paths use "/"
+     * (guardedRecord). Another run's records are not listed, so that its writes never halt this run (issue #120).
+     */
+    const snapshotNow: Effect.Effect<RecordsSnapshot, StoreError> = Effect.gen(function* () {
+      if (!(yield* exists(dir))) return new Map();
+      const listed = (yield* io("list", dir, fs.readDirectory(dir, { recursive: true }))).map((p) => p.split(path.sep).join("/")).filter(guardedRecord);
+      const entries = new Map<string, string>();
+      for (const relative of listed.sort()) {
+        const entry = yield* inspect(path.relative(project, path.join(dir, relative)));
+        entries.set(relative, entry.type === "file" ? `file:${entry.hash}` : entry.type === "link" ? `link:${entry.target}` : entry.type);
+      }
+      return entries;
+    });
     return {
       project,
       root,
@@ -647,12 +676,12 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         }),
       appendSuiteCounts: (n, text) => append(at({ kind: "suiteCountsFile", n }), text),
       writeSuiteCounts: (n, text) =>
-        Effect.gen(function* () {
+        ownWrite(Effect.gen(function* () {
           const file = at({ kind: "suiteCountsFile", n });
           const temporary = yield* temporaryOf(file);
           yield* writeText(temporary, text);
           yield* renameInto(temporary, file);
-        }),
+        })),
       saveSuiteRecord: (n, record) => saveRecord({ kind: "suiteRecord", n }, record),
       loadSuiteRecord: (n) =>
         Effect.gen(function* () {
@@ -664,13 +693,13 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       // the content's hash, so writing a picture again changes nothing a record links to.
       saveFigures: (figures) =>
         Effect.forEach(figures, (figure) =>
-          Effect.gen(function* () {
+          ownWrite(Effect.gen(function* () {
             const file = at({ kind: "figure", figure });
             yield* mkdir(path.dirname(file));
             const temporary = yield* temporaryOf(file);
             yield* writeText(temporary, figure.svg);
             yield* renameInto(temporary, file);
-          }),
+          })),
         { discard: true }),
       loadLog: (subject) => {
         const prefix = ownPrefixOf(subject);
@@ -866,9 +895,11 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         Effect.gen(function* () {
           yield* saveRecord({ kind: "planFile" }, { version: VERSION, plan: recorded });
           // plan.md follows plan.json; a reader of plan.md never sees a plan that plan.json does not hold (F2).
-          const temporary = yield* temporaryOf(plan);
-          yield* writeText(temporary, renderPlanMarkdown(recorded));
-          yield* renameInto(temporary, plan);
+          yield* ownWrite(Effect.gen(function* () {
+            const temporary = yield* temporaryOf(plan);
+            yield* writeText(temporary, renderPlanMarkdown(recorded));
+            yield* renameInto(temporary, plan);
+          }));
         }),
       loadPlan: () => {
         const file = at({ kind: "planFile" });
@@ -922,23 +953,22 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         }),
       journalMark: Ref.get(journal).pipe(Effect.map((writes) => writes.length)),
       ownWritesSince: (mark) => Ref.get(journal).pipe(Effect.map((writes) => writes.slice(mark))),
-      /**
-       * Every guarded path of the run's own records directory with what is there; the relative paths use "/"
-       * (guardedRecord). Another run's records are not listed, so that its writes never halt this run (issue #120).
-       */
-      recordsSnapshot: (): Effect.Effect<RecordsSnapshot, StoreError> =>
-        Effect.gen(function* () {
-          if (!(yield* exists(dir))) return new Map();
-          const listed = (yield* io("list", dir, fs.readDirectory(dir, { recursive: true }))).map((p) => p.split(path.sep).join("/")).filter(guardedRecord);
-          const entries = new Map<string, string>();
-          for (const relative of listed.sort()) {
-            const entry = yield* inspect(path.relative(project, path.join(dir, relative)));
-            entries.set(relative, entry.type === "file" ? `file:${entry.hash}` : entry.type === "link" ? `link:${entry.target}` : entry.type);
-          }
-          return entries;
-        }),
+      recordsSnapshot: (): Effect.Effect<RecordsSnapshot, StoreError> => recordsRead(snapshotNow),
+      recordsBaseline: () =>
+        recordsRead(Effect.gen(function* () {
+          const snapshot = yield* snapshotNow;
+          return { snapshot, mark: (yield* Ref.get(journal)).length };
+        })),
+      recordsChangedSince: (baseline) =>
+        recordsRead(Effect.gen(function* () {
+          const current = yield* snapshotNow;
+          return compareJournaled(baseline.snapshot, (yield* Ref.get(journal)).slice(baseline.mark), current);
+        })),
     };
   });
+
+/** Issue #278: the permits of the records gate; a write takes one, a records read all. */
+const RECORD_WRITE_PERMITS = 2 ** 20;
 
 export const storeLayer = (project: string, root: RunRoot, ignorePaths: readonly string[]): Layer.Layer<Store, never, Platform> => Layer.effect(Store, makeStore(project, root, ignorePaths));
 

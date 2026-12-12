@@ -5768,3 +5768,13 @@ export const issueUpdatedLine = (item: string): string => `${UPDATE_PHASE}: Inte
 /** Issue #216 (Q1): the end of a refinement that found the issue already built or replaced. */
 export const issueObsoleteLine = (item: string, reason: string, labeled: boolean): string =>
   `Item ${item} is already built or replaced (${reason}), so no question is asked. ${labeled ? "Interloq labeled it obsolete; it is in neither tab's list." : "No obsoleteLabel is configured, so it stays unrefined."} Interloq never closes an issue: close it yourself if it should be closed.`;
+
+/**
+ * Issue #278: the sentence a RecordsChanged halt adds where a changed path is named like a temporary file of Interloq's
+ * own record writes (`isOwnTemporary` of src/snapshot.ts), since such a file points at Interloq rather than an agent;
+ * "" for none.
+ */
+export const ownTemporaryNote = (paths: readonly string[]): string =>
+  paths.length === 0
+    ? ""
+    : ` ${paths.join(", ")} ${paths.length === 1 ? "is a temporary file" : "are temporary files"} of Interloq's own record writes (<file>.tmp-<process id>-<n>): Interloq left ${paths.length === 1 ? "it" : "them"}, not an agent, which is a defect of Interloq.`;

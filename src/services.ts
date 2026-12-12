@@ -26,7 +26,7 @@ import type { LimitWait, LimitWaitBegan, CallFailure, RateLimitNotice, UsageLine
 import type { AgentSdk } from "./sdk.ts";
 import type { CitedItem, CommentId, ItemComment, ItemId, ItemState, TrackerItem } from "./tracker.ts";
 import type { ItemText, Refinement } from "./refinement.ts";
-import type { OwnWrite, RecordsSnapshot, Snapshot } from "./snapshot.ts";
+import type { Change, OwnWrite, RecordsSnapshot, Snapshot } from "./snapshot.ts";
 import type { OutputEvent } from "./liveOutput.ts";
 import type { WaitHandle } from "./waits.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
@@ -37,6 +37,8 @@ export type RawReplyKind = "review" | "response" | Readonly<{ corrective: number
 /** Issue #252: the tree code review `review` last read, which the change since it starts from. */
 export type ReviewedTree = Readonly<{ review: number; tree: string }>;
 export type StoreError = FileSystemError | StateFileInvalid | GitError;
+/** Issue #278: a records snapshot with the journal's position at the moment it was taken. */
+export type RecordsBaseline = Readonly<{ snapshot: RecordsSnapshot; mark: number }>;
 /** The question a decision analyzes (decision support): its text and options, the phase in which it was asked and that phase's label (W1-R1-2). */
 /**
  * What the user was shown with a question beside its text and options (S37, W1-R1-5): its context paragraph, its terms
@@ -467,6 +469,13 @@ export interface StoreShape {
   readonly journalMark: Effect.Effect<number>;
   /** The program's own writes to guarded records since a mark, in order, each with its preimage. */
   ownWritesSince(mark: number): Effect.Effect<readonly OwnWrite[]>;
+  /**
+   * Issue #278: the records snapshot and the journal's position read in one step, excluded from the Store's own writes,
+   * so a write of the program's own is either wholly before the baseline or wholly in the journal after its mark.
+   */
+  recordsBaseline(): Effect.Effect<RecordsBaseline, StoreError>;
+  /** Issue #278: the changes of the guarded records since a baseline that the journal does not replay, read in one step. */
+  recordsChangedSince(baseline: RecordsBaseline): Effect.Effect<readonly Change[], StoreError>;
   /** Allocates the next decision number k by creating decision-<k>/, and writes decision-<k>/question.json. */
   openDecision(question: DecisionQuestion): Effect.Effect<number, StoreError>;
   /** The raw output of decision k's analysis call (`decision-<k>/cc-0.json`). */

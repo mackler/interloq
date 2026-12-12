@@ -24,7 +24,7 @@ import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isEffectIssue, isWorkIssue } from "./workEffect.ts";
 import type { CollectedIssue, MadeInPlace, PendingCorrection } from "./correctionScope.ts";
 import { type Decider, OpenQuestions, Planner, type PlanningCapability, type PlanningPurpose, type PlanningResult, type RawReplyKind, REVIEW_PURPOSE, Reviewer, type ReviewReply, type ReviewSchema, type ReviewSession, RunConfig, RunKind, type Services, Store, type StoreError, type Taken, Ui } from "./services.ts";
-import { compareJournaled, compareSnapshots } from "./snapshot.ts";
+import { compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
 import { guardsPlanningProject, guardsReviewProject } from "./runMode.ts";
 import { sameDocument, type ShownDocument } from "./reviewedDocument.ts";
@@ -330,15 +330,14 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
     const call = (text: string) =>
       Effect.gen(function* () {
         const before = projectGuarded ? yield* store.projectSnapshot() : null;
-        const recordsBefore = capability !== "records" ? yield* store.recordsSnapshot() : null;
-        const mark = yield* store.journalMark;
+        const recordsBefore = capability !== "records" ? yield* store.recordsBaseline() : null;
         const check = Effect.gen(function* () {
           if (before !== null) {
             const changes = compareSnapshots(before, yield* store.projectSnapshot());
             if (changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "planning", fileLabel: null, changes }));
           }
           if (recordsBefore !== null) {
-            const records = compareJournaled(recordsBefore, yield* store.ownWritesSince(mark), yield* store.recordsSnapshot());
+            const records = yield* store.recordsChangedSince(recordsBefore);
             if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
           }
         });
@@ -582,8 +581,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         // Issue #276: the records guard of a read-only call over a turn a Claude Code reviewer makes (behavior 3); taken
         // wherever a fallback may take the turn over within this call.
         const recordsGuarded = reviewer.fallback !== null || (yield* Ref.get(thread.session)).agent !== "codex";
-        const recordsBefore = recordsGuarded ? yield* store.recordsSnapshot() : null;
-        const mark = yield* store.journalMark;
+        const recordsBefore = recordsGuarded ? yield* store.recordsBaseline() : null;
         const fileBefore = yield* store.fileHash(id);
         // The bytes of the reviewed artifact too: a work review's fileHash is recomputed from the project and
         // does not see an edit of changes.diff itself (P1-R2-2).
@@ -600,7 +598,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           if (fileChanged) return yield* Effect.fail(new ReviewedFileChanged({ fileLabel, changes: [...changes, { kind: "content_changed", path: fileLabel }] }));
           if (reviewProjectGuarded && changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "review", fileLabel, changes }));
           if (recordsBefore !== null && (yield* Ref.get(thread.session)).agent !== "codex") {
-            const records = compareJournaled(recordsBefore, yield* store.ownWritesSince(mark), yield* store.recordsSnapshot());
+            const records = yield* store.recordsChangedSince(recordsBefore);
             if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
           }
         });

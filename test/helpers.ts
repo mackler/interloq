@@ -700,7 +700,7 @@ export class ScriptedPlanner implements PlannerShape {
  * `raw` replaces the reply text, for a reply that is not a review (or not JSON). `inputTokens` is the turn's input as
  * Codex would report it (issue #165), null without one.
  */
-export type ReviewStep = Review & { inputTokens?: number; fault?: string; /** Issue #233: fails the turn by the adapter's own mapping, turnFailure of src/codex.ts, from this message, or, issue #270, a failure's recorded cause and exit text. */ failure?: string | CodexFailureText; /** Issue #251: the reset Codex's session file recorded for the failure, passed to turnFailure. */ failureReset?: LimitReset; /** Issue #201: the network code the fault carries. */ faultCode?: NetworkCode; plan?: string; raw?: string; touchProject?: boolean; editRecord?: string; onCall?: () => void; /** Issue #153: the turn waits for this promise (interruptibly) before it is taken. */ gate?: () => Promise<void>; /** Issue #276: on a Claude Code reviewer's session, the request is refused as too long. */ sessionTooLong?: boolean; /** Issue #264 (W4-R1-S35-1): a step part's turn announced with AgentCallStarted and AgentCallEnded of purpose review, as the Codex adapter announces every turn. */ callEvents?: boolean };
+export type ReviewStep = Review & { inputTokens?: number; fault?: string; /** Issue #233: fails the turn by the adapter's own mapping, turnFailure of src/codex.ts, from this message, or, issue #270, a failure's recorded cause and exit text. */ failure?: string | CodexFailureText; /** Issue #251: the reset Codex's session file recorded for the failure, passed to turnFailure. */ failureReset?: LimitReset; /** Issue #201: the network code the fault carries. */ faultCode?: NetworkCode; plan?: string; raw?: string; touchProject?: boolean; editRecord?: string; onCall?: () => void; /** Issue #153: the turn waits for this promise (interruptibly) before it is taken; issue #278: a fallback step's too. */ gate?: () => Promise<void>; /** Issue #278: called when a fallback turn begins, before its gate. */ onStart?: () => void; /** Issue #276: on a Claude Code reviewer's session, the request is refused as too long. */ sessionTooLong?: boolean; /** Issue #264 (W4-R1-S35-1): a step part's turn announced with AgentCallStarted and AgentCallEnded of purpose review, as the Codex adapter announces every turn. */ callEvents?: boolean };
 
 /** One scripted turn's outcome, as the scripted reviewer's session reads it. */
 type ScriptedTurn = { text: string; inputTokens: number | null; fault: string | null; faultCode: NetworkCode | null; failure: CodexFailureText | null; failureReset: LimitReset | null; sessionTooLong: boolean };
@@ -766,7 +766,7 @@ export class ScriptedReviewer implements ReviewerShape {
           const key = source === "fallback" ? null : partOf(prompt);
           const thread = turns > 0 ? sessionId : null;
           turns += 1;
-          const taken = source === "fallback" ? Effect.sync(() => this.fallbackTurn(prompt)) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : this.partGated(key).pipe(Effect.andThen(Effect.sync(() => this.partTurn(prompt, key))));
+          const taken = source === "fallback" ? this.fallbackGated().pipe(Effect.andThen(Effect.sync(() => this.fallbackTurn(prompt)))) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : this.partGated(key).pipe(Effect.andThen(Effect.sync(() => this.partTurn(prompt, key))));
           return taken.pipe(Effect.map((reply) => ({ ...reply, thread })));
         }).pipe(
           Effect.flatMap((reply): ReturnType<ReviewSession["review"]> =>
@@ -780,6 +780,15 @@ export class ScriptedReviewer implements ReviewerShape {
           ),
         ),
     };
+    });
+  }
+  /** Issue #278: the next fallback step's `onStart`, then its gate, waited for interruptibly before its turn is taken. */
+  private fallbackGated(): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const step = this.fallbackReviews?.[0];
+      step?.onStart?.();
+      const gate = step?.gate;
+      return gate === undefined ? Effect.void : Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void)));
     });
   }
   /** Issue #276: a turn of the scripted fallback reviewer, from `fallbackReviews`; without one, it raises nothing. */
@@ -1224,7 +1233,7 @@ export function testWiring(repo: string, options: TestOptions = {}): { wiring: W
   const suite = new ScriptedSuite(options.suite ?? [], options.suiteReports ?? []);
   const wiring: Wiring = {
     ui: Effect.succeed(shownUi),
-    platform: platformLayer,
+    platform: options.platform ?? platformLayer,
     ...(options.store === undefined ? {} : { store: options.store }),
     ...(options.openQuestions === undefined ? {} : { openQuestions: options.openQuestions }),
     sdk: new FakeSdk(),
