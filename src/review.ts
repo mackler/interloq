@@ -371,17 +371,21 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
             if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
           }
         });
+        // Issue #285 (S9): the replacement's prompt, held while the planner has no session, so that a retry of a replacement
+        // that faulted before its session existed sends it again rather than the bare text.
+        const pending = yield* Ref.make<string | null>(null);
         const attempt = () =>
           Effect.gen(function* () {
             // Issue #285: a continued session refused as too long is replaced at once, inside the attempt so the guards cover
             // it, where the request can be carried by a new session; the replacement is a first request, whose refusal halts.
             const halts = (e: PlannerSessionTooLong) => Effect.fail(new ClaudeSessionTooLong({ message: e.message }));
             const result = yield* Effect.result(
-              planner.planning(text, schema, purpose, capability).pipe(
+              planner.planning((yield* Ref.get(pending)) ?? text, schema, purpose, capability).pipe(
                 Effect.catchTag("PlannerSessionTooLong", (e) =>
                   fresh === null
                     ? halts(e)
                     : Effect.gen(function* () {
+                        yield* Ref.set(pending, fresh);
                         yield* planner.renew;
                         const line = prompts.sessionReplacedLine(e.session, e.message);
                         yield* ui.say(line);
@@ -391,6 +395,7 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
                 ),
               ),
             );
+            if ((yield* planner.sessionId) !== null) yield* Ref.set(pending, null);
             yield* check;
             return yield* Effect.fromResult(result);
           });

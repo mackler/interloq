@@ -495,6 +495,13 @@ export class ScriptedPlanner implements PlannerShape {
   private continuedNow(): boolean {
     return (this.root.history.get(this.session)?.length ?? 0) > 1;
   }
+  /**
+   * Issue #285 (S10): the one place a scripted planning step's `sessionTooLong` is read, for every planning schema: its
+   * refusal as the adapter maps it, or null.
+   */
+  private refusal(step: Readonly<{ sessionTooLong?: string }>, prompt: string): ClaudeSessionTooLong | PlannerSessionTooLong | null {
+    return step.sessionTooLong === undefined ? null : this.tooLong(step.sessionTooLong, prompt);
+  }
   /** Issue #285: the refusal of a request as too long, as the adapter maps it: PlannerSessionTooLong on a continued session. */
   private tooLong(message: string, prompt: string): ClaudeSessionTooLong | PlannerSessionTooLong {
     return this.continuedNow() ? new PlannerSessionTooLong({ session: this.session, message, sent: prompt }) : new ClaudeSessionTooLong({ message });
@@ -536,7 +543,10 @@ export class ScriptedPlanner implements PlannerShape {
         const callId = `scripted-${++root.callCount}`;
         const notify = (e: UiEvent) => (root.ui === null ? Effect.void : root.ui.notify(e));
         return notify({ _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId }).pipe(
-          Effect.andThen(this.gated(step ?? {}, Effect.succeed({ output: step === undefined ? { entries: [] } : withCorrectionPassages(step.output), costUsd: 0.01, inputTokens: null }))),
+          Effect.andThen(this.gated(step ?? {}, Effect.suspend(() => {
+            const refused = this.refusal(step ?? {}, prompt);
+            return refused !== null ? Effect.fail(refused) : Effect.succeed({ output: step === undefined ? { entries: [] } : withCorrectionPassages(step.output), costUsd: 0.01, inputTokens: null });
+          }))),
           Effect.onExit((exit) => notify({ _tag: "AgentCallEnded", agent: "claude", ok: Exit.isSuccess(exit), callId })),
         );
       });
@@ -608,7 +618,8 @@ export class ScriptedPlanner implements PlannerShape {
       if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
       if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
       if (step.defect !== undefined) return Effect.die(new Error(step.defect));
-      if (step.sessionTooLong !== undefined) return Effect.fail(this.tooLong(step.sessionTooLong, prompt));
+      const refused = this.refusal(step, prompt);
+      if (refused !== null) return Effect.fail(refused);
       if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
       if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
       return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1, inputTokens: null });
@@ -632,7 +643,8 @@ export class ScriptedPlanner implements PlannerShape {
     step.onCall?.();
     if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
     if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
-    if (step.sessionTooLong !== undefined) return Effect.fail(this.tooLong(step.sessionTooLong, prompt));
+    const refused = this.refusal(step, prompt);
+    if (refused !== null) return Effect.fail(refused);
     if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
     if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
     if (step.usage) this.recordUsage();

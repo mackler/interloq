@@ -25,3 +25,39 @@ test("a scripted continued sessionTooLong with a renewal records the replacement
   assert.deepEqual(root.history.get("renewed-1"), ["R<implement>"]);
   assert.equal(root.execSessions.at(-1), "renewed-1");
 });
+
+// S10 (W1-R1-2-1): the scripted planner's terms requests honor sessionTooLong as its other planning requests do.
+const termsRun = (view: ScriptedPlanner, prompt: string, schema: typeof S.TermsWrite | typeof S.TermsResponse) =>
+  Effect.runPromise(Effect.result(view.planning(prompt, schema)).pipe(Effect.provideService(Decider, noDecider)));
+const tagOf = (r: Awaited<ReturnType<typeof termsRun>>): string => (r._tag === "Failure" ? (r.failure as { _tag: string })._tag : "Success");
+
+test("S10 (a): a terms request scripted sessionTooLong as its view's first request is ClaudeSessionTooLong", async () => {
+  const root = new ScriptedPlanner(pathsOf(tempRepo()), [], []);
+  root.terms = [{ sessionTooLong: "Prompt is too long" }];
+  const view = Effect.runSync(root.fresh) as ScriptedPlanner;
+  assert.equal(tagOf(await termsRun(view, "write the terms", S.TermsWrite)), "ClaudeSessionTooLong");
+});
+
+test("S10 (b): a terms response scripted sessionTooLong after a request on the same view is PlannerSessionTooLong", async () => {
+  const root = new ScriptedPlanner(pathsOf(tempRepo()), [], []);
+  root.terms = [{ output: { entries: [] } }, { sessionTooLong: "Prompt is too long" }];
+  const view = Effect.runSync(root.fresh) as ScriptedPlanner;
+  await termsRun(view, "write the terms", S.TermsWrite);
+  const result = await termsRun(view, "respond to the review", S.TermsResponse);
+  assert.equal(tagOf(result), "PlannerSessionTooLong");
+  assert.ok(result._tag === "Failure");
+  const failure = result.failure as { session: string; sent: string };
+  assert.equal(failure.session, Effect.runSync(view.sessionId));
+  assert.equal(failure.sent, "respond to the review");
+});
+
+test("S10 (c): after renew a terms request scripted sessionTooLong is a first request again", async () => {
+  const root = new ScriptedPlanner(pathsOf(tempRepo()), [], []);
+  root.terms = [{ output: { entries: [] } }, { sessionTooLong: "Prompt is too long" }];
+  const view = Effect.runSync(root.fresh) as ScriptedPlanner;
+  await termsRun(view, "write the terms", S.TermsWrite);
+  Effect.runSync(view.renew);
+  assert.equal(tagOf(await termsRun(view, "respond again", S.TermsResponse)), "ClaudeSessionTooLong");
+  assert.equal(Effect.runSync(view.sessionId), "renewed-1");
+  assert.equal(Effect.runSync(view.opening), "write the terms");
+});

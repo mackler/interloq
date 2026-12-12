@@ -618,6 +618,9 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
       Effect.gen(function* () {
         const decider = yield* Decider;
         const stop = yield* Ref.make<Stop | null>(null);
+        // Issue #285 (S9): the renewal's prompt, held while the session does not exist, so that a retry of a renewal that
+        // faulted before its session existed sends it again rather than the continue prompt alone.
+        const pendingRenewal = yield* Ref.make<string | null>(null);
         /**
          * One request of an attempt. Issue #285: where Claude Code refuses a continued session as too long and the caller
          * gave a renewal, the session is replaced and the request made again at once with what the renewal gives, within
@@ -660,7 +663,9 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
               if (!continued || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: outcome.error ?? "" }));
               // Issue #285: a continued one is made again in a new session, given what the renewal gives.
               yield* replaced(session, outcome.error ?? "");
-              return yield* request(renewal(text), n, false);
+              const renewed = renewal(text);
+              yield* Ref.set(pendingRenewal, renewed);
+              return yield* request(renewed, n, false);
             }
             // Issue #68: a usage limit with a stated reset is waited out like a transport fault is retried, under the
             // same conditions; a valid report before either stands. Issue #157: so is a process that ended.
@@ -683,8 +688,12 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
          */
         const attempt = (n: number): Effect.Effect<ExecCallOutcome, CallbackError | ClaudeSessionTooLong | TransportFault | UsageLimited | ProcessEnded> =>
           Effect.gen(function* () {
-            const text = n === 1 ? prompt : prompts.executionContinuePrompt;
-            return yield* request(text, n, yield* continuing(session, opening, text));
+            const text = (yield* Ref.get(pendingRenewal)) ?? (n === 1 ? prompt : prompts.executionContinuePrompt);
+            return yield* request(text, n, yield* continuing(session, opening, text)).pipe(
+              Effect.ensuring(Effect.gen(function* () {
+                if ((yield* Ref.get(session)) !== null) yield* Ref.set(pendingRenewal, null);
+              })),
+            );
           });
         // The retry lives here, where the call's session, stop and reporter are (P2-R2-1): no TransportFault leaves.
         // Issue #157: nor does a ProcessEnded, which becomes the call's outcome once its retries are used up.

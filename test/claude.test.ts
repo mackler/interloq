@@ -25,6 +25,8 @@ import { bashResult, bashUse, changed, monitorResult, monitorUse, noTasksChanged
 import { assistantText, assistantTool, failure, FakeSdk, init, limitError, limitResult, messages, rateLimit, reportStep, success, type Script } from "./fakeSdk.ts";
 import { noDecider, noReporter, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, questionOf, para, plain, term , TEST_ROOT } from "./helpers.ts";
 import { planningCall } from "../src/review.ts";
+import { after } from "../src/sessionReplay.ts";
+import { ASK } from "../src/retry.ts";
 import { USAGE_LIMIT_MARGIN_SECONDS } from "../src/retry.ts";
 import { timeOfDayIn, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 
@@ -2198,4 +2200,65 @@ test("issue #285: renewals between faults stop at the exhaustion of the transpor
   const fake = await planner(scripts, [{ beside: prompts.TRANSPORT_ANSWERS.stop }], { maxTransportRetries: 2, transportRetryDelaySeconds: 0.01 });
   await assert.rejects(run(fake.planner.executing("implement the plan", noReporter, renewal)), (e: unknown) => tag(e) === "AgentUnreachable");
   assert.equal(fake.sdk.calls.length, 5);
+});
+
+// Issue #285, S9 (W1-R1-1, W1-R1-3-1): a replacement that faults before its session exists keeps its replacement prompt
+// on the retry, until a session id exists.
+const beforeInit = (fault: () => unknown): Script => () => (async function* () {
+  throw fault();
+})();
+const replayedCall = (fake: Awaited<ReturnType<typeof planner>>) =>
+  planningCall("the request", schema, "planning", "records", null, null, ASK, after("the context")).pipe(Effect.provideService(Planner, fake.planner), Effect.provide(fake.deps));
+
+test("S9 (a): a planning replacement that faults before init is retried with the replacement prompt, said once", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), beforeInit(econnreset), messages(init("s-2"), success({ questions_for_user: [] }))], [], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  await run(replayedCall(fake));
+  assert.equal(fake.sdk.calls.length, 4);
+  const fresh = prompts.freshSessionPrompt("the context", [], "the request");
+  assert.equal(fake.sdk.calls[2].prompt, fresh);
+  assert.equal(fake.sdk.calls[3].prompt, fresh);
+  assert.equal(fake.sdk.calls[3].options.resume, undefined);
+  const line = prompts.sessionReplacedLine("s-1", tooLongText);
+  assert.equal(fs.readFileSync(path.join(fake.dir, "conversation.md"), "utf8").split(line).length - 1, 1);
+});
+
+test("S9 (b): a retried planning replacement refused for length halts with ClaudeSessionTooLong", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), beforeInit(econnreset), messages(init("s-2"), tooLongResult())], [], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  const result = await run(Effect.result(replayedCall(fake)));
+  assert.ok(result._tag === "Failure");
+  assert.equal(tag(result.failure), "ClaudeSessionTooLong");
+  assert.equal(fake.sdk.calls[3].prompt, prompts.freshSessionPrompt("the context", [], "the request"));
+});
+
+test("S9 (c): a planning replacement that faults after init is retried by resuming the new session with the ordinary text", async () => {
+  const afterInit: Script = () => (async function* () {
+    yield init("s-2");
+    throw econnreset();
+  })();
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), afterInit, messages(init("s-2"), success({ questions_for_user: [] }))], [], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  await run(replayedCall(fake));
+  assert.equal(fake.sdk.calls[3].prompt, "the request");
+  assert.equal(fake.sdk.calls[3].options.resume, "s-2");
+});
+
+test("S9 (d): an execution replacement that faults before init is retried with the renewal, not the continue prompt alone", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), beforeInit(econnreset), messages(init("s-2"), success(report))], [], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  const outcome = await run(fake.planner.executing("implement the plan", noReporter, renewal));
+  assert.equal(outcome.status, "finished");
+  assert.equal(fake.sdk.calls.length, 4);
+  assert.equal(fake.sdk.calls[3].prompt, renewal("implement the plan"));
+  assert.equal(fake.sdk.calls[3].options.resume, undefined);
+});
+
+test("S9 (e): execution replacements failing before init exhaust the one transport budget", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), messages(dropped503), messages(dropped503)], [{ beside: prompts.TRANSPORT_ANSWERS.stop }], { maxTransportRetries: 1, transportRetryDelaySeconds: 0.01 });
+  await run(fake.planner.planning("the opening", schema));
+  await assert.rejects(run(fake.planner.executing("implement the plan", noReporter, renewal)), (e: unknown) => tag(e) === "AgentUnreachable");
+  assert.equal(fake.sdk.calls.length, 4);
+  assert.equal(fake.sdk.calls[3].prompt, renewal("implement the plan"));
+  assert.equal(fake.sdk.calls[3].options.resume, undefined);
 });

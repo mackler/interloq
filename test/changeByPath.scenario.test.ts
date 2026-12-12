@@ -92,3 +92,20 @@ test("(d) a by-path response followed by an investigation turn refused on its se
   assert.deepEqual(probe.planner.capabilities.slice(at, at + 3), ["readProject", "readProject", "readProject"]);
   assert.equal(code, 0, read(probe.dir, "conversation.md").slice(-2000));
 });
+
+test("(c2) a validation repair turn refused after the embedded response decoded makes no by-path try; the renewed request replays the response and its reply; 1", async () => {
+  const { code, probe } = await run({
+    steps: [{ output: noQuestions, plan: "v1" }, { output: respond([]) }, { sessionTooLong: TOO_LONG }, { sessionTooLong: TOO_LONG }],
+    reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }],
+    execs: [finished],
+  });
+  assert.equal(code, 1);
+  assert.ok(probe.ui.said.some((l) => l.includes(`HALTED: ${prompts.sessionTooLongText(TOO_LONG)}`)), probe.ui.said.join("\n"));
+  assert.ok(!probe.planner.prompts.some((p) => p.includes(prompts.CHANGE_BY_PATH_SENTENCE)));
+  assert.ok(!read(probe.dir, "conversation.md").includes("the response's prompt was too long even for a new session"));
+  const [, response, repair] = probe.planner.prompts;
+  assert.ok(repair!.includes("W1-R1-1"), repair);
+  const renewed = probe.planner.history.get("renewed-1")?.[0];
+  assert.ok(renewed !== undefined, [...probe.planner.history.keys()].join(","));
+  inOrder(renewed, [prompts.FRESH_SESSION_SENTENCE, response!, prompts.EARLIER_REPLY_HEADING, '"dispositions"', prompts.REQUEST_NOW_HEADING, repair!]);
+});
