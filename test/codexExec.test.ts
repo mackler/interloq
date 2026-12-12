@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import type { ThreadEvent, ThreadOptions } from "@openai/codex-sdk";
 import { Effect, Layer, Result } from "effect";
 import { makeCodexReviewer } from "../src/codex.ts";
-import { type CodexExecutable, codexThread, findCodexExecutable } from "../src/codexExec.ts";
+import { CliExited, type CodexExecutable, codexThread, findCodexExecutable } from "../src/codexExec.ts";
 import type { RunError } from "../src/errors.ts";
 import { platformLayer } from "../src/platform.ts";
 import * as S from "../src/schema.ts";
@@ -375,4 +375,40 @@ test("a CLI that exits with no recorded cause but a session-file reset fails wit
   const e = await failure(codexThread(Result.succeed(exe), OPTIONS, { ...process.env, CODEX_HOME: home }));
   assert.ok(e instanceof RecordedFailure);
   assert.deepEqual(e.failure, { kind: "plain", text: PLAIN_EXIT + "\n" });
+});
+
+// Issue #284: the CLI's output is read at `\n` alone. readline also ended a line at U+2028 and U+2029, which an
+// event carries raw inside a string (JSON.stringify writes them raw), and cut that event in two.
+const SEPARATED_EVENTS = [
+  { type: "thread.started", thread_id: "th-sep" },
+  { type: "item.completed", item: { id: "c1", type: "command_execution", command: "printf", aggregated_output: "x y z", exit_code: 0, status: "completed" } },
+  { type: "item.completed", item: { id: "m1", type: "agent_message", text: '{"issues":[]}' } },
+  { type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } },
+];
+
+/** A CLI that reads its prompt and prints the given text as its output. */
+const printingText = (text: string, exit = 0): CodexExecutable => {
+  const file = path.join(DIR, `events-${scripts + 1}.jsonl`);
+  fs.writeFileSync(file, text);
+  return executable(`#!/bin/sh\ncat > /dev/null\ncat ${file}\nexit ${exit}\n`);
+};
+
+/** The events a turn yields from these lines, as eventOf gives them (the usage's cache writes defaulted to 0). */
+const expected = SEPARATED_EVENTS.map((e) => (e.type === "turn.completed" ? { ...e, usage: { ...e.usage, cache_write_input_tokens: 0 } } : e));
+
+for (const [name, end] of [["\\n", "\n"], ["\\r\\n", "\r\n"]] as const) {
+  test(`issue #284: an event carrying raw U+2028 and U+2029 is read whole, lines ended by ${name}`, async () => {
+    const text = SEPARATED_EVENTS.map((e) => JSON.stringify(e) + end).join("");
+    assert.ok(text.includes(" ") && text.includes(" "), "the fixture holds both characters raw");
+    const thread = codexThread(Result.succeed(printingText(text)), OPTIONS, { ...process.env, CODEX_HOME: DIR });
+    const { events } = await thread.runStreamed("prompt");
+    assert.deepEqual(await consume(events).catch((e: unknown) => e), expected);
+  });
+}
+
+test("issue #284: a CLI that exits nonzero after a cut-off line fails with its exit, not the fragment", async () => {
+  const text = `${JSON.stringify(SEPARATED_EVENTS[0])}\n{"type":"item.completed",`;
+  const thread = codexThread(Result.succeed(printingText(text, 1)), OPTIONS, { ...process.env, CODEX_HOME: DIR });
+  const { events } = await thread.runStreamed("prompt");
+  await assert.rejects(consume(events), (e: unknown) => e instanceof CliExited);
 });

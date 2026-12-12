@@ -24,11 +24,10 @@ import { mkdtemp, open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { ThreadEvent, ThreadOptions, TurnOptions } from "@openai/codex-sdk";
 import { Result } from "effect";
-import { type CliExit, codexArgs, codexEnv, plainFailure, RecordedFailure, sessionFailureOf, sessionLimitResetOf, streamFailureOf, turnEnd } from "./codexArgs.ts";
+import { type CliExit, codexArgs, codexEnv, lastLine, plainFailure, RecordedFailure, sessionFailureOf, sessionLimitResetOf, splitLines, streamFailureOf, turnEnd } from "./codexArgs.ts";
 import type { LimitReset } from "./limitReset.ts";
 import type { SdkThread } from "./sdk.ts";
 
@@ -221,16 +220,24 @@ async function* turnLines(
   });
   child.stdin.write(input);
   child.stdin.end();
-  const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  // Issue #284: decoded as UTF-8 (a character split across chunks decoded whole) and split at \n alone.
+  child.stdout.setEncoding("utf8");
   try {
-    for await (const line of lines) yield line;
+    let rest = "";
+    for await (const chunk of child.stdout as AsyncIterable<string>) {
+      const split = splitLines(rest, chunk);
+      rest = split.rest;
+      for (const line of split.lines) if (line !== "") yield line;
+    }
     // The exit is awaited before the kept error is read, so a write error that arrives after the output ended still wins.
     const exit = kept.first === null ? await exited : { code: null, signal: null };
     const end = turnEnd(kept.first, exit, Buffer.concat(stderr).toString("utf8"));
     if (end?.kind === "kept") throw end.error;
     if (end?.kind === "exited") throw new CliExited(end.text);
+    // Only after a clean exit: a CLI that ended otherwise fails with its own exit, never with the fragment it left.
+    const last = lastLine(rest);
+    if (last !== null && last !== "") yield last;
   } finally {
-    lines.close();
     child.stderr.off("data", onStderr);
     if (child.exitCode === null && child.signalCode === null) child.kill();
   }
