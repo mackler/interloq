@@ -2088,3 +2088,114 @@ test("issue #201: an execution call unreachable beyond its retries, by a code in
   assert.deepEqual(fake.ui.asked, []);
   assert.equal(fake.ui.notified.filter((e) => e._tag === "NetworkRetrying").length, failures - quickRetry.maxTransportRetries);
 });
+
+// Issue #285: a request refused as too long on a session that already had a request is made again in a new session.
+const tooLongText = "Prompt is too long";
+const dropped503: SDKMessage = { type: "result", subtype: "success", is_error: true, api_error_status: 503, terminal_reason: "api_error", result: "API Error: 503 upstream", total_cost_usd: 0, num_turns: 1 } as unknown as SDKMessage;
+
+test("issue #285: a planning call refused on its planner's first request is ClaudeSessionTooLong", async () => {
+  const fake = await planner([messages(init("s-1"), tooLongResult())]);
+  assert.equal(await failedTag(fake), "ClaudeSessionTooLong");
+});
+
+test("issue #285: a planning call refused after a successful request is PlannerSessionTooLong; after renew the next call starts a new session, the opening kept", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), messages(init("s-2"), success({ questions_for_user: [] }))]);
+  await run(fake.planner.planning("the opening", schema));
+  const refused = await run(Effect.result(fake.planner.planning("the second", schema)));
+  assert.ok(refused._tag === "Failure");
+  const failure = refused.failure as { _tag: string; session?: string; sent?: string; message?: string };
+  assert.equal(failure._tag, "PlannerSessionTooLong");
+  assert.equal(failure.session, "s-1");
+  assert.equal(failure.sent, "the second");
+  assert.match(failure.message ?? "", /too long/);
+  await run(fake.planner.renew);
+  await run(fake.planner.planning("the replacement", schema));
+  assert.equal(fake.sdk.calls[2].options.resume, undefined);
+  assert.equal(await run(fake.planner.opening), "the opening");
+  assert.equal(await run(fake.planner.sessionId), "s-2");
+});
+
+const renewal = (sent: string): string => `RENEWED<${sent}>`;
+
+test("issue #285: an execution refused on a continued session, with a renewal, is made again at once in a new session", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), messages(init("s-2"), success(report))]);
+  await run(fake.planner.planning("the opening", schema));
+  const outcome = await run(fake.planner.executing("implement the plan", noReporter, renewal));
+  assert.equal(outcome.status, "finished");
+  assert.equal(fake.sdk.calls.length, 3);
+  assert.equal(fake.sdk.calls[2].options.resume, undefined);
+  assert.equal(fake.sdk.calls[2].prompt, renewal("implement the plan"));
+  const line = prompts.sessionReplacedLine("s-1", tooLongText);
+  assert.ok(fake.ui.said.includes(line), fake.ui.said.join("\n"));
+  assert.ok(fs.readFileSync(path.join(fake.dir, "conversation.md"), "utf8").includes(line));
+});
+
+test("issue #285: an execution refused on a continued session with no renewal is ClaudeSessionTooLong", async () => {
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult())]);
+  await run(fake.planner.planning("the opening", schema));
+  const result = await run(Effect.result(fake.planner.executing("implement the plan", noReporter)));
+  assert.ok(result._tag === "Failure");
+  assert.equal(tag(result.failure), "ClaudeSessionTooLong");
+});
+
+test("issue #285: an execution refused as its session's first request is ClaudeSessionTooLong, with or without a recorded stop", async () => {
+  const questions = [{ question: "A or B?", options: [{ label: "A", description: "a" }] }];
+  const stopped: Script = (call) => (async function* () {
+    yield init("s-1");
+    await permission(call.options)("AskUserQuestion", { questions }, callContext());
+    yield tooLongResult();
+  })();
+  for (const [scripts, answers] of [[[messages(init("s-1"), tooLongResult())], []], [[stopped], ["A"]]] as const) {
+    const fake = await planner([...scripts], [...answers]);
+    const result = await run(Effect.result(fake.planner.executing("implement the plan", noReporter, renewal)));
+    assert.ok(result._tag === "Failure");
+    assert.equal(tag(result.failure), "ClaudeSessionTooLong");
+    assert.equal(fake.sdk.calls.length, 1);
+  }
+});
+
+test("issue #285: a continued execution whose stop was recorded and which is then refused keeps the stop in its new session", async () => {
+  const questions = [{ question: "A or B?", options: [{ label: "A", description: "a" }] }];
+  const stopped: Script = (call) => (async function* () {
+    yield init("s-1");
+    await permission(call.options)("AskUserQuestion", { questions }, callContext());
+    yield tooLongResult();
+  })();
+  const seen: (string | undefined)[] = [];
+  const replacement: Script = (call) => (async function* () {
+    yield init("s-2");
+    seen.push(decision(await runHook(call.options, "Write")));
+    seen.push(decision(await runHook(call.options, "StructuredOutput")));
+    yield success({ ...report, status: "needs_input" });
+  })();
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), stopped, replacement], ["A"]);
+  await run(fake.planner.planning("the opening", schema));
+  const outcome = await run(fake.planner.executing("implement the plan", noReporter, renewal));
+  assert.equal(fake.sdk.calls.length, 3);
+  assert.equal(fake.sdk.calls[2].options.resume, undefined);
+  assert.deepEqual(seen, ["deny", undefined]);
+  assert.ok(outcome.status === "needs_input");
+  assert.equal(outcome.userInput, "A or B? -> A");
+});
+
+test("issue #285: a resumed attempt refused after a transport fault is renewed with the continue prompt, and the run goes on", async () => {
+  const first: Script = () => (async function* () {
+    yield init("s-1");
+    throw econnreset();
+  })();
+  const fake = await planner([first, messages(init("s-1"), tooLongResult()), messages(init("s-2"), success(report))], [], quickRetry);
+  const outcome = await run(fake.planner.executing("implement the plan", noReporter, renewal));
+  assert.equal(outcome.status, "finished");
+  assert.equal(fake.sdk.calls.length, 3);
+  assert.equal(fake.sdk.calls[1].prompt, prompts.executionContinuePrompt);
+  assert.equal(fake.sdk.calls[2].prompt, renewal(prompts.executionContinuePrompt));
+  assert.equal(fake.sdk.calls[2].options.resume, undefined);
+});
+
+test("issue #285: renewals between faults stop at the exhaustion of the transport retries", async () => {
+  const fault = (id: string): Script => messages(init(id), dropped503);
+  const scripts = [fault("s-1"), messages(init("s-1"), tooLongResult()), fault("s-2"), messages(init("s-2"), tooLongResult()), fault("s-3"), fault("s-3"), fault("s-3")];
+  const fake = await planner(scripts, [{ beside: prompts.TRANSPORT_ANSWERS.stop }], { maxTransportRetries: 2, transportRetryDelaySeconds: 0.01 });
+  await assert.rejects(run(fake.planner.executing("implement the plan", noReporter, renewal)), (e: unknown) => tag(e) === "AgentUnreachable");
+  assert.equal(fake.sdk.calls.length, 5);
+});

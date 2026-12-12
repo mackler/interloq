@@ -2324,13 +2324,27 @@ export type WorkExecution = Readonly<{ outcome: ExecOutcome; plan: string }>;
  * this work review's phase in the work-review log, changes.diff, requirements.md where the run has one and
  * user-decisions.md verbatim, and (issue #117) the report of the phase's execution and the plan as its end left it.
  */
-export function workRespondPrompt(root: RunRoot, phase: number, round: number, context: RespondContext, execution: WorkExecution, task: string): string {
+/**
+ * Issue #285 (requirement 3, decision Q1): how a work response is given the change. `Embedded`, the diff copied in, and
+ * no tool; `ByPath`, once a new session refused the embedded prompt as too long: the diff named by its path, which
+ * Claude Code may read with Read, Grep and Glob and not change.
+ */
+export type ChangeShown = Readonly<{ _tag: "Embedded" }> | Readonly<{ _tag: "ByPath" }>;
+export const CHANGE_EMBEDDED: ChangeShown = { _tag: "Embedded" };
+export const CHANGE_BY_PATH: ChangeShown = { _tag: "ByPath" };
+/** Why the by-path form does not copy the diff in, and what Claude Code may do with it. */
+export const CHANGE_BY_PATH_SENTENCE =
+  "The diff is not copied into this response, because the response was too long for Claude Code to accept with it: read it, and any file of the project, with Read, Grep and Glob; change nothing.";
+
+export function workRespondPrompt(root: RunRoot, phase: number, round: number, context: RespondContext, execution: WorkExecution, task: string, change: ChangeShown = CHANGE_EMBEDDED): string {
   const entries = context.log.filter((e) => e.phase === phase);
+  const byPath = change._tag === "ByPath";
+  const diffPath = `${runDir(root)}/${pathOf({ kind: "changes", phase })}`;
   const records = context.records;
   const requirementsText = records?.requirements ?? null;
   const requirements = requirementsText === null ? "" : `\n\nThe requirements (${runDir(root)}/${pathOf({ kind: "requirements" })}):\n${requirementsText}`;
   return `${runDir(root)}/${pathOf({ kind: "review", subject: { work: phase }, round })} contains a review of the work done in the project (the diff in ${runDir(root)}/${pathOf({ kind: "changes", phase })}).
-You cannot use any tool in this response: the task, the review, the earlier entries of this work review's log, the diff, ${requirementsText === null ? "" : "the requirements, "}the user's decisions, the report of execution phase ${phase} and the plan with its steps' statuses are below. This response runs in a Claude Code session of its own, which has not seen the planning or the execution: it has only what is below. Answer with the final structured output only.
+${byPath ? `${CHANGE_BY_PATH_SENTENCE} The task, the review, the earlier entries of this work review's log, ${requirementsText === null ? "" : "the requirements, "}the user's decisions, the report of execution phase ${phase} and the plan with its steps' statuses are below; the diff is at ${diffPath}.` : `You cannot use any tool in this response: the task, the review, the earlier entries of this work review's log, the diff, ${requirementsText === null ? "" : "the requirements, "}the user's decisions, the report of execution phase ${phase} and the plan with its steps' statuses are below.`} This response runs in a Claude Code session of its own, which has not seen the planning or the execution: it has only what is below. Answer with the final structured output only.
 ${respondRules(root, "where every correction this review accepts is one you and Codex both state \"records\", \"check\" or \"trivial\", the corrections are made in place in this review's session after it, with no new plan; otherwise every correction is made in a later execution phase after the plan has been revised; do not modify any file")}
 ${WORK_EFFECT_RESPONSE_RULE}
 ${CORRECTION_SCOPE_RESPONSE_RULE}
@@ -2349,8 +2363,8 @@ ${JSON.stringify(context.review, null, 2)}
 The earlier entries of work review ${phase} in ${runDir(root)}/${pathOf({ kind: "log", subject: { work: phase } })}:
 ${entries.length === 0 ? "(none)" : JSON.stringify(entries, null, 2)}
 
-The diff (${runDir(root)}/${pathOf({ kind: "changes", phase })}):
-${records?.changes ?? "(not available)"}
+The diff (${diffPath}):
+${byPath ? `(not copied in: read ${diffPath})` : (records?.changes ?? "(not available)")}
 
 The report of execution phase ${phase}:
 Status: ${execution.outcome.status}
@@ -5785,3 +5799,45 @@ export const ownTemporaryNote = (paths: readonly string[]): string =>
   paths.length === 0
     ? ""
     : ` ${paths.join(", ")} ${paths.length === 1 ? "is a temporary file" : "are temporary files"} of Interloq's own record writes (<file>.tmp-<process id>-<n>): Interloq left ${paths.length === 1 ? "it" : "them"}, not an agent, which is a defect of Interloq.`;
+
+// Issue #285: a Claude Code request made again in a new session after Claude Code refused its session as too long.
+/** The sentence that opens every request made again in a new session after a refusal for length. */
+export const FRESH_SESSION_SENTENCE =
+  "This request is made in a new Claude Code session, because Claude Code refused the earlier session as too long; what the request relies on from that session is given below.";
+/** The heading of an earlier request of the refused session, given to the new session. */
+export const EARLIER_REQUEST_HEADING = "The earlier request:";
+/** The heading of the reply to an earlier request, as recorded. */
+export const EARLIER_REPLY_HEADING = "Your reply to it, as recorded:";
+/** The heading of the request being made now. */
+export const REQUEST_NOW_HEADING = "The request now:";
+/** The heading of the first request of the phase's earlier session. */
+export const SESSION_OPENING_HEADING = "The first request of this phase's earlier session:";
+/** The headings of a review loop's replay context. */
+export const REPLAYED_REVIEW_HEADING = "Codex's review of this cycle:";
+export const REPLAYED_LOG_HEADING = "The entries of this review's issue log:";
+/** One earlier request and its reply, as given to a new session. */
+export type ReplayedExchange = Readonly<{ prompt: string; reply: string }>;
+/** A text under its heading, the one form of every section of a replayed request. */
+const headed = (heading: string, body: string): string => `${heading}\n\n${body}`;
+/** A request made again in a new session: the sentence, the context, each earlier exchange in order, then the request. */
+export const freshSessionPrompt = (context: string | null, exchanges: readonly ReplayedExchange[], prompt: string): string =>
+  [
+    FRESH_SESSION_SENTENCE,
+    ...(context === null ? [] : [context]),
+    ...exchanges.flatMap((x) => [headed(EARLIER_REQUEST_HEADING, x.prompt), headed(EARLIER_REPLY_HEADING, x.reply)]),
+    headed(REQUEST_NOW_HEADING, prompt),
+  ].join("\n\n");
+/** The opening of the phase's earlier session, under its heading. */
+export const sessionOpeningText = (opening: string): string => headed(SESSION_OPENING_HEADING, opening);
+/** What a review loop's response relies on from its session: the opening, this cycle's review, the loop's log entries and the reviewed file's current text. */
+export const loopReplayContext = (opening: string, review: string, entries: string, fileLabel: string, fileText: string): string =>
+  [sessionOpeningText(opening), headed(REPLAYED_REVIEW_HEADING, review), headed(REPLAYED_LOG_HEADING, entries), headed(`${fileLabel} as it now stands:`, fileText)].join("\n\n");
+/** An execution call made again in a new session: the sentence, the phase's execute prompt, then the continuation. */
+export const freshExecutionPrompt = (executePrompt: string, continuation: string): string =>
+  [FRESH_SESSION_SENTENCE, headed("The execution phase's instructions:", executePrompt), headed(REQUEST_NOW_HEADING, continuation)].join("\n\n");
+/** The line said and written when a request is made again in a new session. */
+export const sessionReplacedLine = (session: string, message: string): string =>
+  `Claude Code refused a request because its session ${session} was too long (${message.trim()}); the request is made again in a new session, which this phase's later requests continue.`;
+/** The line said and written when a code review's response is made once more naming the change by its path (decision Q1). */
+export const changeByPathLine = (phase: number, round: number, path: string, message: string): string =>
+  `Code review ${phase}, cycle ${round}: the response's prompt was too long even for a new session (${message.trim()}); it is made once more in a new session that names the change by its path, ${path}, which Claude Code may read and not change.`;

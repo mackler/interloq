@@ -140,7 +140,8 @@ test("(g) a finished run still ends implemented and writes no relabeling line", 
 
 /** A halt in the work review after an execution that left its change uncommitted (and made no commit). */
 const leavesUncommitted: TestOptions = {
-  steps: [{ output: noQuestions, plan: "v1" }, { sessionTooLong: "Prompt is too long" }],
+  // Issue #285 (decision Q1): the code review's response is refused twice, embedded and by path.
+  steps: [{ output: noQuestions, plan: "v1" }, { sessionTooLong: "Prompt is too long" }, { sessionTooLong: "Prompt is too long" }],
   reviews: [{ issues: [] }, { issues: [{ id: "W1-R1-1", severity: "major", location: "l", problem: "p", evidence: "e", concern: "c", remedy: "r" }] }],
   execScripts: [{ uncommitted: true }],
   execs: [{ status: "finished", summary: "s", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [] }],

@@ -713,7 +713,8 @@ test("issue #122: within a planning phase the write and the response to the plan
   assert.notEqual(sessionOf(probe, write), "test-session");
 });
 
-test("issue #122: within a work review both rounds' responses and a schema repair turn share one session", async () => {
+// Issue #285 (requirement 2): each code-review response starts a session of its own; its repair turn stays on it.
+test("issue #122: within a work review a response and its schema repair turn share one session, and round 2's response has its own", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: { not: "a response" } }, { output: respond([["W1-R1-1", "rejected"]]) }, { output: respond([["W1-R2-1", "rejected"]]) }],
     reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }, { issues: [issue("W1-R2-1")] }, { issues: [] }],
@@ -724,6 +725,6 @@ test("issue #122: within a work review both rounds' responses and a schema repai
   const [write, invalid, repaired, second] = probe.planner.prompts;
   const work = sessionOf(probe, invalid);
   assert.equal(sessionOf(probe, repaired), work, "the repair turn ran on the response's session");
-  assert.equal(sessionOf(probe, second), work, "round 2's response ran on round 1's session");
+  assert.notEqual(sessionOf(probe, second), work, "round 2's response ran on a session of its own");
   assert.notEqual(sessionOf(probe, write), work);
 });

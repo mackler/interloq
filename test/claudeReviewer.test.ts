@@ -124,3 +124,15 @@ test("a usage line that cannot be written fails the turn with that FileSystemErr
   assert.equal(e._tag, "FileSystemError");
   assert.deepEqual(e, refused);
 });
+
+// Issue #285: the planner now refuses a continued session with PlannerSessionTooLong; the reviewer maps it by its own count.
+test("issue #285: a first turn refused after a transport fault on it is still ClaudeSessionTooLong; a later turn ReviewSessionTooLong", async () => {
+  const faulted = await sessions([throwing(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })), tooLong("r-1")]);
+  const session = await Effect.runPromise(faulted.start);
+  assert.equal((await failureOf(session.review("a", S.Review)))._tag, "TransportFault");
+  assert.equal((await failureOf(session.review("a", S.Review)))._tag, "ClaudeSessionTooLong");
+  const later = await sessions([reviewed("r-1"), tooLong("r-1")]);
+  const second = await Effect.runPromise(later.start);
+  await Effect.runPromise(second.review("a", S.Review));
+  assert.equal((await failureOf(second.review("b", S.Review)))._tag, "ReviewSessionTooLong");
+});

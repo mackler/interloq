@@ -17,7 +17,7 @@ import { askAgreed, questionPhase } from "./gatherRequirements.ts";
 import { type PreparationFound, preparationOf } from "./preparedComments.ts";
 import { renderQuestions } from "./render.ts";
 import { type EarlierPlan, undonePlan } from "./earlierPlan.ts";
-import { issueObsoleteLine, issueUpdatedLine, PREPARED_TERMS_CHOICE_LINE, preparationCleanupFailedLine, preparationUsedLine, continuingLine, earlierPlanPrompt, type FirstPlanCause, parkedBranchFirstStepRule, planAfterVerdictPrompt, verdictGivenLine, verdictStandsLine, verdictWithdrawnLine, earlierParkingIncompleteLine, earlierPlanSetAsideLine, earlierPlanTakenLine, earlierRunParkedLine, parkedMergedLine, parkedMergeConflictLine, executionContinuingPrompt, itemStartedLine, NOTHING_TO_SETTLE, refinementInvalidText, refinementWrittenLine, requirementsKeptText, type TrackerStep, processEndedQuestion, processEndedRemaining, processEndedSummary, executePrompt, implementationBeganLine, implementationEndedLine, initialPlanPrompt, planningBeganLine, planNotEndedLine, workReviewBeganLine, revisePlanAfterExecutionPrompt, type ExecStop, execStopRevisionLine, type RevisionCause, suiteBeganLine, suiteCountsLineDroppedLine, suitePartsLine, fallenCountsText, suiteFailedLine, suiteFailureText, suitePassedLine, suiteRepeatLine, suiteStoppedDetails, suiteStoppedFacts, SUITE_OUTPUT_NAME,
+import { issueObsoleteLine, issueUpdatedLine, PREPARED_TERMS_CHOICE_LINE, preparationCleanupFailedLine, preparationUsedLine, continuingLine, earlierPlanPrompt, type FirstPlanCause, parkedBranchFirstStepRule, planAfterVerdictPrompt, verdictGivenLine, verdictStandsLine, verdictWithdrawnLine, earlierParkingIncompleteLine, earlierPlanSetAsideLine, earlierPlanTakenLine, earlierRunParkedLine, parkedMergedLine, parkedMergeConflictLine, executionContinuingPrompt, freshExecutionPrompt, itemStartedLine, NOTHING_TO_SETTLE, refinementInvalidText, refinementWrittenLine, requirementsKeptText, type TrackerStep, processEndedQuestion, processEndedRemaining, processEndedSummary, executePrompt, implementationBeganLine, implementationEndedLine, initialPlanPrompt, planningBeganLine, planNotEndedLine, workReviewBeganLine, revisePlanAfterExecutionPrompt, type ExecStop, execStopRevisionLine, type RevisionCause, suiteBeganLine, suiteCountsLineDroppedLine, suitePartsLine, fallenCountsText, suiteFailedLine, suiteFailureText, suitePassedLine, suiteRepeatLine, suiteStoppedDetails, suiteStoppedFacts, SUITE_OUTPUT_NAME,
   suiteStoppedHistory, suiteStoppedLine, suiteStoppedQuestion, transportPrompt, uncommittedLine, type WorkExecution, suiteAnswerLine, suiteRunningAgainLine, disputeAnsweredLine, disputesRevisionLine, disputeSettledWithoutYouLine, DISPUTE_SENT_BACK_NOTE, type NamedModel } from "./prompts.ts";
 import { appendUserDecision } from "./issueLog.ts";
 import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
@@ -36,7 +36,9 @@ import {
 } from "./testCounts.ts";
 import type { Baseline } from "./records.ts";
 import { plainPieces } from "./pieces.ts";
-import { applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
+import { applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, phaseReplay, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
+import { UNCHANGED } from "./sessionReplay.ts";
+import { ASK } from "./retry.ts";
 import type { Answered, Withdrawn } from "./openDisputes.ts";
 import { reopenedAfterLoop } from "./correctionScope.ts";
 import { CLOSED_SLOT, closeSlot, openBeside, type OpenBeside, openInSlot, programContext, type QuestionDraft, saveOptionFigures, type SlotCell, slotQuestion, suiteStoppedOptions } from "./offer.ts";
@@ -431,16 +433,18 @@ const reportedAfter = (earlier: Reported, call: Reported): Reported => ({ checks
  * continuing is followed by another in the same session, told to go on with the work it reported left, said on the page
  * and written to conversation.md, with no question and no limit; the phase's outcome is the first other outcome.
  */
-const continuedExecution = (executor: PlannerShape, prompt: string, report: StepReporter, phaseLabel: string, earlier: Reported = NOTHING_REPORTED): Effect.Effect<S.ExecOutcome | PhaseProcessEnded, RunError, Decider | Ui | Store> =>
+const continuedExecution = (executor: PlannerShape, prompt: string, report: StepReporter, phaseLabel: string, execute: string, earlier: Reported = NOTHING_REPORTED): Effect.Effect<S.ExecOutcome | PhaseProcessEnded, RunError, Decider | Ui | Store> =>
   Effect.gen(function* () {
-    const outcome = yield* executor.executing(prompt, report);
+    // Issue #285: a call refused as too long on its continued session is resumed in a new one, given the phase's
+    // executePrompt and then the text the refused request carried, never that text alone.
+    const outcome = yield* executor.executing(prompt, report, (sent) => freshExecutionPrompt(execute, sent));
     // Issue #162: a continued phase reports the checks of all its calls; issue #228: and their test-first records.
     if (outcome.status === "processEnded") return { status: "processEnded", ending: outcome, ...earlier };
     if (outcome.status !== "continuing") return { ...outcome, ...reportedAfter(earlier, outcome) };
     const line = continuingLine(phaseLabel, outcome.remainingWork);
     yield* (yield* Ui).say(line);
     yield* (yield* Store).converse(`${line}\n\n`);
-    return yield* continuedExecution(executor, executionContinuingPrompt(outcome.remainingWork), report, phaseLabel, reportedAfter(earlier, outcome));
+    return yield* continuedExecution(executor, executionContinuingPrompt(outcome.remainingWork), report, phaseLabel, execute, reportedAfter(earlier, outcome));
   });
 
 /**
@@ -862,7 +866,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         // reviews a verdict in this phase and session, and where it is withdrawn Claude Code writes the plan instead.
         const first = firstCauseOf(previous);
         if (first !== null) {
-          const reply = yield* planningCall(planningPrompt(store.root, task, withRequirements, k, previous, checks), S.FirstPlanReply, "planning", "records", firstPlanValidation(store.root, before));
+          // Issue #285: the phase's first request starts its own session, so its prompt is self-contained.
+          const reply = yield* planningCall(planningPrompt(store.root, task, withRequirements, k, previous, checks), S.FirstPlanReply, "planning", "records", firstPlanValidation(store.root, before), null, ASK, UNCHANGED);
           const replied = reply.output.reply;
           if (replied.kind === "plan") {
             yield* store.savePlanWrite(k, { questions_for_user: [] });
@@ -881,7 +886,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
             return { _tag: "NotRefined", missing: (yield* store.loadVerdict(n)).missing, verdict: n, loop: judged } as const;
           }
           yield* sayAndWrite(verdictWithdrawnLine(n));
-          const replaced = yield* planningCall(planAfterVerdictPrompt(store.root, task, withRequirements, n, first, checks), S.PlanOnly, "planning", "records", planField<S.PlanOnly>(planValidation(store.root, before)));
+          // Issue #285: a new session is given the phase's opening before this request.
+          const replaced = yield* planningCall(planAfterVerdictPrompt(store.root, task, withRequirements, n, first, checks), S.PlanOnly, "planning", "records", planField<S.PlanOnly>(planValidation(store.root, before)), null, ASK, yield* phaseReplay);
           yield* savePlan(k, replaced.output.plan, before);
           // Issue #27 (G-R1-1): the first plan written after a withdrawn verdict is written, whatever the phase's cause.
           yield* ui.notify({ _tag: "PlanWritten", phase: k, revised: false });
@@ -889,7 +895,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         }
 
         // The reply is the plan (F1): validated, then written by the program as plan.json and plan.md.
-        const written = yield* planningCall(planningPrompt(store.root, task, withRequirements, k, previous, checks), S.PlanWrite, "planning", "records", bothValidations(planField<S.PlanWrite>(planValidation(store.root, before)), userQuestionsValidation<S.PlanWrite>()));
+        // Issue #285: the phase's first request starts its own session, so its prompt is self-contained.
+        const written = yield* planningCall(planningPrompt(store.root, task, withRequirements, k, previous, checks), S.PlanWrite, "planning", "records", bothValidations(planField<S.PlanWrite>(planValidation(store.root, before)), userQuestionsValidation<S.PlanWrite>()), null, ASK, UNCHANGED);
         yield* store.savePlanWrite(k, written.output);
         yield* savePlan(k, written.output.plan, before);
         yield* ui.notify({ _tag: "PlanWritten", phase: k, revised: planRevised(previous) });
@@ -921,7 +928,8 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         const executor = yield* planner.fresh;
         // Issue #154 (Q2, Q3): a call that reports work left and nothing to decide is continued in this session, without
         // asking and without limit; the steps' end runs once, when the last call ends.
-        const ending = yield* continuedExecution(executor, executePrompt(store.root, task, withRequirements, checks), steps.report, label("execution", k)).pipe(
+        const execute = executePrompt(store.root, task, withRequirements, checks);
+        const ending = yield* continuedExecution(executor, execute, steps.report, label("execution", k), execute).pipe(
           Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : steps.end.pipe(Effect.catch((e: RunError) => ui.say(planNotEndedLine(describe(e))))))),
         );
         yield* steps.end;

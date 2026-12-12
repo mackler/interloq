@@ -6,7 +6,7 @@ import { Context, Effect } from "effect";
 import type { Brand, Fiber, Option, Schema, Scope } from "effect";
 import type { Answered, DisputeOwner, OpenDispute, Withdrawn } from "./openDisputes.ts";
 import type { BesideKey } from "./reviewState.ts";
-import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, CodexThreadNotResumable, ReviewSessionTooLong, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
+import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, PlannerSessionTooLong, CodexThreadNotResumable, ReviewSessionTooLong, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
 import type { RunRoot, SubjectId } from "./artifacts.ts";
 import type { Figure } from "./figure.ts";
 import type { RunMode } from "./runMode.ts";
@@ -152,17 +152,28 @@ export type PlanningResult = Readonly<{ output: unknown; costUsd: number | null;
  * the run's records nor ask (the code review's corrections made in place, issue #269).
  */
 export type PlanningCapability = "records" | "readOnly" | "readProject" | "inPlace";
+/** Issue #285: what a new session is given in place of a refused execution request's text (`sent`). */
+export type ExecRenewal = (sent: string) => string;
 export interface PlannerShape {
   /**
    * A call in which Claude Code may write only under plan-review/ ("records", the default), or call no tool but the
    * structured output ("readOnly"). The output is returned as produced; the caller decodes it.
    */
-  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability?: PlanningCapability): Effect.Effect<PlanningResult, PlannerError | TransportFault | UsageLimited, Decider>;
+  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability?: PlanningCapability): Effect.Effect<PlanningResult, PlannerError | TransportFault | UsageLimited | PlannerSessionTooLong, Decider>;
   /** A call in which Claude Code implements the plan. */
   /** An execution call; `reporter` answers its report_step calls (issue #6, Q2). */
   /** Declares no TransportFault (issue #26): the adapter retries a transport fault itself, and exhaustion is AgentUnreachable. */
-  executing(prompt: string, reporter: StepReporter): Effect.Effect<ExecCallOutcome, PlannerError | AgentUnreachable, Decider>;
+  /**
+   * Issue #285: `renewal`, where given, is what a new session is given in place of the refused request's text when Claude
+   * Code refuses a continued session as too long; the adapter then makes the call again at once in a new session, with
+   * the call's stop, reporter and transport retry kept. Without it such a refusal is ClaudeSessionTooLong.
+   */
+  executing(prompt: string, reporter: StepReporter, renewal?: ExecRenewal | null): Effect.Effect<ExecCallOutcome, PlannerError | AgentUnreachable, Decider>;
   readonly sessionId: Effect.Effect<string | null>;
+  /** Issue #285: the first prompt this planner's first session was sent, kept through renewals; null before any request. */
+  readonly opening: Effect.Effect<string | null>;
+  /** Issue #285: the next request of this planner starts a new session; the opening is kept. */
+  readonly renew: Effect.Effect<void>;
   /** A planner over a new session, with the same hooks and callbacks (a decision loop, D4 of the decision-support plan). */
   readonly fresh: Effect.Effect<PlannerShape>;
 }

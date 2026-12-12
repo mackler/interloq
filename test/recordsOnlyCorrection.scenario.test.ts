@@ -71,7 +71,8 @@ test("case 1, the run of item #139: a report-only correction is amended, the fin
   assert.equal(prompt.length, 1, "one amendment call");
   const [session, text, sent] = prompt[0]!;
   assert.notEqual(session, "test-session");
-  assert.ok(sent.some((p) => p.includes("contains a review of the work done in the project")), "in the work review's own session");
+  // Issue #285: the responses each run on a session of their own, so the code review's session holds the amendment alone.
+  assert.ok(!sent.some((p) => p.includes("contains a review of the work done in the project")), "in the work review's own session, apart from its responses");
   assert.ok(text.includes(report.summary) && text.includes("rail.test.ts") && text.includes("expected the name Notes"));
   assert.equal(probe.planner.capabilities.at(-1), "readOnly");
   const conversation = read(probe.dir, "conversation.md");

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { marked } from "marked";
 import { type PresentedQuestion, type ShownExplanation, shownExplanations } from "../src/question.ts";
 import { programWritten } from "../src/questionContext.ts";
-import { CONTEXT_REQUEST_HEADING, confirmEndText, itemReturnedLine, LIST_DONE_SENTENCE, permissionPrompt, QUESTION_READING_MARKER, recordSubject, REVIEW_PART_MARKER, UPDATE_MARKER } from "../src/prompts.ts";
+import { CONTEXT_REQUEST_HEADING, sessionReplacedLine, confirmEndText, itemReturnedLine, LIST_DONE_SENTENCE, permissionPrompt, QUESTION_READING_MARKER, recordSubject, REVIEW_PART_MARKER, UPDATE_MARKER } from "../src/prompts.ts";
 import { promptOf } from "../src/userPrompts.ts";
 import { type Block, type Explanation, type Piece, type PieceOption, piecesText, plainBlocks, plainOption, plainPieces } from "../src/pieces.ts";
 import { askOffering, byLine, permissionDraft } from "../src/offer.ts";
@@ -24,7 +24,7 @@ import type { LimitReset, TimeZoneName } from "../src/limitReset.ts";
 import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import type { ClaudeFailure, NetworkCode } from "../src/transport.ts";
 import { callFailure } from "../src/claude.ts";
-import { AgentUnreachable, ClaudeCallFailed, type CodexCallFailed, type CodexThreadNotResumable, ClaudeSessionTooLong, ReviewSessionTooLong, NoTracker, describe, TransportFault, UsageLimited, UserStopped, NoAnswer, type AskedQuestion } from "../src/errors.ts";
+import { AgentUnreachable, ClaudeCallFailed, type CodexCallFailed, type CodexThreadNotResumable, ClaudeSessionTooLong, PlannerSessionTooLong, ReviewSessionTooLong, NoTracker, describe, TransportFault, UsageLimited, UserStopped, NoAnswer, type AskedQuestion } from "../src/errors.ts";
 import { turnFailure } from "../src/codex.ts";
 import { type CodexFailureText, codexFailureMessage, plainFailure } from "../src/codexArgs.ts";
 import { endingOf, parseAskLine, parseConfirmEnd, parseMessage } from "../src/input.ts";
@@ -41,7 +41,7 @@ import { TASK_DISPUTE_FIELD } from "../src/schema.ts";
 import type { StartRequest } from "../src/protocol.ts";
 import type { SuiteResult } from "../src/suite.ts";
 import { type EndWaitResult, makeWaits, waitCounter, type WaitHandle, type WaitId, type Waits } from "../src/waits.ts";
-import { type Decider, type DeciderShape, type OpenQuestions, Planner, type PlannerShape, type PlanningCapability, type PlanningPurpose, type QuestionFrame, type AskKind, type DuringAnswer, type OpenQuestionsShape, Reviewer, type ReviewerShape, type ReviewReply, type ReviewSession, REVIEW_PURPOSE, RunConfig, RunKind, type Services, type StepReply, type StepReporter, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, type Taken, Tracker, Ui, type UiShape } from "../src/services.ts";
+import { type Decider, type DeciderShape, type ExecRenewal, type OpenQuestions, Planner, type PlannerShape, type PlanningCapability, type PlanningPurpose, type QuestionFrame, type AskKind, type DuringAnswer, type OpenQuestionsShape, Reviewer, type ReviewerShape, type ReviewReply, type ReviewSession, REVIEW_PURPOSE, RunConfig, RunKind, type Services, type StepReply, type StepReporter, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, type Taken, Tracker, Ui, type UiShape } from "../src/services.ts";
 import { type Platform, platformLayer } from "../src/platform.ts";
 import { makeStore, storeLayer } from "../src/store.ts";
 import { type DeciderDeps, deciderLayer } from "../src/decision.ts";
@@ -473,16 +473,39 @@ export class ScriptedPlanner implements PlannerShape {
    * Issue #117: the session a call runs on. The run's planner is `test-session`; each `fresh` returns a view of this planner
    * over a session of its own, `fresh-<n>`, which shares every script, record and setting with it (`root`).
    */
-  readonly session: string = "test-session";
+  session: string = "test-session";
+  /** Issue #285: the first prompt this view's first session was sent, kept through renewals. */
+  openingPrompt: string | null = null;
   private readonly root: ScriptedPlanner = this;
-  readonly sessionId: Effect.Effect<string | null> = Effect.sync(() => this.session);
+  /** Issue #285: a getter, so each view reads its own session, renewed or not. */
+  get sessionId(): Effect.Effect<string | null> {
+    return Effect.sync(() => this.session);
+  }
+  get opening(): Effect.Effect<string | null> {
+    return Effect.sync(() => this.openingPrompt);
+  }
+  /** Issue #285: how often a session was renewed; a renewed view's session is `renewed-<n>`. */
+  renewedSessions = 0;
+  get renew(): Effect.Effect<void> {
+    return Effect.sync(() => {
+      this.session = `renewed-${++this.root.renewedSessions}`;
+    });
+  }
+  /** Issue #285: whether this view's session had a request before the one just sent. */
+  private continuedNow(): boolean {
+    return (this.root.history.get(this.session)?.length ?? 0) > 1;
+  }
+  /** Issue #285: the refusal of a request as too long, as the adapter maps it: PlannerSessionTooLong on a continued session. */
+  private tooLong(message: string, prompt: string): ClaudeSessionTooLong | PlannerSessionTooLong {
+    return this.continuedNow() ? new PlannerSessionTooLong({ session: this.session, message, sent: prompt }) : new ClaudeSessionTooLong({ message });
+  }
   /** How often a fresh session was started (a decision loop, a context call, an execution phase); the views share this script. */
   freshSessions = 0;
   readonly fresh: Effect.Effect<PlannerShape> = Effect.sync(() => {
     const root = this.root;
     root.freshSessions++;
     const session = `fresh-${root.freshSessions}`;
-    return Object.create(root, { session: { value: session }, sessionId: { value: Effect.succeed(session) } }) as ScriptedPlanner;
+    return Object.create(root, { session: { value: session, writable: true }, openingPrompt: { value: null, writable: true } }) as ScriptedPlanner;
   });
   /** The session each execution call ran on, in order (issue #117). */
   readonly execSessions: string[] = [];
@@ -496,10 +519,11 @@ export class ScriptedPlanner implements PlannerShape {
   }
   private sent(prompt: string): void {
     const root = this.root;
+    if (this.openingPrompt === null) this.openingPrompt = prompt;
     root.history.set(this.session, [...(root.history.get(this.session) ?? []), prompt]);
   }
   /** Returns the scripted output as it is: the caller decodes it, as with the real agent. */
-  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability: PlanningCapability = "records"): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  planning(prompt: string, schema: Schema.Top, purpose?: PlanningPurpose, capability: PlanningCapability = "records"): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong | PlannerSessionTooLong> {
     // S17: the explanations of the terms (their writing, their responses, their repairs) have their own script, and
     // without one no question needs a term.
     if (schema === S.TermsWrite || schema === S.TermsResponse) {
@@ -531,7 +555,7 @@ export class ScriptedPlanner implements PlannerShape {
         const callId = `scripted-${++root.callCount}`;
         const notify = (e: UiEvent) => (root.ui === null ? Effect.void : root.ui.notify(e));
         return notify({ _tag: "AgentCallStarted", agent: "claude", purpose: "clarification", callId }).pipe(
-          Effect.andThen(this.gated(step ?? {}, Effect.suspend(() => this.outcome(step ?? { output: ack() }, schema)))),
+          Effect.andThen(this.gated(step ?? {}, Effect.suspend(() => this.outcome(step ?? { output: ack() }, schema, prompt)))),
           Effect.onExit((exit) => notify({ _tag: "AgentCallEnded", agent: "claude", ok: Exit.isSuccess(exit), callId })),
         );
       });
@@ -564,11 +588,11 @@ export class ScriptedPlanner implements PlannerShape {
         });
       }
       // Issue #153: the call waits for its gate (interruptibly) before it does anything else, so a test can hold it open.
-      return this.gated(step, Effect.suspend(() => this.planned(step, schema)));
+      return this.gated(step, Effect.suspend(() => this.planned(step, schema, prompt)));
     });
   }
   /** The outcome of a scripted planning step once its gate opened: its writes, then its failure or its output. */
-  private planned(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  private planned(step: PlanningStep, schema: Schema.Top, prompt: string): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong | PlannerSessionTooLong> {
     {
       if (step.touchProject) fs.appendFileSync(path.join(this.state.project, "a.txt"), "changed\n");
       const records = this.state.records();
@@ -584,7 +608,7 @@ export class ScriptedPlanner implements PlannerShape {
       if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
       if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
       if (step.defect !== undefined) return Effect.die(new Error(step.defect));
-      if (step.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong }));
+      if (step.sessionTooLong !== undefined) return Effect.fail(this.tooLong(step.sessionTooLong, prompt));
       if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
       if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
       return Effect.succeed({ output: this.withPlan(schema, step), costUsd: 0.1, inputTokens: null });
@@ -604,11 +628,11 @@ export class ScriptedPlanner implements PlannerShape {
     return Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void))).pipe(Effect.andThen(then));
   }
   /** The outcome of a scripted step of the clarification: its failure, or its output. */
-  private outcome(step: PlanningStep, schema: Schema.Top): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong> {
+  private outcome(step: PlanningStep, schema: Schema.Top, prompt: string): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong | PlannerSessionTooLong> {
     step.onCall?.();
     if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
     if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
-    if (step.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong }));
+    if (step.sessionTooLong !== undefined) return Effect.fail(this.tooLong(step.sessionTooLong, prompt));
     if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
     if (step.limit !== undefined) return Effect.fail(new UsageLimited({ agent: "claude", message: "You've hit your session limit", reset: step.limit.reset, limitType: step.limit.limitType }));
     if (step.usage) this.recordUsage();
@@ -646,11 +670,14 @@ export class ScriptedPlanner implements PlannerShape {
   /** The run's Store, for a scripted permission request (S49). */
   callStore: StoreShape | null = null;
   readonly permissionAnswers: string[] = [];
-  executing(prompt: string, reporter: StepReporter): Effect.Effect<ExecCallOutcome, RunError, Decider> {
-    const script = this.execScripts.shift() ?? {};
+  executing(prompt: string, reporter: StepReporter, renewal: ExecRenewal | null = null): Effect.Effect<ExecCallOutcome, RunError, Decider> {
     const self = this;
     const ui = this.callUi;
-    const body = Effect.gen(function* () {
+    /**
+     * One scripted request. Issue #285: a continued session refused as too long, with a renewal given, is renewed as the
+     * adapter does: the line said and written, the renewal's prompt sent on the new session with the next ExecScript.
+     */
+    const once = (script: ExecScript, prompt: string): Effect.Effect<ExecCallOutcome, RunError, Decider> => Effect.gen(function* () {
       self.sent(prompt);
       self.execSessions.push(self.session);
       self.execPrompts.push(prompt);
@@ -679,7 +706,14 @@ export class ScriptedPlanner implements PlannerShape {
       script.after?.();
       if (script.hang) return yield* Effect.never;
       if (script.unreachable) return yield* Effect.fail(new AgentUnreachable({ agent: "claude", attempts: 4, lastFault: "read ECONNRESET" }));
-      if (script.sessionTooLong !== undefined) return yield* Effect.fail(new ClaudeSessionTooLong({ message: script.sessionTooLong }));
+      if (script.sessionTooLong !== undefined) {
+        if (!self.continuedNow() || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: script.sessionTooLong }));
+        const line = sessionReplacedLine(self.session, script.sessionTooLong);
+        yield* self.renew;
+        if (ui !== null) yield* ui.say(line);
+        if (self.callStore !== null) yield* self.callStore.converse(`${line}\n\n`);
+        return yield* once(self.execScripts.shift() ?? {}, renewal(prompt));
+      }
       const outcome = self.execs.shift();
       if (!outcome) return yield* Effect.die(new Error("no scripted execution outcome"));
       fs.appendFileSync(path.join(self.state.project, "a.txt"), "implemented\n");
@@ -687,6 +721,7 @@ export class ScriptedPlanner implements PlannerShape {
       if (!script.uncommitted) commitScriptedWork(self.state.project);
       return outcome;
     });
+    const body = once(this.execScripts.shift() ?? {}, prompt);
     if (ui === null) return body;
     return ui.notify({ _tag: "AgentCallStarted", agent: "claude", purpose: "execution", callId: "claude-exec" }).pipe(
       Effect.andThen(body),

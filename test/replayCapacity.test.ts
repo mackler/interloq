@@ -66,6 +66,8 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
           ...probe.planner,
           fresh: Effect.sync(() => wrapped),
           sessionId: probe.planner.sessionId,
+          opening: probe.planner.opening,
+          renew: probe.planner.renew,
           executing: (prompt: string, reporter: StepReporter) => probe.planner.executing(prompt, reporter),
           planning: (prompt: string, schema: Parameters<typeof probe.planner.planning>[1]) =>
             Effect.suspend(() => {

@@ -449,7 +449,8 @@ test("issue #122: the work response's prompt carries the task, the run's require
 for (const [failure, tag] of [[{ callFailed: "Claude Code returned an error result" }, "ClaudeCallFailed"], [{ sessionTooLong: "Prompt is too long" }, "ClaudeSessionTooLong"]] as const) {
   test(`issue #122: a work response failing with ${tag} leaves round 1 without a response and no work-review section`, async () => {
     const { layer, probe } = testLayer(tempRepo(), {
-      steps: [planWrite("v1"), failure],
+      // Issue #285 (decision Q1): a response refused as too long is made once more by path; that try refused too halts.
+      steps: [planWrite("v1"), failure, ...("sessionTooLong" in failure ? [failure] : [])],
       reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }],
       execs: [finished],
     });
@@ -463,3 +464,15 @@ for (const [failure, tag] of [[{ callFailed: "Claude Code returned an error resu
     assert.ok(conversation.includes(`## ${subjectHeading({ plan: 1 })}`), "the planning phase's section is there");
   });
 }
+
+// Issue #285 (requirement 2): each code-review response starts a new session, so its prompt alone carries everything
+// its answer needs: the task, the requirements, the user's decisions, the review, the log entries, the diff, the
+// execution's report and the plan.
+test("issue #285: workRespondPrompt is self-contained", () => {
+  const records = { changes: "diff --git a/x b/x\n+the changed line", requirements: "# Requirements\n\nR1 holds.", decisions: "## Decision\n\nPostgreSQL" };
+  const review = { issues: [{ ...issue("W1-R2-1", "the problem raised now"), evidence: "e" }] } as never;
+  const log = [{ id: "W1-R1-1", phase: 1, round: 1, source: "review", severity: "major", location: "s", problem: "the problem logged earlier", evidence: "e", action: "rejected", rationale: "the rationale logged", duplicate_of: null, reverses: null, reviewer_position: null, planner_position: null, resolution: null, investigations: [], superseded: false, task_dispute: false, work_effects: null, kept_passages: [], file_change: null }] as never;
+  const execution = { outcome: { ...finished, summary: "the execution's summary", remainingWork: "nothing left" }, plan: "# Plan\n\n1. S1 (done): the scripted step\n" };
+  const text = prompts.workRespondPrompt(TEST_ROOT, 1, 2, { review, log, records }, execution, "The task text of item 1");
+  for (const part of ["The task text of item 1", records.requirements, records.decisions, records.changes, "the problem raised now", "the problem logged earlier", "the rationale logged", "the execution's summary", execution.plan]) assert.ok(text.includes(part), part);
+});

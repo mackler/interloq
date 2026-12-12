@@ -104,3 +104,9 @@ test("amendment prompt labels a self-correction overridden by its cycle's dispos
   assert.ok(lineOf(text, "r A 1").includes("Cycle 1"), "cycle 1's accepted part is carried");
   assert.match(text, /overridden by the same cycle's disposition has no effect/);
 });
+
+// Issue #285: the amendment is made again in a new session with its prompt unchanged, so the prompt alone carries it.
+test("issue #285: the amendment prompt is self-contained: every id, each log entry of it, and the report", () => {
+  for (const id of ["W1-R1-S1-1", "W1-R2-2"]) for (const part of [id, `problem of ${id}`, `rationale of ${id}`]) assert.ok(prompt.includes(part), part);
+  assert.ok(prompt.includes(outcome.summary) && prompt.includes("rail.test.ts"));
+});

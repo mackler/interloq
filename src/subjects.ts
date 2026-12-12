@@ -12,6 +12,8 @@ import type { ReviewThread } from "./reviewThread.ts";
 import { renderQuestions, renderTerms, subjectHeading } from "./render.ts";
 import type { ShownDocument } from "./reviewedDocument.ts";
 import { bothValidations, planningCall, questionsValidation, type Subject, userQuestionsValidation, type Validation } from "./review.ts";
+import { UNCHANGED } from "./sessionReplay.ts";
+import { ASK } from "./retry.ts";
 import * as S from "./schema.ts";
 import type { DecisionAnalysis, DecisionApplied, DecisionResponse, Plan, PlannerResponse, PlanResponse, PlanWrite, PlanWriteResult, QuestionList, QuestionListResponse, QuestionsFile, RecordedPlan, TermsEntry, TermsResponse, TermsWrite } from "./schema.ts";
 import { FindingsInvalid, InPlaceCorrectionInvalid, QuestionInvalid, RecordsAmendmentInvalid, SkipConditionInvalid } from "./errors.ts";
@@ -66,11 +68,12 @@ export const skipConditionValidation =
  */
 const questionListLoop = (task: string, id: prompts.QuestionListSubject, reviewPrompt: Subject<QuestionListResponse, QuestionList>["reviewPrompt"]): Subject<QuestionListResponse, QuestionList> => ({
   id,
+  respondSession: "held",
   phase: phaseOf(id),
   heading: subjectHeading(id),
   fileLabel: "questions.json",
   reviewPrompt,
-  respond: { prompt: (root, round) => prompts.questionRespondPrompt(root, round, id), schema: S.QuestionListResponse, after: (output) => writeQuestions(task, output), capability: "records", validate: bothValidations(questionListValidation<QuestionListResponse>(), userQuestionsValidation<QuestionListResponse>()) },
+  respond: { prompt: (root, round) => prompts.questionRespondPrompt(root, round, id), schema: S.QuestionListResponse, after: (output) => writeQuestions(task, output), capability: "records", validate: bothValidations(questionListValidation<QuestionListResponse>(), userQuestionsValidation<QuestionListResponse>()), byPath: null },
   applyDecisions: { prompt: (root) => prompts.questionApplyDecisionsPrompt(root, id), schema: S.QuestionList, after: (output) => writeQuestions(task, output), validate: questionListValidation() },
   amend: null,
   amendRecords: null,
@@ -121,11 +124,13 @@ export function updateSubject(): Subject<S.UpdateResponse, S.UpdateWrite> {
     Effect.flatMap(Store, (store) => store.saveIssue({ version: 2, title: output.issue.title, text: output.issue.text, outcome: output.outcome, developer_passages: [...output.developer_passages], protected: [...protectedNow] }));
   return {
     id,
+    respondSession: "held",
     phase: phaseOf(id),
     heading: subjectHeading(id),
     fileLabel: "issue.json",
     reviewPrompt: prompts.updateCheckPrompt,
     respond: {
+      byPath: null,
       prompt: prompts.updateRespondPrompt,
       schema: S.UpdateResponse,
       after: (output) => Effect.flatMap(protection, ({ protection: p }) => save(output, protectionAfterResponse(p, output))),
@@ -178,11 +183,12 @@ export function termsSubject(questions: QuestionsFile["questions"]): Subject<Ter
   const validate = termsValidation<TermsResponse>(questions);
   return {
     id,
+    respondSession: "held",
     phase: phaseOf(id),
     heading: subjectHeading(id),
     fileLabel: "terms.json",
     reviewPrompt: prompts.termsReviewPrompt,
-    respond: { prompt: prompts.termsRespondPrompt, schema: S.TermsResponse, after: (output) => saveTerms(output.entries), capability: "records", validate: bothValidations(validate, userQuestionsValidation<TermsResponse>()) },
+    respond: { prompt: prompts.termsRespondPrompt, schema: S.TermsResponse, after: (output) => saveTerms(output.entries), capability: "records", validate: bothValidations(validate, userQuestionsValidation<TermsResponse>()), byPath: null },
     applyDecisions: { prompt: prompts.termsApplyDecisionsPrompt, schema: S.TermsWrite, after: (output) => saveTerms(output.entries), validate: termsValidation<TermsWrite>(questions) },
     amend: null,
     amendRecords: null,
@@ -247,11 +253,13 @@ export function requirementsSubject(): Subject<S.RequirementsResponse, S.Require
   const id = "requirements" as const;
   return {
     id,
+    respondSession: "held",
     phase: phaseOf(id),
     heading: subjectHeading(id),
     fileLabel: "requirements.md",
     reviewPrompt: prompts.requirementsReviewPrompt,
     respond: {
+      byPath: null,
       prompt: prompts.requirementsRespondPrompt,
       schema: S.RequirementsResponse,
       after: (output) =>
@@ -309,11 +317,12 @@ export function planSubject(root: RunRoot, phase: number, withRequirements: bool
   const validate = planValidation(root, previous);
   return {
     id,
+    respondSession: "continued",
     phase: phaseOf(id),
     heading: subjectHeading(id),
     fileLabel: prompts.PLAN_FILE_LABEL,
     reviewPrompt: (root, round, thread) => prompts.planReviewPrompt(root, phase, round, withRequirements, checks, thread, parkedBranch),
-    respond: { prompt: (root, round) => prompts.planRespondPrompt(root, phase, round, checks), schema: S.PlanResponse, after: (output) => savePlan(phase, output.plan, previous), capability: "records", validate: bothValidations(planField<PlanResponse>(validate), userQuestionsValidation<PlanResponse>()) },
+    respond: { prompt: (root, round) => prompts.planRespondPrompt(root, phase, round, checks), schema: S.PlanResponse, after: (output) => savePlan(phase, output.plan, previous), capability: "records", validate: bothValidations(planField<PlanResponse>(validate), userQuestionsValidation<PlanResponse>()), byPath: null },
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks, phase), schema: S.PlanWrite, after: (output) => savePlan(phase, output.plan, previous), validate: bothValidations(planField<PlanWrite>(validate), userQuestionsValidation<PlanWrite>()) },
     amend: null,
     amendRecords: null,
@@ -376,11 +385,12 @@ export function decisionSubject(k: number, phase: number, format: string, valida
   const id: SubjectId = { decision: k };
   return {
     id,
+    respondSession: "continued",
     phase,
     heading: subjectHeading(id),
     fileLabel: "analysis.json",
     reviewPrompt: (root, round, thread) => prompts.decisionReviewPrompt(root, format, k, round, thread),
-    respond: { prompt: (root, round) => prompts.decisionRespondPrompt(root, k, round), schema: S.DecisionResponse, after: (output) => save(output.analysis), capability: "records", validate: bothValidations(validatingField<DecisionResponse>(validate), userQuestionsValidation<DecisionResponse>()) },
+    respond: { prompt: (root, round) => prompts.decisionRespondPrompt(root, k, round), schema: S.DecisionResponse, after: (output) => save(output.analysis), capability: "records", validate: bothValidations(validatingField<DecisionResponse>(validate), userQuestionsValidation<DecisionResponse>()), byPath: null },
     applyDecisions: { prompt: (root) => prompts.decisionApplyDecisionsPrompt(root, k), schema: S.DecisionApplied, after: (output) => save(output.analysis), validate: validatingField(validate) },
     amend: null,
     amendRecords: null,
@@ -451,11 +461,12 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     });
   return {
     id,
+    respondSession: "own",
     phase: phaseOf(id),
     heading: subjectHeading(id),
     fileLabel: "changes.diff",
     reviewPrompt: promptOf({ _tag: "Whole" }),
-    respond: { prompt: (root, round, context) => prompts.workRespondPrompt(root, phase, round, context, execution, task), schema: S.WorkResponse, after: null, capability: "readOnly", validate: userQuestionsValidation() },
+    respond: { prompt: (root, round, context) => prompts.workRespondPrompt(root, phase, round, context, execution, task), schema: S.WorkResponse, after: null, capability: "readOnly", validate: userQuestionsValidation(), byPath: { prompt: (root, round, context) => prompts.workRespondPrompt(root, phase, round, context, execution, task, prompts.CHANGE_BY_PATH), path: (root) => recordPath(root, { kind: "changes", phase }) } },
     // Never issued: leaveOnDecision ends the loop instead of a planning call (G-R1-1); typed as the plan's.
     applyDecisions: { prompt: (root) => prompts.planApplyDecisionsPrompt(root, checks), schema: S.PlanWrite, after: null, validate: null },
     amend: null,
@@ -464,7 +475,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
       Effect.gen(function* () {
         const store = yield* Store;
         const { entries, report } = yield* correctionContext;
-        const call = yield* planningCall(prompts.inPlaceCorrectionPrompt(store.root, phase, round, issues, entries, report, checks), S.InPlaceCorrection, "planning", "inPlace", inPlaceValidation(issues));
+        const call = yield* planningCall(prompts.inPlaceCorrectionPrompt(store.root, phase, round, issues, entries, report, checks), S.InPlaceCorrection, "planning", "inPlace", inPlaceValidation(issues), null, ASK, UNCHANGED);
         const outcomes = new Map(call.output.corrections.map((c) => [c.id, c.outcome] as const));
         const corrections = issues.map((i) => ({ id: i.id, round: i.round, outcome: outcomes.get(i.id)! }));
         yield* saveBatch(round, corrections);
@@ -487,7 +498,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
       Effect.gen(function* () {
         const store = yield* Store;
         const { entries, report } = yield* correctionContext;
-        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)));
+        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)), null, ASK, UNCHANGED);
         const texts = new Map(call.output.amendments.map((a) => [a.id, a.text] as const));
         const amendments = issues.map((i) => ({ id: i.id, round: i.round, text: texts.get(i.id) ?? "" }));
         // Issue #269: the batch's record, so the next cycle that reviews it is told of it.
@@ -537,11 +548,13 @@ export function verdictSubject(n: number, phase: number, phaseRecord: VerdictRec
   const recordOrigin: VerdictRecord["origin"] = origin._tag === "FirstPlan" ? "firstPlan" : "execution";
   return {
     id,
+    respondSession: "continued",
     phase,
     heading: subjectHeading(id),
     fileLabel: "verdict.json",
     reviewPrompt: (root, round, thread) => prompts.verdictReviewPrompt(root, n, round, withRequirements, thread),
     respond: {
+      byPath: null,
       prompt: (root, round) => prompts.verdictRespondPrompt(root, n, round, origin),
       schema: S.VerdictResponse,
       after: (output) => Effect.flatMap(Store, (store) => store.saveVerdict(n, { missing: output.missing, phase: phaseRecord, origin: recordOrigin })),

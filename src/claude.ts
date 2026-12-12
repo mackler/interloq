@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { pathOf } from "./artifacts.ts";
 import { type BackgroundState, type CallOutcome, checkBackground, claudeOpenProcesses, claudeOutputOf, claudeRunningNames, emptyClaudeOutput, type OutputCommand, toolTarget, decodeQuestions, decodeToolTarget, execReport, foldBackground, interpretExecution, nameTasks, NO_BACKGROUND, type Question, reduceMessages, type Stop, type NamedEnd, taskName, waitingOn } from "./claudeEvents.ts";
 import { sanitizedOutput } from "./liveOutput.ts";
-import { ClaudeCallFailed, ClaudeSessionTooLong, limitRefusedBy, ProcessEnded, type RunError, TransportFault, UsageLimited } from "./errors.ts";
+import { ClaudeCallFailed, ClaudeSessionTooLong, limitRefusedBy, PlannerSessionTooLong, ProcessEnded, type RunError, TransportFault, UsageLimited } from "./errors.ts";
 import { type ClaudeFailure, classifyClaude, errorCode, networkCodeOf, type ProcessEnd, processEndOf } from "./transport.ts";
 import { withTransportRetry } from "./retry.ts";
 import { costWarningOf } from "./usage.ts";
@@ -569,11 +569,33 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
       }
     };
 
-  /** The planner over one session: the run's main one, or a fresh one of a decision loop (D4); the hooks and callbacks are shared. */
-  const plannerOver = (session: Ref.Ref<string | null>): PlannerShape => ({
+  /**
+   * Issue #285: whether the next request on the session continues it (it already had a request), and the opening kept
+   * when it does not. The one place both paths read it.
+   */
+  const continuing = (session: Ref.Ref<string | null>, opening: Ref.Ref<string | null>, text: string): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      if ((yield* Ref.get(opening)) === null) yield* Ref.set(opening, text);
+      return (yield* Ref.get(session)) !== null;
+    });
+  /** Issue #285: the replacement of a session refused as too long, said on the page and written to conversation.md. */
+  const replaced = (session: Ref.Ref<string | null>, message: string): Effect.Effect<void, CallbackError> =>
+    Effect.gen(function* () {
+      const line = prompts.sessionReplacedLine((yield* Ref.get(session)) ?? "", message);
+      yield* Ref.set(session, null);
+      yield* ui.say(line);
+      yield* store.converse(`${line}\n\n`);
+    });
+
+  /**
+   * The planner over one session: the run's main one, or a fresh one of a decision loop (D4); the hooks and callbacks
+   * are shared. Issue #285: `opening`, the first prompt its first session was sent, outlives a renewal.
+   */
+  const plannerOver = (session: Ref.Ref<string | null>, opening: Ref.Ref<string | null>): PlannerShape => ({
     planning: (prompt, schema, purpose = "planning", capability: PlanningCapability = "records") =>
       Effect.gen(function* () {
         const guards = planningGuards(capability, yield* Decider);
+        const continued = yield* continuing(session, opening, prompt);
         const outcome = yield* call(
           session,
           prompt,
@@ -582,26 +604,34 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           { permissionMode: guards.permissionMode, outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) }, hooks: { PreToolUse: guards.hooks } },
           guards.permission,
         );
-        if (outcome.error !== null) return yield* Effect.fail(callFailure(outcome.error, outcome.failure, agent));
+        if (outcome.error !== null) {
+          const failure = callFailure(outcome.error, outcome.failure, agent);
+          // Issue #285: a continued session refused as too long can be replaced by the caller; a first request cannot.
+          if (failure._tag === "ClaudeSessionTooLong" && continued) {
+            return yield* Effect.fail(new PlannerSessionTooLong({ session: (yield* Ref.get(session)) ?? "", message: failure.message, sent: prompt }));
+          }
+          return yield* Effect.fail(failure);
+        }
         return { output: outcome.structured, costUsd: outcome.costUsd, inputTokens: outcome.inputTokens };
       }),
-    executing: (prompt, reporter) =>
+    executing: (prompt, reporter, renewal = null) =>
       Effect.gen(function* () {
         const decider = yield* Decider;
         const stop = yield* Ref.make<Stop | null>(null);
         /**
-         * One attempt of the call (issue #26, Q4): the first sends the prompt, a retry resumes the session with the continue
-         * prompt, with the same hooks, stop and report_step server. It fails with TransportFault only for a transport fault
-         * without a recorded stop and without a valid report; otherwise the outcome is interpreted.
+         * One request of an attempt. Issue #285: where Claude Code refuses a continued session as too long and the caller
+         * gave a renewal, the session is replaced and the request made again at once with what the renewal gives, within
+         * the same attempt, so the stop, the reporter and the transport retry's count carry across; the replacement is a
+         * first request, whose own refusal is ClaudeSessionTooLong.
          */
-        const attempt = (n: number): Effect.Effect<ExecCallOutcome, CallbackError | ClaudeSessionTooLong | TransportFault | UsageLimited | ProcessEnded> =>
+        const request = (text: string, n: number, continued: boolean): Effect.Effect<ExecCallOutcome, CallbackError | ClaudeSessionTooLong | TransportFault | UsageLimited | ProcessEnded> =>
           Effect.gen(function* () {
             // Issue #154: each attempt's background tasks start afresh, since the SDK's level signal is per process.
             const refs: BackgroundRefs = { stop, state: yield* Ref.make(NO_BACKGROUND), names: yield* Ref.make<ReadonlyMap<string, string>>(new Map()), delivered: yield* Ref.make(0) };
             const timeout = prompts.BACKGROUND_HOOK_TIMEOUT_SECONDS;
             const outcome = yield* call(
               session,
-              n === 1 ? prompt : prompts.executionContinuePrompt,
+              text,
               EXECUTION_PURPOSE,
               "text",
               {
@@ -625,8 +655,13 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
             // Issue #157: the one classification with the process ending; callFailure classifies without it.
             const classified = outcome.error === null ? null : classifyClaude(outcome.failure);
             const kind = classified === null ? null : classified.kind;
-            // Issue #122: a session too long to accept halts the run, whatever was recorded before it; never retried.
-            if (kind === "contextTooLong") return yield* Effect.fail(new ClaudeSessionTooLong({ message: outcome.error ?? "" }));
+            if (kind === "contextTooLong") {
+              // Issue #122: a session's first request refused as too long halts the run, whatever was recorded before it.
+              if (!continued || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: outcome.error ?? "" }));
+              // Issue #285: a continued one is made again in a new session, given what the renewal gives.
+              yield* replaced(session, outcome.error ?? "");
+              return yield* request(renewal(text), n, false);
+            }
             // Issue #68: a usage limit with a stated reset is waited out like a transport fault is retried, under the
             // same conditions; a valid report before either stands. Issue #157: so is a process that ended.
             const temporary = kind === "transport" || kind === "limited";
@@ -641,6 +676,16 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
             const names = yield* Ref.get(refs.names);
             return checkBackground(interpretExecution(outcome, recorded, temporary || kind === "processEnded"), recorded, yield* Ref.get(refs.state), (id) => taskName(names, id));
           });
+        /**
+         * One attempt of the call (issue #26, Q4): the first sends the prompt, a retry resumes the session with the continue
+         * prompt, with the same hooks, stop and report_step server. It fails with TransportFault only for a transport fault
+         * without a recorded stop and without a valid report; otherwise the outcome is interpreted.
+         */
+        const attempt = (n: number): Effect.Effect<ExecCallOutcome, CallbackError | ClaudeSessionTooLong | TransportFault | UsageLimited | ProcessEnded> =>
+          Effect.gen(function* () {
+            const text = n === 1 ? prompt : prompts.executionContinuePrompt;
+            return yield* request(text, n, yield* continuing(session, opening, text));
+          });
         // The retry lives here, where the call's session, stop and reporter are (P2-R2-1): no TransportFault leaves.
         // Issue #157: nor does a ProcessEnded, which becomes the call's outcome once its retries are used up.
         return yield* withTransportRetry(agent, EXECUTION_PURPOSE, prompts.TRANSPORT_WHAT_EXECUTION, attempt, Effect.void).pipe(
@@ -651,9 +696,11 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
         );
       }),
     sessionId: Ref.get(session),
-    fresh: Ref.make<string | null>(null).pipe(Effect.map(plannerOver)),
+    opening: Ref.get(opening),
+    renew: Ref.set(session, null),
+    fresh: Effect.all([Ref.make<string | null>(null), Ref.make<string | null>(null)]).pipe(Effect.map(([s, o]) => plannerOver(s, o))),
   });
-  return plannerOver(yield* Ref.make<string | null>(null));
+  return plannerOver(yield* Ref.make<string | null>(null), yield* Ref.make<string | null>(null));
 });
 export const makeClaudePlanner: Effect.Effect<PlannerShape, never, Sdk | Ui | Store | RunConfig> = makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS });
 

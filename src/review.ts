@@ -5,7 +5,7 @@
 import { Effect, Fiber, Ref, Result, Schema } from "effect";
 import { type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
 import { AGENT_DISPLAY, type Agent } from "./agents.ts";
-import { AgentReplyInvalid, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
+import { AgentReplyInvalid, ClaudeSessionTooLong, type PlannerSessionTooLong, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
 import type { LoopResult } from "./uiEvents.ts";
 import { largestInput, threadAfter, type ReviewThread } from "./reviewThread.ts";
 import { attachedOf, pauseOriginOf, type Question, taskDisputeOf, type QuestionOrigin, validateQuestions } from "./question.ts";
@@ -13,6 +13,7 @@ import { piecesText, plainBlocks, plainPieces } from "./pieces.ts";
 import { pauseProse } from "./render.ts";
 import { serializeReply } from "./records.ts";
 import * as prompts from "./prompts.ts";
+import { after, afterReply, freshPromptOf, HALTS, type Replay, UNCHANGED } from "./sessionReplay.ts";
 import { questionRepairPrompt, correctivePrompt, transportReviewWhat, transportWhat, repairReplyPrompt, type RespondContext } from "./prompts.ts";
 import { correctiveValidation, investigationValidation, partCollisionValidation, reviewValidation, roundValidation, validateReview } from "./round.ts";
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
@@ -43,8 +44,17 @@ export type Operation<T> = Readonly<{
   capability: PlanningCapability;
   /** The validation beyond the schema, with its repair turn (issue #37); null when there is none. */
   validate: ValidationSource<T>;
+  /**
+   * Issue #285 (decision Q1): the response made once more with the change named by its path, where its embedded prompt
+   * is refused as too long as its session's first request; the work subject's alone, null elsewhere.
+   */
+  byPath: ByPath | null;
 }>;
+/** Issue #285: the by-path form of a response's prompt, and the path of the change it names. */
+export type ByPath = Readonly<{ prompt: (root: RunRoot, round: number, context: RespondContext) => string; path: (root: RunRoot) => string }>;
 
+/** Issue #285: the session a review loop's responses run on (Subject.respondSession). */
+export type RespondSession = "own" | "continued" | "held";
 /** What the review procedure is applied to. `R` is the response to a review, `D` the output of applying decisions (finding 12). */
 export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = Readonly<{
   /** The subject's identity: its files, phase and directory come from src/artifacts.ts. */
@@ -60,6 +70,12 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
   reviewPrompt: (root: RunRoot, round: number, thread: ReviewThread) => string;
   /** Claude Code's response to a review. */
   respond: Operation<R>;
+  /**
+   * Issue #285: the session a response runs on. `own`: every response starts a new session, its prompt self-contained;
+   * `continued`: responses continue the phase's session, and a refused one is given the opening, the review, the log and
+   * the reviewed file in a new one; `held`: a refusal halts.
+   */
+  respondSession: RespondSession;
   /** The call that applies the user's decisions; its prompt does not depend on the round. */
   applyDecisions: Readonly<{ prompt: (root: RunRoot) => string; schema: Schema.Decoder<D>; after: ((output: D) => Effect.Effect<void, RunError, Store | Ui>) | null; validate: ValidationSource<D> }>;
   /**
@@ -305,15 +321,22 @@ export const resolveValidation = <T>(source: ValidationSource<T>): Effect.Effect
   source === null || typeof source === "function" ? Effect.succeed(source) : source.load;
 
 /** The decoded output of a planning call, the free text and cost of the call that produced it, and whether a repair turn was needed. */
-export type PlanningCall<Out> = Readonly<{ output: Out; reply: unknown; costUsd: number | null; repaired: boolean }>;
+export type PlanningCall<Out> = Readonly<{ output: Out; reply: unknown; costUsd: number | null; repaired: boolean; /** Issue #285: the Replay of the next request in the session after this call's final reply. */ next: Replay; /** Issue #285: whether the call's first request fell back (decision Q1). */ fellBack: boolean }>;
+/**
+ * Issue #285 (decision Q1): what a call makes once more where its first request, its session's first, is refused as too
+ * long: the prompt and capability of that one more try, and what is said and written first, given Claude Code's message.
+ */
+export type Fallback = Readonly<{ prompt: string; capability: PlanningCapability; announce: (message: string) => Effect.Effect<void, StoreError, never> }>;
 
 /**
  * A call in which Claude Code may write only under plan-review/ ("records"), or change nothing ("readOnly", a work
  * response; "readProject", the context call of a question, which may read the project). Halts if the project changed;
  * a call that may change nothing, its repair turn included, also halts if a guarded record under plan-review/ changed (RecordsChanged; the program's own writes are not guarded, src/artifacts.ts).
  */
-export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", capability: PlanningCapability = "records", validate: Validation<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
+export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", initialCapability: PlanningCapability = "records", validate: Validation<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK, replay: Replay = HALTS, fallback: Fallback | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
   Effect.gen(function* () {
+    // Issue #285 (decision Q1): the capability of the call's requests, the fallback's once the first request fell back.
+    const capabilityNow = yield* Ref.make(initialCapability);
     const store = yield* Store;
     const planner = yield* Planner;
     // Issue #120 (the developer's decision of 8 Oct 2026): a refinement run takes no project snapshot around Claude Code's
@@ -321,14 +344,21 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
     // implementation run beside it may commit. The records guard of a read-only call stays; Codex's turns keep their own.
     // Issue #269: the in-place call of a code review is meant to change the project, as an execution call is, so it takes
     // no project snapshot either; its records guard stays.
-    const projectGuarded = capability !== "inPlace" && guardsPlanningProject((yield* RunKind).mode);
+    const mode = (yield* RunKind).mode;
     /**
      * One call, retried after a transport fault (issue #26). The baselines are taken once, before the first attempt, and
      * every attempt, failed ones included, and every retry is checked against them; the records guard of a read-only
      * call replays the program's own writes since then (the Store's journal).
      */
+    // Issue #285: the chain of the session's requests since its self-contained root, from which a new session is given
+    // what a refused request relied on.
+    const chain = yield* Ref.make(replay);
+    const ui = yield* Ui;
     const call = (text: string) =>
       Effect.gen(function* () {
+        const capability = yield* Ref.get(capabilityNow);
+        const projectGuarded = capability !== "inPlace" && guardsPlanningProject(mode);
+        const fresh = freshPromptOf(yield* Ref.get(chain), text);
         const before = projectGuarded ? yield* store.projectSnapshot() : null;
         const recordsBefore = capability !== "records" ? yield* store.recordsBaseline() : null;
         const check = Effect.gen(function* () {
@@ -343,7 +373,24 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
         });
         const attempt = () =>
           Effect.gen(function* () {
-            const result = yield* Effect.result(planner.planning(text, schema, purpose, capability));
+            // Issue #285: a continued session refused as too long is replaced at once, inside the attempt so the guards cover
+            // it, where the request can be carried by a new session; the replacement is a first request, whose refusal halts.
+            const halts = (e: PlannerSessionTooLong) => Effect.fail(new ClaudeSessionTooLong({ message: e.message }));
+            const result = yield* Effect.result(
+              planner.planning(text, schema, purpose, capability).pipe(
+                Effect.catchTag("PlannerSessionTooLong", (e) =>
+                  fresh === null
+                    ? halts(e)
+                    : Effect.gen(function* () {
+                        yield* planner.renew;
+                        const line = prompts.sessionReplacedLine(e.session, e.message);
+                        yield* ui.say(line);
+                        yield* store.converse(`${line}\n\n`);
+                        return yield* planner.planning(fresh, schema, purpose, capability).pipe(Effect.catchTag("PlannerSessionTooLong", halts));
+                      }),
+                ),
+              ),
+            );
             yield* check;
             return yield* Effect.fromResult(result);
           });
@@ -351,22 +398,49 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
         // default for it); issue #184: the first clarification's requests try again in the background while the developer answers.
         return yield* withTransportRetry("claude", purpose, transportWhat(purpose), attempt, check, exhaustion);
       });
-    const first = yield* call(prompt);
+    /** A request of the chain and its reply: the chain advances past it. */
+    const chained = (text: string) => call(text).pipe(Effect.tap((result) => Ref.update(chain, (c) => afterReply(c, text, serializeReply(result.output)))));
+    // Issue #285 (decision Q1): only the call's first request, refused as its session's first, may fall back, once: the
+    // planner is renewed and the fallback's prompt sent with its capability, which the call's later requests keep.
+    const fellBack = yield* Ref.make(false);
+    const first = yield* chained(prompt).pipe(
+      Effect.catchTag("ClaudeSessionTooLong", (e) =>
+        fallback === null
+          ? Effect.fail(e)
+          : Effect.gen(function* () {
+              yield* fallback.announce(e.message);
+              yield* planner.renew;
+              yield* Ref.set(capabilityNow, fallback.capability);
+              yield* Ref.set(chain, UNCHANGED);
+              yield* Ref.set(fellBack, true);
+              return yield* chained(fallback.prompt);
+            }),
+      ),
+    );
     const repairCall = yield* Ref.make<PlanningResult | null>(null);
-    const repair = (r: Repair) => call(r.prompt).pipe(Effect.tap((result) => Ref.set(repairCall, result)), Effect.map((result) => result.output));
+    const repair = (r: Repair) => chained(r.prompt).pipe(Effect.tap((result) => Ref.set(repairCall, result)), Effect.map((result) => result.output));
     const { value: output, notes } = yield* decodeValidating("claude", schema, first.output, repair, validate, onReply);
     for (const note of notes) yield* store.converse(note);
     const second = yield* Ref.get(repairCall);
     const used = second ?? first;
-    return { output, reply: used.output, costUsd: used.costUsd, repaired: second !== null };
+    return { output, reply: used.output, costUsd: used.costUsd, repaired: second !== null, next: yield* Ref.get(chain), fellBack: yield* Ref.get(fellBack) };
   });
 
 /**
  * The corrective turn (issue #30) as a Repair of its own: a planning call in the current session whose reply has fresh
  * schema and validation budgets, so it takes neither's turn and neither takes its.
  */
-export const repairTurn = <Out extends Schema.Decoder<unknown>>(repair: Repair, schema: Out, capability: PlanningCapability, validate: Validation<Out["Type"]> | null, onReply: OnReply | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
-  planningCall(repair.prompt, schema, "planning", capability, validate, onReply);
+export const repairTurn = <Out extends Schema.Decoder<unknown>>(repair: Repair, schema: Out, capability: PlanningCapability, validate: Validation<Out["Type"]> | null, onReply: OnReply | null = null, replay: Replay = HALTS): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
+  planningCall(repair.prompt, schema, "planning", capability, validate, onReply, ASK, replay);
+
+/**
+ * Issue #285: the Replay of a request about to be made on the phase's planner. Where its opening is null the request is
+ * its session's first, so its prompt is self-contained by construction; otherwise a new session is given the opening.
+ */
+export const phaseReplay: Effect.Effect<Replay, never, Planner> = Effect.gen(function* () {
+  const opening = yield* (yield* Planner).opening;
+  return opening === null ? UNCHANGED : after(prompts.sessionOpeningText(opening));
+});
 
 /**
  * The validation of the questions a reply puts to the user (S2): `questionsOf` names each with where it is; a failure
@@ -414,7 +488,9 @@ const keptCheckOf = <R extends PlannerResponse>(
 
 export const applyDecisions = <R extends PlannerResponse, D>(subject: Subject<R, D>): Effect.Effect<void, RunError, Services> =>
   Effect.gen(function* () {
-    const call = yield* planningCall(subject.applyDecisions.prompt((yield* Store).root), subject.applyDecisions.schema, "planning", "records", yield* resolveValidation(subject.applyDecisions.validate));
+    // Issue #285: a held subject's refusal halts; every other is replayed from its session's opening.
+    const replay = subject.respondSession === "held" ? HALTS : yield* phaseReplay;
+    const call = yield* planningCall(subject.applyDecisions.prompt((yield* Store).root), subject.applyDecisions.schema, "planning", "records", yield* resolveValidation(subject.applyDecisions.validate), null, ASK, replay);
     if (subject.applyDecisions.after !== null) yield* subject.applyDecisions.after(call.output);
   });
 
@@ -485,6 +561,17 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const config = yield* RunConfig;
     const reviewer = yield* Reviewer;
     const { id, heading, fileLabel } = subject;
+    /**
+     * Issue #285: the planner the loop's responses run on (the respondent) and the Replay of its next request. A subject
+     * whose responses each own a session makes a new one per response; the others continue the phase's.
+     */
+    const contextPlanner = yield* Planner;
+    const respondent = yield* Ref.make(contextPlanner);
+    const respondentChain = yield* Ref.make<Replay>(HALTS);
+    /** Issue #285 (decision Q1): whether this round's response went by path, so the turns that answer it may read too. */
+    const respondedByPath = yield* Ref.make(false);
+    const answeringCapability = Ref.get(respondedByPath).pipe(Effect.map((byPath): PlanningCapability => (byPath ? "readProject" : subject.respond.capability)));
+    const onRespondent = <A, E, Q>(effect: Effect.Effect<A, E, Q>) => Ref.get(respondent).pipe(Effect.flatMap((planner) => Effect.provideService(effect, Planner, planner)));
     const pass = prompts.passNoun(id);
     // Issue #183: Codex's reply is decoded with the subject's review schema, the one its turns are given.
     const reviewText = Schema.fromJsonString(subject.reviewSchema);
@@ -657,6 +744,29 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
 
     /** Every reply of a round as it arrived, written to the round's file before it is decoded or validated (issue #151). */
     const rawSave = (round: number, kind: RawReplyKind): OnReply => (raw) => store.saveRawReply(id, round, kind, raw);
+    /**
+     * Issue #285: the respondent and the Replay of a response about to be made. `own`: a new session, whose prompt is
+     * self-contained; `continued`: the phase's session, the response its first request where the opening is null, and
+     * otherwise given the opening, this cycle's review, the loop's log and the reviewed file in a new session; `held`: none.
+     */
+    const respondentFor = (state: ReviewState): Effect.Effect<Replay, StoreError> =>
+      Effect.gen(function* () {
+        switch (subject.respondSession) {
+          case "own":
+            yield* Ref.set(respondent, yield* contextPlanner.fresh);
+            return UNCHANGED;
+          case "held":
+            yield* Ref.set(respondent, contextPlanner);
+            return HALTS;
+          case "continued": {
+            yield* Ref.set(respondent, contextPlanner);
+            const opening = yield* contextPlanner.opening;
+            if (opening === null) return UNCHANGED;
+            const file = yield* store.observeFile(id);
+            return after(prompts.loopReplayContext(opening, JSON.stringify(state.current.review, null, 2), JSON.stringify(state.log, null, 2), fileLabel, file.text));
+          }
+        }
+      });
     /**
      * The round's validation of a response in the state it answers (issue #151): `after` appends it to the subject's own
      * validation, so that it sees the value the loop records and shares the call's one validation repair turn; `of` gives
@@ -845,7 +955,23 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             const round = roundOf(state);
             // Issue #38: a round whose review raised a disputed point again asks first for a resolution of both concerns.
             const respondPrompt = subject.respond.prompt(store.root, command.round, context);
-            const call = yield* planningCall(command.investigating.length === 0 ? respondPrompt : `${respondPrompt}\n\n${prompts.investigationNote(command.investigating)}`, subject.respond.schema, "planning", subject.respond.capability, round.after(yield* resolveValidation(subject.respond.validate)), rawSave(command.round, "response"));
+            const replay = yield* respondentFor(state);
+            const withNote = (text: string) => (command.investigating.length === 0 ? text : `${text}\n\n${prompts.investigationNote(command.investigating)}`);
+            const byPath = subject.respond.byPath;
+            const fallback: Fallback | null =
+              byPath === null
+                ? null
+                : {
+                    prompt: withNote(byPath.prompt(store.root, command.round, context)),
+                    capability: "readProject",
+                    announce: (message) => {
+                      const line = prompts.changeByPathLine(state.setup.phase, command.round, byPath.path(store.root), message);
+                      return ui.say(line).pipe(Effect.andThen(store.converse(`${line}\n\n`)));
+                    },
+                  };
+            const call = yield* onRespondent(planningCall(withNote(respondPrompt), subject.respond.schema, "planning", subject.respond.capability, round.after(yield* resolveValidation(subject.respond.validate)), rawSave(command.round, "response"), ASK, replay, fallback));
+            yield* Ref.set(respondentChain, call.next);
+            yield* Ref.set(respondedByPath, call.fellBack);
             return { kind: "ResponseDecoded", response: call.output, round: yield* round.of(call.output), costUsd: call.costUsd };
           }
           case "CallCorrective": {
@@ -856,7 +982,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             const round = roundOf(state);
             const validate = round.after(bothValidations(correctiveValidation<R>(previous, acceptedIds), yield* resolveValidation(subject.respond.validate)));
             const repair: Repair = { kind: "corrective", prompt: correctivePrompt(store.root, fileLabel, command.round, acceptedIds) };
-            const call = yield* repairTurn(repair, subject.respond.schema, subject.respond.capability, validate, rawSave(command.round, { corrective: command.attempt }));
+            const call = yield* onRespondent(repairTurn(repair, subject.respond.schema, yield* answeringCapability, validate, rawSave(command.round, { corrective: command.attempt }), yield* Ref.get(respondentChain)));
+            yield* Ref.set(respondentChain, call.next);
             yield* store.saveCorrection(id, command.round, command.attempt, call.reply);
             if (subject.respond.after !== null) yield* subject.respond.after(call.output);
             yield* publishDocument;
@@ -869,14 +996,15 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             const round = roundOf(state);
             const validate = round.after(bothValidations(investigationValidation<R>(previous, command.ids), yield* resolveValidation(subject.respond.validate)));
             const repair: Repair = { kind: "investigation", prompt: prompts.investigationPrompt(store.root, fileLabel, command.round, command.ids) };
-            const call = yield* repairTurn(repair, subject.respond.schema, subject.respond.capability, validate, rawSave(command.round, { investigation: command.attempt }));
+            const call = yield* onRespondent(repairTurn(repair, subject.respond.schema, yield* answeringCapability, validate, rawSave(command.round, { investigation: command.attempt }), yield* Ref.get(respondentChain)));
+            yield* Ref.set(respondentChain, call.next);
             yield* store.saveInvestigation(id, command.round, command.attempt, call.reply);
             if (subject.respond.after !== null) yield* subject.respond.after(call.output);
             yield* publishDocument;
             return { kind: "InvestigationDecoded", response: call.output, round: yield* round.of(call.output), costUsd: call.costUsd };
           }
           case "ApplyDecisions":
-            yield* applyDecisions(subject as Subject<PlannerResponse, D>);
+            yield* onRespondent(applyDecisions(subject as Subject<PlannerResponse, D>));
             yield* publishDocument;
             return { kind: "DecisionsApplied" };
           case "Amend":

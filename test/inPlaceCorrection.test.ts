@@ -73,3 +73,10 @@ test("S12: observedAfterBatch names the corrections made in place and the cycle"
   const text = prompts.observedAfterBatch(2);
   assert.ok(text.includes("corrections made in place") && text.includes("cycle 2"), text);
 });
+
+// Issue #285: the in-place call is made again in a new session with its prompt unchanged, so the prompt alone carries
+// every correction's id and kind, each log entry of it, and the execution's report.
+test("issue #285: the in-place prompt is self-contained: each id with its kind, its log entries, and the report's summary", () => {
+  for (const i of issues) for (const part of [`${i.id} (${i.scope}`, `problem of ${i.id}`, `evidence of ${i.id}`, `rationale of ${i.id}`]) assert.ok(prompt.includes(part), part);
+  assert.ok(prompt.includes(outcome.summary));
+});

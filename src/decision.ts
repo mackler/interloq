@@ -10,6 +10,8 @@ import type { RunError } from "./errors.ts";
 import { analysisRepairPrompt, decisionAnalysisPrompt } from "./prompts.ts";
 import { renderDecisionOpened, renderLabelCorrected, renderReferenceDropped } from "./render.ts";
 import { analysisProgress, planningCall, reviewLoop, type Validation } from "./review.ts";
+import { UNCHANGED } from "./sessionReplay.ts";
+import { ASK } from "./retry.ts";
 import * as S from "./schema.ts";
 import type { DecisionAnalysis } from "./schema.ts";
 import { Decider, type DecisionQuestion, type DeciderShape, type OpenQuestions, Planner, type Reviewer, type RunConfig, type RunKind, type Services, Store, Ui } from "./services.ts";
@@ -56,7 +58,7 @@ export const decisionLoop = (
     const context = { task, ...(yield* store.readContext()) };
     const validate = analysisValidation(question.options);
     const loop = Effect.gen(function* () {
-      const written = yield* planningCall(decisionAnalysisPrompt(store.root, format, question, context), S.DecisionAnalysis, "planning", "records", validate);
+      const written = yield* planningCall(decisionAnalysisPrompt(store.root, format, question, context), S.DecisionAnalysis, "planning", "records", validate, null, ASK, UNCHANGED);
       yield* store.saveAnalysisWrite(k, written.reply);
       yield* store.saveAnalysis(k, written.output);
       return yield* reviewLoop({ ...decisionSubject(k, phaseNumber(question.phase), format, validate), question: number });

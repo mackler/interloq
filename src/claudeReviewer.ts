@@ -5,7 +5,7 @@
 
 import { Effect, Ref } from "effect";
 import { makeClaudePlannerWith } from "./claude.ts";
-import { ClaudeCallFailed, describe, ReviewSessionTooLong } from "./errors.ts";
+import { ClaudeCallFailed, ClaudeSessionTooLong, describe, ReviewSessionTooLong } from "./errors.ts";
 import * as prompts from "./prompts.ts";
 import type { ClaudeReviewerSetting } from "./schema.ts";
 import { Decider, type DeciderShape, type PlannerShape, REVIEW_PURPOSE, type ReviewSession, type RunConfig, type Sdk, type Store, type Ui } from "./services.ts";
@@ -43,8 +43,9 @@ const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Eff
                   case "GitError":
                     return yield* Effect.fail(e);
                   case "ClaudeSessionTooLong":
-                    if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(e);
-                    return yield* Effect.fail(new ReviewSessionTooLong({ session: (yield* planner.sessionId) ?? "", message: e.message }));
+                  case "PlannerSessionTooLong":
+                    if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(new ClaudeSessionTooLong({ message: e.message }));
+                    return yield* Effect.fail(new ReviewSessionTooLong({ session: e._tag === "PlannerSessionTooLong" ? e.session : ((yield* planner.sessionId) ?? ""), message: e.message }));
                   default:
                     // Any other failure of Interloq's own during the call (a record's failures are handled above): the turn failed.
                     return yield* Effect.fail(new ClaudeCallFailed({ message: describe(e) }));
