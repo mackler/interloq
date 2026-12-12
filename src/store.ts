@@ -87,12 +87,15 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      */
     const journalLock = yield* Semaphore.make(1);
     /** Runs a write of `files`, and journals each guarded one it changed, with its entry before and after. */
-    const journaled = <A, E>(files: readonly string[], write: Effect.Effect<A, E>): Effect.Effect<A, E | FileSystemError> =>
-      ownWrite(journalLock.withPermits(1)(Effect.gen(function* () {
-        const guarded = files.flatMap((file) => {
-          const relative = guardedPath(file);
-          return relative === null ? [] : [relative];
-        });
+    const journaled = <A, E>(files: readonly string[], write: Effect.Effect<A, E>): Effect.Effect<A, E | FileSystemError> => {
+      const guarded = files.flatMap((file) => {
+        const relative = guardedPath(file);
+        return relative === null ? [] : [relative];
+      });
+      // Work review 1 of issue #278 (W1-R3-2-1): a write of no guarded file (usage.jsonl, invalid-replies/) is never in a
+      // records snapshot or the journal, so it takes neither lock and never waits behind a held record write.
+      if (guarded.length === 0) return write;
+      return ownWrite(journalLock.withPermits(1)(Effect.gen(function* () {
         const before: (string | null)[] = [];
         for (const relative of guarded) before.push(yield* entryOf(relative));
         const result = yield* write;
@@ -102,6 +105,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         }
         return result;
       })));
+    };
     /** The directory and its ancestors below the run's records directory, outermost first: what a recursive creation may create. */
     const ancestors = (d: string): readonly string[] => (guardedPath(d) === null ? [] : [...ancestors(path.dirname(d)), d]);
     const writeText = (file: string, text: string) => journaled([file], io("write", file, fs.writeFileString(file, text)));

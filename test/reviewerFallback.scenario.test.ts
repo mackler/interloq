@@ -182,16 +182,25 @@ const heldWrite = (matches: (p: string) => boolean, entered: () => void, release
   return Layer.provideMerge(NodeChildProcessSpawner.layer, Layer.mergeAll(layer, NodePath.layer));
 };
 
-test("(9) a code review's whole part writes its raw reply's temporary file, held before it is journaled, while the fallback's guarded turn of the stage part runs: the run does not halt", async () => {
+test("(9) a code review's whole part writes its raw reply's temporary file, held before it is journaled, while the fallback's guarded turn of the stage part compares: the run does not halt", async () => {
   let fallbackStartedAt = 0;
   let enteredAt = 0;
+  let comparedAt = 0;
+  let releasedAt = 0;
   let order = 0;
+  let safetyFired = false;
   let startFallback = () => {};
   const fallbackStarted = new Promise<void>((resolve) => (startFallback = resolve));
   let enter = () => {};
   const entered = new Promise<void>((resolve) => (enter = resolve));
-  let release = () => {};
-  const released = new Promise<void>((resolve) => (release = resolve));
+  let resolveRelease = () => {};
+  const released = new Promise<void>((resolve) => (resolveRelease = resolve));
+  const release = (bySafety: boolean) => {
+    if (releasedAt > 0) return;
+    releasedAt = ++order;
+    safetyFired = bySafety;
+    resolveRelease();
+  };
   const { code, probe } = await runWiring({
     steps: [{ output: { ...noQuestions, plan: oneStep } }],
     reviews: [{ issues: [] }, { issues: [], gate: () => fallbackStarted }],
@@ -199,16 +208,22 @@ test("(9) a code review's whole part writes its raw reply's temporary file, held
     fallbackReviews: [{ issues: [], onStart: () => { fallbackStartedAt = ++order; startFallback(); }, gate: () => entered }],
     execs: [finished],
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
-    platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); setTimeout(release, 5000); }, released),
-    // The held write is released once the fallback's guard has compared, or 500 ms after it began comparing: a guard that
-    // waits for the write never completes while the write is held.
+    // The safety release only keeps a run that never compares from hanging; the test fails where it fired.
+    platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); setTimeout(() => release(true), 5000); }, released),
+    // The held write is released only 500 ms after the fallback's guard began comparing: a guard that waits for the write
+    // completes only after that, and one that does not compares while the temporary file is held and unjournaled.
     store: (store) => ({
       ...store,
       recordsChangedSince: (baseline) =>
-        Effect.sync(() => setTimeout(release, 500)).pipe(Effect.andThen(store.recordsChangedSince(baseline)), Effect.ensuring(Effect.sync(release))),
+        Effect.sync(() => {
+          if (comparedAt === 0) comparedAt = ++order;
+          setTimeout(() => release(false), 500);
+        }).pipe(Effect.andThen(store.recordsChangedSince(baseline))),
     }),
   });
   assert.ok(fallbackStartedAt > 0 && enteredAt > fallbackStartedAt, `the fallback's turn began (${fallbackStartedAt}) before the whole part's temporary file was held (${enteredAt})`);
+  assert.ok(comparedAt > enteredAt && releasedAt > comparedAt, `the comparison (${comparedAt}) began while the write was held (${enteredAt}) and before its release (${releasedAt})`);
+  assert.equal(safetyFired, false, "the held write was released by the safety timer: the fallback's guard never compared while it was held");
   assert.doesNotMatch(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
   assert.equal(code, 0);
 });

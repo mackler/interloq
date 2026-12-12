@@ -1346,7 +1346,7 @@ const holdOf = (): Hold => {
   return { entered, enter, released, release, held: false, armed: false };
 };
 /** A platform whose first `method` call on a matching path is held, before the live call or after it, until released. */
-const heldPlatform = (method: "rename" | "makeDirectory", matches: (p: string) => boolean, when: "before" | "after", hold: Hold): Layer.Layer<Platform> => {
+const heldPlatform = (method: "rename" | "makeDirectory" | "writeFile", matches: (p: string) => boolean, when: "before" | "after", hold: Hold): Layer.Layer<Platform> => {
   const wait = Effect.callback<void>((resume) => {
     hold.enter();
     void hold.released.then(() => resume(Effect.void));
@@ -1365,6 +1365,7 @@ const heldPlatform = (method: "rename" | "makeDirectory", matches: (p: string) =
         ...live,
         rename: (from, to) => (method === "rename" ? held(from, live.rename(from, to)) : live.rename(from, to)),
         makeDirectory: (p, options) => (method === "makeDirectory" ? held(p, live.makeDirectory(p, options)) : live.makeDirectory(p, options)),
+        writeFile: (p, data, options) => (method === "writeFile" ? held(p, live.writeFile(p, data, options)) : live.writeFile(p, data, options)),
       });
     }),
   ).pipe(Layer.provide(NodeFileSystem.layer));
@@ -1461,4 +1462,22 @@ test("issue #278: an interrupted write whose rename has landed is journaled befo
   await run(Fiber.join(interrupting));
   assert.deepEqual(await run(store.recordsChangedSince(baseline)), []);
   assert.match(fs.readFileSync(path.join(store.dir, "work-review-1", "review-1-stage-1.json"), "utf8"), /new/);
+});
+
+// Work review 1 of issue #278 (W1-R3-2-1): usage.jsonl is no guarded record, so its append never waits behind a held write.
+test("issue #278: an append to usage.jsonl completes while a journaled write of a guarded record is held", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("writeFile", isOwnTemporary, "after", hold));
+  await run(store.init("task"));
+  hold.armed = true;
+  const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] }));
+  await hold.entered;
+  const appended = await Promise.race([
+    run(store.recordUsage({ agent: "claudeReviewer", session: "s", turns: 1, totalCostUsd: 0.01 })).then(() => true),
+    realSleep(2000).then(() => false),
+  ]);
+  hold.release();
+  await run(Fiber.join(writing));
+  assert.ok(appended, "the append to usage.jsonl waited behind the held write");
 });
