@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Codex, type ThreadOptions } from "@openai/codex-sdk";
-import { classifiedText, codexArgs, codexEnv, exitText, plainFailure, turnEnd } from "../src/codexArgs.ts";
+import { classifiedText, codexArgs, codexEnv, exitText, lastLine, plainFailure, splitLines, turnEnd } from "../src/codexArgs.ts";
 
 // Issue #158: Interloq starts the Codex CLI itself; its arguments and environment are the SDK's.
 
@@ -238,4 +238,24 @@ test("property: the reset is null exactly when no window is exhausted with a fin
 test("classifiedText: a recorded failure's cause alone, a plain failure's whole text", () => {
   assert.equal(classifiedText({ kind: "recorded", cause: "HTTP 503 Service Unavailable", exit: "Codex Exec exited with code 1: ENETDOWN" }), "HTTP 503 Service Unavailable");
   assert.equal(classifiedText(plainFailure("x ENETDOWN")), "x ENETDOWN");
+});
+
+// Issue #284: the CLI's output is split at `\n` alone; U+2028 and U+2029 stay inside the line that carries them.
+test("splitLines: an event carrying U+2028 or U+2029 inside a string is one line", () => {
+  for (const sep of [" ", " "]) {
+    const event = `{"a":"x${sep}y"}`;
+    assert.deepEqual(splitLines("", `${event}\n`), { lines: [event], rest: "" });
+  }
+});
+
+test("splitLines: a \\r before the \\n is dropped, a lone \\r kept, the text after the last \\n is the rest", () => {
+  assert.deepEqual(splitLines("", "a\r\nb"), { lines: ["a"], rest: "b" });
+  assert.deepEqual(splitLines("", "a\rb\n"), { lines: ["a\rb"], rest: "" });
+  assert.deepEqual(splitLines("ab", "c\n\nd"), { lines: ["abc", ""], rest: "d" });
+});
+
+test("lastLine: none where nothing is left, else the text without one trailing \\r", () => {
+  assert.equal(lastLine(""), null);
+  assert.equal(lastLine("b\r"), "b");
+  assert.equal(lastLine("b"), "b");
 });

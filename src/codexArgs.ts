@@ -191,3 +191,21 @@ export class RecordedFailure extends Error {
     this.reset = reset;
   }
 }
+
+/**
+ * Issue #284: the CLI's output split into lines. The CLI writes one JSON event per line ended by `\n`; Node's
+ * readline also ended a line at U+2028 and U+2029, which JSON allows raw inside a string, and so cut an event in two.
+ */
+export type LineSplit = Readonly<{ lines: readonly string[]; rest: string }>;
+
+/** The lines ended by `\n` in the text not yet ended (`rest`) followed by `chunk`, each without its `\n` and one `\r` before it, and the text after the last `\n`. */
+export const splitLines = (rest: string, chunk: string): LineSplit => {
+  const parts = (rest + chunk).split("\n");
+  return { lines: parts.slice(0, -1).map(withoutCarriageReturn), rest: parts[parts.length - 1] };
+};
+
+/** The line the output ends with when no `\n` ends it: null where there is none, else the text without one trailing `\r`. */
+export const lastLine = (rest: string): string | null => (rest === "" ? null : withoutCarriageReturn(rest));
+
+/** A line without the one `\r` a `\r\n` leaves at its end. */
+const withoutCarriageReturn = (line: string): string => (line.endsWith("\r") ? line.slice(0, -1) : line);
