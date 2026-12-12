@@ -38,3 +38,37 @@ test("a closest run at half the passage's words is named; one beyond it is not",
 test("a blank passage names none", () => {
   assert.deepEqual(closestText("  ", ["a b"]), { kind: "none" });
 });
+
+// Code review 1 of issue #286 (W1-R1-1, W1-R1-1-1, W1-R1-2-1): a large document's candidates never overflow the stack.
+const ws = (count: number): string[] => Array.from({ length: count }, (_, i) => `w${i}`);
+const cycleField = (words: number, period: number): string => Array.from({ length: words }, (_, i) => `w${i % period}`).join(" ");
+
+test("(7) a 5,000-word field and a 30-word passage name the closest run", () => {
+  const passage = [...ws(29), "fresh"].join(" ");
+  let r!: ReturnType<typeof closestText>;
+  assert.doesNotThrow(() => { r = closestText(passage, [cycleField(5000, 30)]); });
+  assert.equal(r.kind, "close");
+  assert.equal(r.kind === "close" ? r.runs[0] : null, ws(29).join(" "));
+});
+
+test("(8) one field of 6,500 equal words", () => {
+  const passage = [...Array<string>(19).fill("a"), "b"].join(" ");
+  let r!: ReturnType<typeof closestText>;
+  assert.doesNotThrow(() => { r = closestText(passage, [Array<string>(6500).fill("a").join(" ")]); });
+  assert.equal(r.kind, "close");
+  assert.equal(r.kind === "close" ? r.runs[0] : null, Array<string>(19).fill("a").join(" "));
+});
+
+test("(9) 650 fields of 30 equal words", () => {
+  const passage = [...Array<string>(19).fill("a"), "b"].join(" ");
+  let r!: ReturnType<typeof closestText>;
+  assert.doesNotThrow(() => { r = closestText(passage, Array.from({ length: 650 }, () => Array<string>(30).fill("a").join(" "))); });
+  assert.equal(r.kind, "close");
+  assert.ok(r.kind === "close" && r.runs[0] === Array<string>(19).fill("a").join(" ") && r.runs.length <= 3);
+});
+
+test("(10) a large field sharing no word names none", () => {
+  let r!: ReturnType<typeof closestText>;
+  assert.doesNotThrow(() => { r = closestText(ws(20).join(" "), ["x ".repeat(7000)]); });
+  assert.deepEqual(r, { kind: "none" });
+});

@@ -45,30 +45,45 @@ const extendRow = (row: readonly number[], wanted: readonly string[], word: stri
   return next;
 };
 
-type Candidate = Readonly<{ text: string; distance: number }>;
+/** The closest runs seen so far: the least distance and at most CLOSEST_RUNS_NAMED distinct texts at it. */
+type Closest = { least: number; runs: string[] };
 
-/** The candidate runs of one text, in order of start word then end word, with their distances. */
-const candidatesOf = (text: string, wanted: readonly string[]): readonly Candidate[] => {
+/**
+ * Folds one candidate into the closest runs, in document order: a smaller distance replaces them, an equal one is
+ * appended where new and not full. The run's text is sliced only where the candidate is kept.
+ */
+const keep = (state: Closest, distance: number, slice: () => string): void => {
+  if (distance > state.least) return;
+  if (distance < state.least) {
+    state.least = distance;
+    state.runs = [slice()];
+    return;
+  }
+  if (state.runs.length >= CLOSEST_RUNS_NAMED) return;
+  const text = slice();
+  if (!state.runs.includes(text)) state.runs.push(text);
+};
+
+/** Folds the candidate runs of one text, in order of start word then end word, into the closest runs. */
+const foldText = (state: Closest, text: string, wanted: readonly string[]): void => {
   const n = wanted.length;
   const slack = Math.floor(n / 2);
   const words = wordsOf(text);
-  const found: Candidate[] = [];
   for (let i = 0; i < words.length; i++) {
     let row: readonly number[] = new Array<number>(n + 1).fill(0);
     for (let m = 1; m <= n + slack && i + m <= words.length; m++) {
       row = extendRow(row, wanted, words[i + m - 1]!.text);
-      if (Math.abs(m - n) <= slack) found.push({ text: text.slice(words[i]!.start, words[i + m - 1]!.end), distance: n + m - 2 * row[n]! });
+      if (Math.abs(m - n) <= slack) keep(state, n + m - 2 * row[n]!, () => text.slice(words[i]!.start, words[i + m - 1]!.end));
     }
   }
-  return found;
 };
 
 export const closestText = (passage: string, texts: readonly string[]): ClosestText => {
   const wanted = wordsOf(passage).map((w) => w.text);
   if (wanted.length === 0) return { kind: "none" };
-  const candidates = texts.flatMap((t) => candidatesOf(t, wanted));
-  const least = Math.min(...candidates.map((c) => c.distance));
-  if (candidates.length === 0 || 2 * least > wanted.length) return { kind: "none" };
-  const runs = runsOf([...new Set(candidates.filter((c) => c.distance === least).map((c) => c.text))].slice(0, CLOSEST_RUNS_NAMED));
+  const state: Closest = { least: Infinity, runs: [] };
+  for (const text of texts) foldText(state, text, wanted);
+  if (2 * state.least > wanted.length) return { kind: "none" };
+  const runs = runsOf(state.runs);
   return runs === null ? { kind: "none" } : { kind: "close", runs };
 };

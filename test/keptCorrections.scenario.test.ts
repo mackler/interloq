@@ -242,3 +242,27 @@ test("(l) one reply takes all three repair turns, schema, round and kept correct
   assert.match(probe.planner.prompts[4] ?? "", /cannot accept it/);
   assert.equal(probe.planner.prompts[5], dropped);
 });
+
+// Code review 1 of issue #286 (W1-R1-1): over a document of thousands of words the repair prompt is built without
+// overflowing the stack, so the refused reply is recorded and gets the kept-corrections repair turn.
+test("(m) a large plan: a dropped passage gets the repair turn naming the closest run, and the run ends without a halt", async () => {
+  const ws = Array.from({ length: 29 }, (_, i) => `w${i}`).join(" ");
+  const big = `${ws} fresh`;
+  const field = Array.from({ length: 5000 }, (_, i) => `w${i % 30}`).join(" ");
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [
+      { output: { ...noQuestions, plan: plan("Start.", field) } },
+      { output: answer([["P1-R1-1", "accepted"]], [["P1-R1-1", [big]]], plan(`Do ${big}.`, field)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${ws}.`, field)) },
+      // The repair restores the passage and keeps round 2's change, so plan.json differs from round 1's.
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${big} now.`, field)) },
+    ],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  let code: number | undefined;
+  await assert.doesNotReject(async () => { code = await runTask(layer); });
+  assert.equal(code, 1);
+  assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length > 0);
+  assert.ok(probe.planner.prompts[3]!.includes(JSON.stringify(ws)));
+});

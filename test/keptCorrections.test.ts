@@ -76,3 +76,23 @@ test("the validation fails with CorrectionDropped and the repair prompt of its p
   assert.equal(failed.failure.repair, keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "A", passage: "retry twice" }], ["nothing"]));
   assert.ok(Result.isSuccess(validation({ text: "we retry twice" })));
 });
+
+// Code review 1 of issue #286 (W1-R1-1): the validation over a large document returns its failure, never throws.
+test("over a large document the validation fails with CorrectionDropped and names the closest run, for both problems", () => {
+  const ws = (count: number): string[] => Array.from({ length: count }, (_, i) => `w${i}`);
+  const big = [...ws(29), "fresh"].join(" ");
+  const field = Array.from({ length: 5000 }, (_, i) => `w${i % 30}`).join(" ");
+  const xs = "x ".repeat(7000);
+  const missing = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [big] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
+  const notInReply = K.keptCorrectionsValidation<{ text: string }>({ baseline: [], restatable: new Set(), dispositionsOf: () => [disp("A", "accepted")] }, (r) => [r.text], () => [{ id: "A", passages: [big] }]);
+  for (const [name, validation] of [["correctionMissing", missing], ["passageNotInReply", notInReply]] as const) {
+    for (const [text, expected] of [[field, JSON.stringify(ws(29).join(" "))], [xs, "no text of the file resembles it"]] as const) {
+      let r!: ReturnType<typeof validation>;
+      assert.doesNotThrow(() => { r = validation({ text }); }, name);
+      assert.ok(Result.isFailure(r), name);
+      assert.equal(r.failure.error._tag, "CorrectionDropped");
+      assert.equal(r.failure.budget, "keptCorrections");
+      assert.ok(r.failure.repair.includes(expected), `${name}: ${expected.slice(0, 20)}`);
+    }
+  }
+});
