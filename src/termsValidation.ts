@@ -46,7 +46,7 @@ const termsProblems = (questions: QuestionsFile["questions"], entries: readonly 
 
 /** A reply accepted where no question has a problem, otherwise QuestionInvalid with its repair prompt. */
 const questionsChecked = <T>(output: T, failing: QuestionProblems) =>
-  failing.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new QuestionInvalid({ questions: failing }), repair: prompts.questionRepairPrompt(failing) });
+  failing.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new QuestionInvalid({ questions: failing }), repair: prompts.questionRepairPrompt(failing), budget: "shared" as const });
 
 /**
  * Issue #142: the reply to a request for one agreed question's terms (termsOnRequestPrompt): termsValidation over that

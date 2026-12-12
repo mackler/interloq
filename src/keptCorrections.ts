@@ -128,6 +128,7 @@ export type KeptCorrectionsSetup<R> = Readonly<{
 export const keptCorrectionsValidation =
   <R>(setup: KeptCorrectionsSetup<R>, textsOf: (reply: R) => readonly string[], entriesOf: (reply: R) => readonly CorrectionPassages[]): Validation<R> =>
   (reply) => {
-    const problems = keptCorrectionProblems({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts: textsOf(reply) });
-    return problems.length === 0 ? Result.succeed({ value: reply, notes: [] }) : Result.fail({ error: new CorrectionDropped({ problems }), repair: keptCorrectionsRepairPrompt(problems) });
+    const texts = textsOf(reply);
+    const problems = keptCorrectionProblems({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts });
+    return problems.length === 0 ? Result.succeed({ value: reply, notes: [] }) : Result.fail({ error: new CorrectionDropped({ problems }), repair: keptCorrectionsRepairPrompt(problems, texts), budget: "keptCorrections" });
   };

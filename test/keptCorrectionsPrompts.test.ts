@@ -11,6 +11,7 @@ import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { LogEntry } from "../src/schema.ts";
 import { TEST_ROOT } from "./helpers.ts";
+import { Result } from "effect";
 
 const logs = {
   plan: pathOf({ kind: "log", subject: { plan: 1 } }),
@@ -70,7 +71,7 @@ test("a reply as the rule describes passes the check, and one that breaks a sent
 test("for every kind, the repair prompt and the halt name the problem's id and passage, the repair prompt with its sentence", () => {
   for (const kind of prompts.KEPT_CORRECTION_PROBLEM_KINDS) {
     const problem = { kind, id: "P1-R7-3", passage: kind === "passageNotInReply" || kind === "correctionMissing" ? "the passage" : "" };
-    const repair = prompts.keptCorrectionsRepairPrompt([problem]);
+    const repair = prompts.keptCorrectionsRepairPrompt([problem], []);
     const halt = describe(new CorrectionDropped({ problems: [problem] }));
     for (const text of [repair, halt]) {
       assert.ok(text.includes(problem.id), `${kind}: ${text}`);
@@ -99,4 +100,36 @@ test("the scope the sentence states is the check's: a user's decision and an ear
   assert.deepEqual(missingOf(decided, 1), []);
   assert.deepEqual(missingOf([kept(1)], 2), []);
   assert.equal(missingOf([kept(1)], 1).length, 1);
+});
+
+// Issue #286: for each passage not found, the repair prompt names the closest text of the file the reply returns.
+const context285 = "Interloq copies the whole diff of the change (the list of every line the execution added or removed, kept in the file `changes.diff`).";
+const misquote285 = "the diff of the change (the list of every line the execution added or removed, kept in the file";
+const whole285 = "the whole diff of the change (the list of every line the execution added or removed, kept in the file";
+
+test("the repair prompt of run #285's misquote names the context's text with \"whole\" and how to use it", () => {
+  const problem = { kind: "passageNotInReply" as const, id: "Q-R1-3", passage: misquote285 };
+  const repair = prompts.keptCorrectionsRepairPrompt([problem], [context285]);
+  assert.ok(repair.includes(JSON.stringify(whole285)), repair);
+  assert.ok(repair.includes(prompts.CLOSEST_TEXT_SENTENCE), repair);
+  assert.ok(!describe(new CorrectionDropped({ problems: [problem] })).includes(JSON.stringify(whole285)));
+});
+
+test("a missing passage that resembles nothing is said to resemble no text of the file", () => {
+  const repair = prompts.keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "P1-R1-1", passage: "retry twice" }], ["The call fails at once."]);
+  assert.ok(repair.includes("no text of the file resembles it"), repair);
+  assert.ok(repair.includes(prompts.CLOSEST_TEXT_SENTENCE), repair);
+});
+
+test("a reply refused for a misquote, repaired by copying the first named text, passes the check", () => {
+  const validation = K.keptCorrectionsValidation<{ passage: string }>(
+    { baseline: [], restatable: new Set(), dispositionsOf: () => [accepted("Q-R1-3")] },
+    () => [context285],
+    (r) => [{ id: "Q-R1-3", passages: [r.passage] }],
+  );
+  const refused = validation({ passage: misquote285 });
+  assert.ok(Result.isFailure(refused));
+  const named = /the closest texts? of the file(?:, equally close,)? (?:is|are) ("(?:[^"\\]|\\.)*")/u.exec(refused.failure.repair);
+  assert.ok(named !== null, refused.failure.repair);
+  assert.ok(Result.isSuccess(validation({ passage: JSON.parse(named[1]!) as string })));
 });

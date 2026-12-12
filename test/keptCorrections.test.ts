@@ -73,6 +73,6 @@ test("the validation fails with CorrectionDropped and the repair prompt of its p
   const failed = validation({ text: "nothing" });
   assert.ok(Result.isFailure(failed));
   assert.equal(failed.failure.error._tag, "CorrectionDropped");
-  assert.equal(failed.failure.repair, keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "A", passage: "retry twice" }]));
+  assert.equal(failed.failure.repair, keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "A", passage: "retry twice" }], ["nothing"]));
   assert.ok(Result.isSuccess(validation({ text: "we retry twice" })));
 });

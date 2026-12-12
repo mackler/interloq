@@ -32,7 +32,7 @@ export const analysisValidation =
   (options: DecisionQuestion["options"]): Validation<DecisionAnalysis> =>
   (analysis) => {
     const validated = validateAnalysis(options, analysis);
-    if (Result.isFailure(validated)) return Result.fail({ error: validated.failure, repair: analysisRepairPrompt(validated.failure, options) });
+    if (Result.isFailure(validated)) return Result.fail({ error: validated.failure, repair: analysisRepairPrompt(validated.failure, options), budget: "shared" });
     const notes = validated.success.notes.map((note) => (note.kind === "reference" ? renderReferenceDropped(note.argument, note.named) : renderLabelCorrected(note.given, note.exact)));
     return Result.succeed({ value: validated.success.analysis, notes });
   };

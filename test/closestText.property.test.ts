@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fc from "fast-check";
+import { closestText } from "../src/closestText.ts";
+import { referenceClosest } from "./closestTextReference.ts";
+
+// Issue #286: the closest text agrees with a brute-force reference over every run of every text, with no length bound.
+
+const word = fc.constantFrom("a", "b", "c", "d", "e", "f");
+const space = fc.constantFrom(" ", "  ", "\n", " \n\t");
+const textOf = (words: readonly string[], spaces: readonly string[]): string => words.map((w, i) => (i === 0 ? w : `${spaces[i % spaces.length]}${w}`)).join("");
+const textArb = fc.tuple(fc.array(word, { maxLength: 10 }), fc.array(space, { minLength: 1, maxLength: 3 })).map(([w, s]) => textOf(w, s));
+
+test("closestText names exactly the reference's runs, each verbatim from one text", () => {
+  fc.assert(
+    fc.property(fc.array(word, { minLength: 1, maxLength: 7 }), fc.array(textArb, { maxLength: 4 }), (passageWords, texts) => {
+      const passage = passageWords.join(" ");
+      const reference = referenceClosest(passage, texts);
+      const result = closestText(passage, texts);
+      if (reference.runs.length === 0) assert.deepEqual(result, { kind: "none" });
+      else {
+        assert.equal(result.kind, "close");
+        if (result.kind !== "close") return;
+        assert.deepEqual([...result.runs], [...reference.runs]);
+        assert.ok(result.runs.length <= 3);
+        for (const run of result.runs) assert.ok(texts.some((t) => t.includes(run)));
+      }
+      assert.equal(result.kind === "none", reference.min === null || 2 * reference.min > passageWords.length);
+    }),
+    { numRuns: 400 },
+  );
+});

@@ -58,7 +58,7 @@ export const skipConditionValidation =
   <T extends Readonly<{ questions: readonly QuestionList["questions"][number][] }>>(): Validation<T> =>
   (output) => {
     const problems = skipConditionProblems(output.questions);
-    return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new SkipConditionInvalid({ problems }), repair: prompts.skipConditionRepairPrompt(problems) });
+    return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new SkipConditionInvalid({ problems }), repair: prompts.skipConditionRepairPrompt(problems), budget: "shared" });
   };
 
 /**
@@ -218,7 +218,7 @@ export const findingsValidation =
   (current: string): Validation<S.RequirementsResponse> =>
   (output) => {
     const problems = findingsProblems(output.dispositions, output.findings, output.requirements, current);
-    return problems.length > 0 ? Result.fail({ error: new FindingsInvalid({ problems }), repair: prompts.findingsRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
+    return problems.length > 0 ? Result.fail({ error: new FindingsInvalid({ problems }), repair: prompts.findingsRepairPrompt(problems), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** Issue #267: an amendment of an execution's report holds exactly one non-blank entry per collected correction. */
@@ -226,7 +226,7 @@ export const recordsAmendmentValidation =
   (ids: readonly string[]): Validation<S.RecordsAmendment> =>
   (output) => {
     const problems = amendmentProblems(ids, output.amendments);
-    return problems.length > 0 ? Result.fail({ error: new RecordsAmendmentInvalid({ problems }), repair: prompts.recordsAmendmentRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
+    return problems.length > 0 ? Result.fail({ error: new RecordsAmendmentInvalid({ problems }), repair: prompts.recordsAmendmentRepairPrompt(problems), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** Issue #269: the in-place call's reply holds one outcome per correction, of its kind or notMade, with no blank field. */
@@ -234,7 +234,7 @@ export const inPlaceValidation =
   (issues: readonly CollectedIssue[]): Validation<S.InPlaceCorrection> =>
   (output) => {
     const problems = inPlaceProblems(issues, output.corrections);
-    return problems.length > 0 ? Result.fail({ error: new InPlaceCorrectionInvalid({ problems }), repair: prompts.inPlaceRepairPrompt(problems) }) : Result.succeed({ value: output, notes: [] });
+    return problems.length > 0 ? Result.fail({ error: new InPlaceCorrectionInvalid({ problems }), repair: prompts.inPlaceRepairPrompt(problems), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** Issue #47: requirements.md amended outside a clarification, the one mechanism a response and the application of decisions share. */
@@ -347,7 +347,7 @@ export const planValidation =
   (root: RunRoot, previous: RecordedPlan | null): Validation<Plan> =>
   (plan) => {
     const validated = validatePlan(previous, plan);
-    return Result.isFailure(validated) ? Result.fail({ error: validated.failure, repair: prompts.planRepairPrompt(root, validated.failure) }) : Result.succeed({ value: plan, notes: validated.success.notes });
+    return Result.isFailure(validated) ? Result.fail({ error: validated.failure, repair: prompts.planRepairPrompt(root, validated.failure), budget: "shared" }) : Result.succeed({ value: plan, notes: validated.success.notes });
   };
 /** A plan's validation for an output that carries the plan in its field `plan`. */
 export const planField =

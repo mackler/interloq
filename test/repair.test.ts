@@ -149,7 +149,7 @@ test("a Claude Code planning call without structured output twice fails with Age
 const Toy = Schema.Struct({ n: Schema.Number });
 const VALIDATION_REPAIR = "n must be even; return it again.";
 const even: Validation<{ readonly n: number }> = (output) =>
-  output.n % 2 === 0 ? Result.succeed({ value: { n: output.n * 10 }, notes: [`**Note:** ${output.n} accepted.\n\n`] }) : Result.fail({ error: new UserStopped({ where: `odd ${output.n}` }), repair: VALIDATION_REPAIR });
+  output.n % 2 === 0 ? Result.succeed({ value: { n: output.n * 10 }, notes: [`**Note:** ${output.n} accepted.\n\n`] }) : Result.fail({ error: new UserStopped({ where: `odd ${output.n}` }), repair: VALIDATION_REPAIR, budget: "shared" as const });
 const call = async (steps: PlanningStep[], touch = false) => {
   const repo = tempRepo();
   const { layer, probe } = testLayer(repo, { steps: steps.map((s, i) => (touch && i === 1 ? { ...s, touchProject: true } : s)) });

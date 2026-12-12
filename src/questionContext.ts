@@ -55,7 +55,7 @@ export const contextValidation =
     ];
     if (problems.length === 0) return Result.succeed({ value: reply, notes: [] });
     const questions = [{ where: "the question", problems }];
-    return Result.fail({ error: new QuestionInvalid({ questions }), repair: questionRepairPrompt(questions) });
+    return Result.fail({ error: new QuestionInvalid({ questions }), repair: questionRepairPrompt(questions), budget: "shared" });
   };
 
 /**

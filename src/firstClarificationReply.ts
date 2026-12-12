@@ -40,7 +40,7 @@ const replyIds =
       ...reused.map((id) => ({ kind: "followUpIdReused" as const, id })),
       ...(omitted.length > 0 ? [{ kind: "summaryOmits" as const, ids: omitted }] : []),
     ];
-    return problems.length === 0 ? Result.succeed({ value: reply, notes: [] }) : Result.fail({ error: new ClarificationTurnInvalid({ problems }), repair: prompts.firstClarificationReplyRepairPrompt(problems) });
+    return problems.length === 0 ? Result.succeed({ value: reply, notes: [] }) : Result.fail({ error: new ClarificationTurnInvalid({ problems }), repair: prompts.firstClarificationReplyRepairPrompt(problems), budget: "shared" });
   };
 
 /** What the first clarification's reply validation knows of the premises (issue #99): the list and the user's choices so far. */

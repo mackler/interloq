@@ -10,6 +10,7 @@ import type { ParkedEnding } from "./runEnding.ts";
 import type { CompletedWork, Ending, ItemReturn } from "./ending.ts";
 import { type StepTestFirst, CONCERN_FIELD, REMEDY_FIELD, RESOLUTION_FIELD, CORRECTION_PASSAGES_FIELD, KEPT_PASSAGES_FIELD, FILE_CHANGE_FIELD, FIRST_PLAN_KINDS, finalCommandsOf, type FinalCommand, TASK_DISPUTE_FIELD, WORK_EFFECT_FIELD, CORRECTION_SCOPE_FIELD, CorrectionScope, type WorkEffect, type WorkEffectReply, type WorkEffects, type Resolution, type Block, type CommandLine, type StepChecks, type StepCheckRun, type ExecOutcome, type InPlaceCorrectionFile, type InPlaceOutcome, type Explanation, type LogEntry, type Piece, type PieceOption, type Review, type TermsMode } from "./schema.ts";
 import type { ShownBlock } from "./pieces.ts";
+import { type ClosestText, closestText } from "./closestText.ts";
 import type { ClarificationStage } from "./uiEvents.ts";
 import type { AttachedKind, PassNoun, PauseOrigin, QuestionOrigin } from "./question.ts";
 export type { PassNoun } from "./question.ts";
@@ -5558,9 +5559,27 @@ export function keepCorrectionsApplyRule(root: RunRoot, logFile: string): string
 /** The halt's text where a response was refused twice for dropping an accepted correction (issue #232). */
 export const correctionDroppedText = (problems: readonly KeptCorrectionProblem[]): string =>
   `Claude Code's response was refused twice for its accepted corrections: ${problems.map(keptCorrectionProblemText).join("; ")}.`;
-/** The validation repair turn of a response refused for its accepted corrections (issue #232); S4 of its plan words the rule. */
-export const keptCorrectionsRepairPrompt = (problems: readonly KeptCorrectionProblem[]): string =>
-  validationRepairPrompt(problems.map(keptCorrectionProblemText), KEPT_CORRECTION_PROBLEM_KINDS.filter((k) => problems.some((p) => p.kind === k)).map((k) => KEEP_CORRECTIONS_SENTENCES[k]));
+/** Issue #286: the closest text of the returned file to a missing passage, as the repair prompt names it. */
+export function closestTextClause(closest: ClosestText): string {
+  if (closest.kind === "none") return "no text of the file resembles it";
+  const quoted = closest.runs.map((r) => JSON.stringify(r));
+  if (quoted.length === 1) return `the closest text of the file is ${quoted[0]}`;
+  return `the closest texts of the file, equally close, are ${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+}
+/** Issue #286: what the repair turn does with the closest text named for a missing passage. */
+export const CLOSEST_TEXT_SENTENCE = `Where a passage is missing and the closest text of the file is named, and that text carries the correction, name it in ${CORRECTION_PASSAGES_FIELD} exactly as it stands (for a correction accepted earlier in this review, as an entry restating that issue's id); where no text of the file resembles the passage, the correction was dropped: restore it in the file.`;
+/** The kinds of problem that concern a passage not found in the file, whose line names the closest text (issue #286). */
+const namesClosestText = (p: KeptCorrectionProblem): boolean => p.kind === "passageNotInReply" || p.kind === "correctionMissing";
+/**
+ * The validation repair turn of a response refused for its accepted corrections (issue #232); S4 of its plan words the
+ * rule. `texts` are the texts of the file the reply returns, the ones the check searched: for each passage not found,
+ * the prompt names the closest of them (issue #286).
+ */
+export const keptCorrectionsRepairPrompt = (problems: readonly KeptCorrectionProblem[], texts: readonly string[]): string =>
+  validationRepairPrompt(
+    problems.map((p) => (namesClosestText(p) ? `${keptCorrectionProblemText(p)}; ${closestTextClause(closestText(p.passage, texts))}` : keptCorrectionProblemText(p))),
+    [...KEPT_CORRECTION_PROBLEM_KINDS.filter((k) => problems.some((p) => p.kind === k)).map((k) => KEEP_CORRECTIONS_SENTENCES[k]), ...(problems.some(namesClosestText) ? [CLOSEST_TEXT_SENTENCE] : [])],
+  );
 
 export const ISSUE_TEXT_PROBLEM_KINDS = ["invalidText", "blankReason", "blankPassage", "passageNotInReply", "notTheDevelopers", "protectedMissing", "decidedBeforeMissing", "decidedAfterMissing"] as const;
 export type IssueTextProblem = Readonly<{ kind: (typeof ISSUE_TEXT_PROBLEM_KINDS)[number]; subject: string }>;

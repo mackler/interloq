@@ -55,10 +55,46 @@ test("decodeValidating hands its repair a Repair of kind schema, then of kind va
   const replies: unknown[] = [{ questions_for_user: [questionOf({ context: "c", question: "q", terms: [], options: [] })] }, { questions_for_user: [] }];
   const repair = (r: Repair) => Effect.sync(() => (kinds.push(r.kind), replies.shift()));
   const validate = (v: { questions_for_user: readonly unknown[] }) =>
-    v.questions_for_user.length === 0 ? Result.succeed({ value: v, notes: [] }) : Result.fail({ error: new UserStopped({ where: "x" }), repair: "no questions, please" });
+    v.questions_for_user.length === 0 ? Result.succeed({ value: v, notes: [] }) : Result.fail({ error: new UserStopped({ where: "x" }), repair: "no questions, please", budget: "shared" as const });
   const out = await Effect.runPromise(decodeValidating("claude", S.PlanWriteResult, { questions_for_user: "x" }, repair, validate as never).pipe(Effect.provide(Layer.succeed(Store, s))));
   assert.deepEqual(out.value, { questions_for_user: [] });
   assert.deepEqual(kinds, ["schema", "validation"]);
+});
+
+// Issue #286 (decision Q1): the check of kept corrections has a repair budget of its own beside the shared validation's.
+const scriptedValidation = (outcomes: readonly ("shared" | "keptCorrections" | "ok")[]) => {
+  const left = [...outcomes];
+  return (v: unknown) => {
+    const next = left.shift() ?? "ok";
+    return next === "ok" ? Result.succeed({ value: v, notes: [] }) : Result.fail({ error: new UserStopped({ where: next }), repair: `repair ${next}`, budget: next });
+  };
+};
+const budgetRun = async (first: unknown, replies: unknown[], outcomes: readonly ("shared" | "keptCorrections" | "ok")[]) => {
+  const s = await store();
+  const kinds: string[] = [];
+  const repair = (r: Repair) => Effect.sync(() => (kinds.push(r.kind), replies.shift()));
+  const exit = await Effect.runPromiseExit(decodeValidating("claude", S.PlanWriteResult, first, repair, scriptedValidation(outcomes) as never).pipe(Effect.provide(Layer.succeed(Store, s))));
+  return { kinds, exit };
+};
+const valid = (n: number) => ({ questions_for_user: Array.from({ length: n }, () => questionOf({ context: "c", question: "q", terms: [], options: [] })) });
+
+test("(a) a reply may take a schema, a shared validation and a kept-corrections repair, in that order, and then pass", async () => {
+  const { kinds, exit } = await budgetRun({ questions_for_user: "x" }, [valid(1), valid(2), valid(3)], ["shared", "keptCorrections", "ok"]);
+  assert.deepEqual(kinds, ["schema", "validation", "keptCorrections"]);
+  assert.ok(exit._tag === "Success", String(exit));
+  if (exit._tag === "Success") assert.equal(exit.value.value.questions_for_user.length, 3);
+});
+
+test("(b) a second shared failure ends the call with its error, the kept-corrections budget unspent", async () => {
+  const { kinds, exit } = await budgetRun(valid(1), [valid(2)], ["shared", "shared"]);
+  assert.deepEqual(kinds, ["validation"]);
+  assert.ok(exit._tag === "Failure" && JSON.stringify(exit.cause).includes('"where":"shared"'), String(exit));
+});
+
+test("(c) a second kept-corrections failure ends the call with its error after one kept-corrections repair", async () => {
+  const { kinds, exit } = await budgetRun(valid(1), [valid(2)], ["keptCorrections", "keptCorrections"]);
+  assert.deepEqual(kinds, ["keptCorrections"]);
+  assert.ok(exit._tag === "Failure" && JSON.stringify(exit.cause).includes('"where":"keptCorrections"'), String(exit));
 });
 
 // Issue #26 (plan step S19): Codex turns and planning calls are retried after a transport fault, with the guard's

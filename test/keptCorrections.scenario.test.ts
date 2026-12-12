@@ -5,12 +5,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
+import { planTexts, questionListTexts } from "../src/keptCorrections.ts";
 import type { SubjectId } from "../src/artifacts.ts";
 import * as S from "../src/schema.ts";
+import { Cause, Effect, Exit } from "effect";
+import { closestText } from "../src/closestText.ts";
+import { prepareQuestionList } from "../src/gatherRequirements.ts";
+import { Store } from "../src/services.ts";
+import { questions285, reply1of285, reply2of285, review285 } from "./run285Replies.ts";
 import { entryOf, finished, presentedQuestions, issue, respond, runFails, runRefinement, runTask, summaryReply, tempRepo, testLayer } from "./helpers.ts";
 
 const noQuestions = { questions_for_user: [] };
-const plan = (s1: string, s2: string): S.Plan => ({ stages: [{ number: 1, title: "Plan", steps: [{ id: "S1", number: 1, label: "Retry", text: s1 }, { id: "S2", number: 2, label: "Log", text: s2 }] }] });
 type Disposition = [string, "accepted" | "partially_accepted" | "rejected"];
 const answer = (dispositions: Disposition[], passages: [string, string[]][], p: S.Plan, reverses: [string, string][] = []) => {
   const base = respond(dispositions);
@@ -21,7 +26,10 @@ const answer = (dispositions: Disposition[], passages: [string, string[]][], p: 
     plan: p,
   };
 };
-const dropped = keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "P1-R1-1", passage: "retry twice" }]);
+const plan = (s1: string, s2: string): S.Plan => ({ stages: [{ number: 1, title: "Plan", steps: [{ id: "S1", number: 1, label: "Retry", text: s1 }, { id: "S2", number: 2, label: "Log", text: s2 }] }] });
+// The repair prompt names the closest text of the refused reply's plan (issue #286); in these scenarios that reply is
+// "The call is retried." or "The call fails at once.", neither close to "retry twice", so both give the same prompt.
+const dropped = keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "P1-R1-1", passage: "retry twice" }], planTexts(plan("The call is retried.", "We log each try.")));
 const keptOf = async (probe: { loadLog: (s?: SubjectId) => Promise<readonly S.LogEntry[]> }, id: string, subject?: SubjectId) => {
   const entry = (await probe.loadLog(subject)).filter((e) => e.id === id && !e.superseded).at(-1);
   return entry === undefined || entry.source === "user" ? null : entry.kept_passages;
@@ -125,7 +133,7 @@ test("(f) the question list: a correction in a question's context dropped by a l
     execs: [finished],
   });
   await runRefinement(layer);
-  assert.equal(probe.planner.prompts[3], keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "Q-R1-1", passage: "kept in memory" }]));
+  assert.equal(probe.planner.prompts[3], keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "Q-R1-1", passage: "kept in memory" }], questionListTexts(list("The store is a file.", [q("Q2", "c")]))));
   assert.deepEqual(await keptOf(probe, "Q-R1-1", "questions"), ["kept in memory"]);
 });
 
@@ -175,4 +183,62 @@ test("(i) a re-raised issue rejected with its correction reworded and restated k
   await runTask(layer);
   assert.ok(!probe.planner.prompts.includes(dropped));
   assert.deepEqual(await keptOf(probe, "P1-R1-1"), ["make two retry attempts"]);
+});
+
+// Issue #286 (decision Q1): the check of kept corrections has a repair turn of its own beside the shared validation's,
+// and its prompt names the closest text of the returned file for each passage not found.
+test("(j) the replay of run #285: the rules' repair turn, then the kept-corrections repair naming the text with \"whole\", and no halt", async () => {
+  const misquote = "the diff of the change (the list of every line the execution added or removed, kept in the file";
+  const texts = questionListTexts(reply2of285.questions as unknown as readonly S.QuestionEntry[]);
+  const named = closestText(misquote, texts);
+  assert.equal(named.kind, "close");
+  const exact = named.kind === "close" ? named.runs[0] : "";
+  assert.match(exact, /whole diff of the change/);
+  const repaired = { ...reply2of285, correction_passages: reply2of285.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === misquote ? exact : p)) })) };
+  const { layer, probe } = testLayer(tempRepo(), {
+    mode: "refinement",
+    steps: [{ output: { questions: questions285 } }, { output: reply1of285 }, { output: reply2of285 }, { output: repaired }],
+    reviews: [review285 as never, { issues: [] }],
+  });
+  const exit = await Effect.runPromiseExit(Effect.gen(function* () {
+    yield* (yield* Store).init("task");
+    return yield* prepareQuestionList("task", "onRequest");
+  }).pipe(Effect.provide(layer)));
+  assert.ok(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
+  const expected = keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "Q-R1-3", passage: misquote }], texts);
+  assert.ok(probe.planner.prompts.includes(expected), probe.planner.prompts.join("\n----\n").slice(-4000));
+  assert.ok(expected.includes("the whole diff of the change"));
+  assert.match(fs.readFileSync(path.join(probe.dir, "questions.json"), "utf8"), /whole diff of the change \(the list of every line/);
+  assert.equal(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length, 2);
+});
+
+const missingDisposition = (p: S.Plan) => answer([], [], p);
+
+test("(k) a response refused for its round, whose repair drops a recorded passage, gets the kept-corrections repair and passes", async () => {
+  const lost = answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["log each try"]]], plan("The call is retried.", "We log each try."));
+  const good = answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["log each try"]]], plan("The call will retry twice.", "We log each try."));
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [{ output: { ...noQuestions, plan: plan("The call fails at once.", "Nothing is logged.") } }, { output: round1 }, { output: missingDisposition(plan("The call is retried.", "We log each try.")) }, { output: lost }, { output: good }],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  assert.equal(await runTask(layer), 1);
+  assert.match(probe.planner.prompts[3] ?? "", /cannot accept it/);
+  assert.notEqual(probe.planner.prompts[3], dropped);
+  assert.equal(probe.planner.prompts[4], dropped);
+});
+
+test("(l) one reply takes all three repair turns, schema, round and kept corrections, then passes", async () => {
+  const lost = answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["log each try"]]], plan("The call is retried.", "We log each try."));
+  const good = answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["log each try"]]], plan("The call will retry twice.", "We log each try."));
+  const { plan: _dropped, ...noPlan } = lost;
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [{ output: { ...noQuestions, plan: plan("The call fails at once.", "Nothing is logged.") } }, { output: round1 }, { output: noPlan }, { output: missingDisposition(plan("The call is retried.", "We log each try.")) }, { output: lost }, { output: good }],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  assert.equal(await runTask(layer), 1);
+  assert.match(probe.planner.prompts[3] ?? "", /did not match/i);
+  assert.match(probe.planner.prompts[4] ?? "", /cannot accept it/);
+  assert.equal(probe.planner.prompts[5], dropped);
 });

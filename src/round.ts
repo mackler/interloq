@@ -218,7 +218,7 @@ export const correctiveValidation =
     ];
     if (changedIds.length === 0 && other.length === 0) return Result.succeed({ value: reply, notes: [] });
     const error = new CorrectionInvalid({ changedIds, other });
-    return Result.fail({ error, repair: correctionRepairPrompt(error, acceptedIds) });
+    return Result.fail({ error, repair: correctionRepairPrompt(error, acceptedIds), budget: "shared" });
   };
 
 /**
@@ -247,7 +247,7 @@ export const investigationValidation =
     ];
     if (changedIds.length === 0 && other.length === 0) return Result.succeed({ value: reply, notes: [] });
     const error = new InvestigationInvalid({ changedIds, other });
-    return Result.fail({ error, repair: investigationRepairPrompt(error, ids) });
+    return Result.fail({ error, repair: investigationRepairPrompt(error, ids), budget: "shared" });
   };
 
 /** A review's validation with its repair turn (issue #151): unique, non-empty issue ids, or Codex's repair prompt. */
@@ -264,12 +264,12 @@ export const partCollisionValidation =
     const colliding = unique(review.issues.map((i) => i.id).filter((id) => usedIds.has(id)));
     return colliding.length === 0
       ? Result.succeed({ value: review, notes: [] })
-      : Result.fail({ error: roundInvalid({ duplicateIssues: colliding }), repair: partCollisionRepairPrompt(colliding, form) });
+      : Result.fail({ error: roundInvalid({ duplicateIssues: colliding }), repair: partCollisionRepairPrompt(colliding, form), budget: "shared" });
   };
 
 /** A check's result as a Validation's: the reply unchanged, or the failure with the prompt of its repair turn. */
 const repairable = <T>(reply: T, checked: Result.Result<unknown, RoundInvalid>, repair: (error: RoundInvalid) => string): ReturnType<Validation<T>> =>
-  Result.isFailure(checked) ? Result.fail({ error: checked.failure, repair: repair(checked.failure) }) : Result.succeed({ value: reply, notes: [] });
+  Result.isFailure(checked) ? Result.fail({ error: checked.failure, repair: repair(checked.failure), budget: "shared" }) : Result.succeed({ value: reply, notes: [] });
 
 /**
  * A response's validation with its repair turn (issue #151): `check` is the round's validation against its review and the

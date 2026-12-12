@@ -10,13 +10,13 @@ import type { VerdictResponse } from "./schema.ts";
 export const verdictValidation =
   <T extends Readonly<{ missing: string }>>(): Validation<T> =>
   (output) =>
-    output.missing.trim() === "" ? Result.fail({ error: new VerdictInvalid({ problem: "blankMissing" }), repair: verdictRepairPrompt("blankMissing") }) : Result.succeed({ value: output, notes: [] });
+    output.missing.trim() === "" ? Result.fail({ error: new VerdictInvalid({ problem: "blankMissing" }), repair: verdictRepairPrompt("blankMissing"), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
 
 /** A response to a review of the verdict asks the developer nothing: the verdict states what he must settle. */
 export const noQuestionsValidation =
   <T extends Readonly<{ questions_for_user: readonly unknown[] }>>(): Validation<T> =>
   (output) =>
-    output.questions_for_user.length > 0 ? Result.fail({ error: new VerdictInvalid({ problem: "questionsAsked" }), repair: verdictRepairPrompt("questionsAsked") }) : Result.succeed({ value: output, notes: [] });
+    output.questions_for_user.length > 0 ? Result.fail({ error: new VerdictInvalid({ problem: "questionsAsked" }), repair: verdictRepairPrompt("questionsAsked"), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
 
 /**
  * A response to a review of the verdict: a blank verdict is refused only where the response accepts no objection, since

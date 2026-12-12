@@ -240,7 +240,15 @@ export const askPlannerQuestion = (question: UserQuestion, heading: string, phas
  * unchanged). Each kind has its own budget, and its prompt comes from src/prompts.ts. A dropped connection is not a
  * Repair: it repeats a call that produced no reply (src/retry.ts).
  */
-export type Repair = Readonly<{ kind: "schema" | "validation" | "corrective" | "investigation"; prompt: string }>;
+export type Repair = Readonly<{ kind: "schema" | "validation" | "keptCorrections" | "corrective" | "investigation"; prompt: string }>;
+
+/**
+ * Which repair budget a validation's failure spends (issue #286, decision Q1): the check of kept corrections of
+ * src/keptCorrections.ts has one of its own, every other validation shares one.
+ */
+export type ValidationBudget = "shared" | "keptCorrections";
+/** The kind of repair turn a validation's failure gets: the shared budget's `validation`, or `keptCorrections`. */
+const repairKindOf = (budget: ValidationBudget): Repair["kind"] => (budget === "shared" ? "validation" : "keptCorrections");
 
 /**
  * Decodes an agent's reply with its schema. A reply that does not match is kept on disk and the agent
@@ -257,9 +265,11 @@ export const decodeWithRepair = <Out extends Schema.Decoder<unknown>, E, R>(
 /**
  * Decodes a reply and, when a validation is given, validates it (issue #37, decision Q1). Each kind of failure has its
  * own budget of one repair turn in the same session or thread: a schema mismatch gets repairReplyPrompt, a validation
- * failure the validation's own prompt; every rejected reply is kept on disk. A second schema mismatch fails with
- * AgentReplyInvalid naming both kept files, a second validation failure with the validation's error. The notes of the
- * accepted value are returned, not recorded.
+ * failure the validation's own prompt; every rejected reply is kept on disk. A validation's failure names its budget
+ * (issue #286): the check of kept corrections has one of its own, every other validation shares one, so one reply may
+ * take up to three repair turns. A second schema mismatch fails with AgentReplyInvalid naming both kept files, a second
+ * validation failure of a spent budget with the validation's error. The notes of the accepted value are returned, not
+ * recorded.
  */
 export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
   /** Issue #276: the agent, or an Effect read as each reply is kept or refused, since a repair turn may move to the fallback reviewer. */
@@ -282,24 +292,25 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
       }
     };
     const keep = (value: unknown): Effect.Effect<string, StoreError> => agentNow.pipe(Effect.flatMap((agent) => store.saveInvalidReply(agent, serializeReply(value))));
-    // At most three steps: the reply, one schema repair and one validation repair.
-    const step = (value: unknown, schemaFile: string | null, validationUsed: boolean): Effect.Effect<Readonly<{ value: Out["Type"]; notes: readonly string[] }>, E | RunError, R | Store> =>
+    // At most four steps: the reply, one schema repair, one shared validation repair and one repair of the kept-corrections check.
+    const step = (value: unknown, schemaFile: string | null, spent: ReadonlySet<ValidationBudget>): Effect.Effect<Readonly<{ value: Out["Type"]; notes: readonly string[] }>, E | RunError, R | Store> =>
       Effect.gen(function* () {
         if (onReply !== null) yield* onReply(value);
         const decoded = decode(value);
         if (!decoded.ok) {
           const file = yield* keep(value);
           if (schemaFile !== null) return yield* Effect.fail(new AgentReplyInvalid({ agent: AGENT_DISPLAY[yield* agentNow].name, issue: decoded.issue, files: [schemaFile, file] }));
-          return yield* step(yield* repair({ kind: "schema", prompt: repairReplyPrompt(decoded.issue) }), file, validationUsed);
+          return yield* step(yield* repair({ kind: "schema", prompt: repairReplyPrompt(decoded.issue) }), file, spent);
         }
         if (validate === null) return { value: decoded.value, notes: [] };
         const validated = validate(decoded.value);
         if (Result.isSuccess(validated)) return validated.success;
         yield* keep(value);
-        if (validationUsed) return yield* Effect.fail(validated.failure.error);
-        return yield* step(yield* repair({ kind: "validation", prompt: validated.failure.repair }), schemaFile, true);
+        const { budget } = validated.failure;
+        if (spent.has(budget)) return yield* Effect.fail(validated.failure.error);
+        return yield* step(yield* repair({ kind: repairKindOf(budget), prompt: validated.failure.repair }), schemaFile, new Set([...spent, budget]));
       });
-    return yield* step(reply, null, false);
+    return yield* step(reply, null, new Set());
   });
 
 /** What is done with every reply of a call as it arrived, the first and each repair turn's, before it is decoded (issue #151): the raw save of a review loop's reply. */
@@ -309,7 +320,7 @@ export type OnReply = (raw: unknown) => Effect.Effect<void, StoreError>;
  * The program's validation of a decoded reply beyond its schema (issue #37, decision Q1): the value to use with the notes
  * to record in conversation.md, or the error that ends the run and the prompt of the repair turn.
  */
-export type Validation<T> = (output: T) => Result.Result<Readonly<{ value: T; notes: readonly string[] }>, Readonly<{ error: RunError; repair: string }>>;
+export type Validation<T> = (output: T) => Result.Result<Readonly<{ value: T; notes: readonly string[] }>, Readonly<{ error: RunError; repair: string; budget: ValidationBudget }>>;
 /**
  * Where a subject's validation comes from (issue #216, review P1-R1-1 and P1-R1-2): a validation fixed when the subject
  * is built, none, or one built from the records as they stand at each call (`Loaded`), which the interpreter resolves
@@ -455,7 +466,7 @@ export const questionsValidation =
   <T>(questionsOf: (output: T) => readonly Readonly<{ where: string; question: Question }>[]): Validation<T> =>
   (output) => {
     const validated = validateQuestions(questionsOf(output));
-    return Result.isFailure(validated) ? Result.fail({ error: validated.failure, repair: questionRepairPrompt(validated.failure.questions) }) : Result.succeed({ value: output, notes: [] });
+    return Result.isFailure(validated) ? Result.fail({ error: validated.failure, repair: questionRepairPrompt(validated.failure.questions), budget: "shared" }) : Result.succeed({ value: output, notes: [] });
   };
 
 /** The validation of a reply's questions_for_user (S16, Q12): each question under the rules, named by its position. */

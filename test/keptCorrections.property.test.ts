@@ -3,6 +3,8 @@ import { test } from "node:test";
 import fc from "fast-check";
 import * as K from "../src/keptCorrections.ts";
 import type { IssueId } from "../src/schema.ts";
+import * as prompts from "../src/prompts.ts";
+import { referenceClosest } from "./closestTextReference.ts";
 
 const word = fc.stringMatching(/^[a-z]{1,6}$/);
 const words = fc.array(word, { minLength: 1, maxLength: 5 });
@@ -61,5 +63,67 @@ test("removing one baseline passage gives one correctionMissing for its id, none
       } else assert.deepEqual(missing, []);
     }),
     { numRuns: 200 },
+  );
+});
+
+// Issue #286: the repair prompt names the closest text of the returned file; the check itself stays verbatim.
+
+test("(P2) a source run with one fresh word inserted, or one interior word removed, is named by the repair prompt", () => {
+  const pool = Array.from({ length: 20 }, (_, i) => `w${i}`);
+  const others = fc.array(fc.constantFrom("o1", "o2", "o3", "o4"), { maxLength: 6 });
+  fc.assert(
+    fc.property(
+      fc.shuffledSubarray(pool, { minLength: 5, maxLength: 9 }),
+      others,
+      others,
+      fc.array(others.map((ws) => ws.join(" ")), { maxLength: 3 }),
+      fc.boolean(),
+      fc.nat(),
+      (run, before, after, otherTexts, insert, at) => {
+        const k = run.length;
+        const passageWords = insert ? [...run.slice(0, 1 + (at % (k - 1))), "fresh", ...run.slice(1 + (at % (k - 1)))] : run.filter((_, i) => i !== 2 + (at % (k - 4)));
+        const source = run.join(" ");
+        const texts = [...otherTexts, [...before, source, ...after].join(" ")];
+        const repair = prompts.keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "Q-R1-1", passage: passageWords.join(" ") }], texts);
+        assert.ok(repair.includes(JSON.stringify(source)), repair);
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
+const docWord = fc.constantFrom("a", "b", "c", "d", "e");
+const docText = fc.tuple(fc.array(docWord, { maxLength: 8 }), fc.array(space, { minLength: 1, maxLength: 3 })).map(([w, s]) => spaced(w, s));
+
+test("(P3) the closest text never makes a passage found: a passage is found exactly where it stands verbatim, whitespace aside", () => {
+  fc.assert(
+    fc.property(fc.array(docWord, { minLength: 1, maxLength: 5 }), fc.array(docText, { maxLength: 4 }), (passageWords, texts) => {
+      const passage = passageWords.join(" ");
+      const found = texts.some((t) => K.normalizedSpace(t).includes(K.normalizedSpace(passage)));
+      assert.equal(K.occursInTexts(passage, texts), found);
+      const problems = K.keptCorrectionProblems({ baseline: [], restatable: new Set(), dispositions: [{ id: "P1-R1-1" as IssueId, action: "accepted", reverses: null }], entries: [{ id: "P1-R1-1", passages: [passage] }], texts });
+      assert.equal(problems.some((p) => p.kind === "passageNotInReply"), !found);
+      const blank = K.keptCorrectionProblems({ baseline: [], restatable: new Set(), dispositions: [{ id: "P1-R1-1" as IssueId, action: "accepted", reverses: null }], entries: [{ id: "P1-R1-1", passages: ["  "] }], texts });
+      assert.deepEqual(blank.map((p) => p.kind), ["passageBlank"]);
+    }),
+    { numRuns: 200 },
+  );
+});
+
+test("(P4) the prompt's line of a missing passage quotes exactly the reference's closest runs, or names none", () => {
+  fc.assert(
+    fc.property(fc.array(docWord, { minLength: 1, maxLength: 6 }), fc.array(docText, { maxLength: 4 }), fc.constantFrom("passageNotInReply" as const, "correctionMissing" as const), (passageWords, texts, kind) => {
+      const passage = passageWords.join(" ");
+      fc.pre(!K.occursInTexts(passage, texts));
+      const problem = { kind, id: "P1-R1-1", passage };
+      const reference = referenceClosest(passage, texts);
+      const [r1, r2, r3] = reference.runs;
+      const expected =
+        r1 === undefined ? prompts.closestTextClause({ kind: "none" }) : prompts.closestTextClause({ kind: "close", runs: r2 === undefined ? [r1] : r3 === undefined ? [r1, r2] : [r1, r2, r3] });
+      const repair = prompts.keptCorrectionsRepairPrompt([problem], texts);
+      assert.ok(repair.includes(`- ${prompts.keptCorrectionProblemText(problem)}; ${expected}.`), repair);
+      assert.equal(expected === prompts.closestTextClause({ kind: "none" }), reference.min === null || 2 * reference.min > passageWords.length);
+    }),
+    { numRuns: 300 },
   );
 });

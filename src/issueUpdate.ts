@@ -56,7 +56,7 @@ const problemsOf = (
 };
 
 const checked = <T>(output: T, problems: readonly IssueTextProblem[]) =>
-  problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new PassageMissing({ problems }), repair: passageRepairPrompt(problems) });
+  problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new PassageMissing({ problems }), repair: passageRepairPrompt(problems), budget: "shared" as const });
 
 /** A response or corrective turn: every protected passage kept, every declared passage the developer's already. */
 export const issueUpdateValidation = (p: Protection): Validation<UpdateResponse> =>
