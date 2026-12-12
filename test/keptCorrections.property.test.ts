@@ -117,12 +117,20 @@ test("(P4) the prompt's line of a missing passage quotes exactly the reference's
       fc.pre(!K.occursInTexts(passage, texts));
       const problem = { kind, id: "P1-R1-1", passage };
       const reference = referenceClosest(passage, texts);
-      const [r1, r2, r3] = reference.runs;
-      const expected =
-        r1 === undefined ? prompts.closestTextClause({ kind: "none" }) : prompts.closestTextClause({ kind: "close", runs: r2 === undefined ? [r1] : r3 === undefined ? [r1, r2] : [r1, r2, r3] });
       const repair = prompts.keptCorrectionsRepairPrompt([problem], texts);
-      assert.ok(repair.includes(`- ${prompts.keptCorrectionProblemText(problem)}; ${expected}.`), repair);
-      assert.equal(expected === prompts.closestTextClause({ kind: "none" }), reference.min === null || 2 * reference.min > passageWords.length);
+      // Read what the prompt delivers, independently of closestTextClause (code review 1 of issue #286, W1-R1-2-2).
+      const prefix = `- ${prompts.keptCorrectionProblemText(problem)}; `;
+      const line = repair.split("\n").find((l) => l.startsWith(prefix));
+      assert.ok(line !== undefined && line.endsWith("."), repair);
+      const remainder = line.slice(prefix.length, -1);
+      if (reference.min === null || 2 * reference.min > passageWords.length) {
+        assert.equal(remainder, "no text of the file resembles it");
+        return;
+      }
+      const lead = reference.runs.length === 1 ? "the closest text of the file is " : "the closest texts of the file, equally close, are ";
+      assert.ok(remainder.startsWith(lead), remainder);
+      const quoted = [...remainder.slice(lead.length).matchAll(/"(?:[^"\\]|\\.)*"/g)].map((m) => JSON.parse(m[0]) as string);
+      assert.deepEqual(quoted, reference.runs);
     }),
     { numRuns: 300 },
   );
