@@ -4080,6 +4080,13 @@ function waitedLimitNoun(limitType: string | null): string {
   return (limitType !== null && Object.hasOwn(WAIT_END_NOUNS, limitType) ? WAIT_END_NOUNS[limitType] : undefined) ?? "usage limit";
 }
 /** Issue #233 and #251: the failure an agent's adapter recorded for a request refused for a limit, said and written before the wait's line. */
+/** Issue #284: a line of the Codex CLI's output that is not an event, a defect of Interloq's reader, never Codex's refusal. */
+export const UNREADABLE_EVENT_TEXT = "Interloq could not read a line of the Codex CLI's output as an event.";
+
+/** The transport fault of a turn with an unreadable line: the line kept at `kept`, or null where it could not be written. */
+export const unreadableEventFault = (kept: string | null): string =>
+  `${UNREADABLE_EVENT_TEXT} ${kept === null ? "The line could not be kept in the run's records." : `The line is kept in ${kept}.`}`;
+
 export function limitRefusalLine(agent: Agent, message: string): string {
   return `${agentName(agent)} refused the request: ${message}`;
 }

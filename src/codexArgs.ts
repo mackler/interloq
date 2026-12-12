@@ -11,6 +11,7 @@
 
 import type { ThreadEvent, ThreadOptions } from "@openai/codex-sdk";
 import type { LimitReset } from "./limitReset.ts";
+import { UNREADABLE_EVENT_TEXT } from "./prompts.ts";
 
 /** What one turn's command line is built from: the thread's options, its id once known, the output schema's file. */
 export type CodexArgsInput = Readonly<{
@@ -209,3 +210,13 @@ export const lastLine = (rest: string): string | null => (rest === "" ? null : w
 
 /** A line without the one `\r` a `\r\n` leaves at its end. */
 const withoutCarriageReturn = (line: string): string => (line.endsWith("\r") ? line.slice(0, -1) : line);
+
+/** Issue #284: a line of the CLI's output that is not an event: not JSON, not an object, no string type, or a turn.completed with no usage. */
+export class UnreadableEvent extends Error {
+  readonly line: string;
+  constructor(line: string) {
+    super(UNREADABLE_EVENT_TEXT);
+    this.name = "UnreadableEvent";
+    this.line = line;
+  }
+}

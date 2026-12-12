@@ -5,9 +5,9 @@ import { Effect, Exit, Layer, Ref } from "effect";
 import { CodexCallFailed, CodexThreadNotResumable, limitRefusedBy, TransportFault, type UsageLimited } from "./errors.ts";
 import { type LimitReset, timeZoneOf, type TimeZoneName } from "./limitReset.ts";
 import { Result } from "effect";
-import { classifiedText, type CodexFailureText, codexFailureMessage, plainFailure, RecordedFailure } from "./codexArgs.ts";
+import { classifiedText, type CodexFailureText, codexFailureMessage, plainFailure, RecordedFailure, UnreadableEvent } from "./codexArgs.ts";
 import { classifyCodex, errorCode, networkCodeOf } from "./transport.ts";
-import { thrownText } from "./prompts.ts";
+import { thrownText, unreadableEventFault } from "./prompts.ts";
 import { agentJsonSchema } from "./jsonSchema.ts";
 import { codexOpenItems, codexOutputOf, EMPTY_CODEX_OUTPUT, reduceTurn, toolEventOf } from "./codexEvents.ts";
 import type { SdkThread } from "./sdk.ts";
@@ -47,6 +47,13 @@ const turnFailedWith = (e: unknown, thread: string | null, zone: TimeZoneName | 
   return e instanceof RecordedFailure ? turnFailure(e.failure, code, e.reset ?? UNKNOWN_RESET, thread, zone) : turnFailure(plainFailure(thrownText(text, code)), code, UNKNOWN_RESET, thread, zone);
 };
 
+/** Issue #284: a line of the CLI that is not an event, kept in invalid-replies/, fails the turn as a transport fault with no network code, never classified as Codex's refusal. */
+const unreadableFault = (store: StoreShape, e: UnreadableEvent): Effect.Effect<TransportFault> =>
+  store.saveInvalidReply("codex", e.line).pipe(
+    Effect.orElseSucceed(() => null),
+    Effect.map((kept) => new TransportFault({ agent: "codex", message: unreadableEventFault(kept), status: null, networkCode: null })),
+  );
+
 /**
  * The session over one thread: the thread is a closed-over value, so a call before the start is impossible.
  * A turn is streamed and its events consumed inside the Effect, as the Claude Code messages are: the tool uses
@@ -72,7 +79,9 @@ const session = (store: StoreShape, ui: UiShape, thread: SdkThread, nextCallId: 
       const output = yield* Ref.make(EMPTY_CODEX_OUTPUT);
       const consume = Effect.gen(function* () {
         for (;;) {
-          const step = yield* Effect.tryPromise({ try: () => events.next(), catch: (e) => turnFailedWith(e, resuming, zone) });
+          const step = yield* Effect.tryPromise({ try: () => events.next(), catch: (e) => e }).pipe(
+            Effect.catch((e) => (e instanceof UnreadableEvent ? unreadableFault(store, e).pipe(Effect.flatMap(Effect.fail)) : Effect.fail(turnFailedWith(e, resuming, zone)))),
+          );
           if (step.done === true) return;
           seen.push(step.value);
           if (step.value.type === "error") {

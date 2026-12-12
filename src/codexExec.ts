@@ -27,7 +27,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ThreadEvent, ThreadOptions, TurnOptions } from "@openai/codex-sdk";
 import { Result } from "effect";
-import { type CliExit, codexArgs, codexEnv, lastLine, plainFailure, RecordedFailure, sessionFailureOf, sessionLimitResetOf, splitLines, streamFailureOf, turnEnd } from "./codexArgs.ts";
+import { type CliExit, codexArgs, codexEnv, lastLine, plainFailure, RecordedFailure, sessionFailureOf, sessionLimitResetOf, splitLines, streamFailureOf, turnEnd, UnreadableEvent } from "./codexArgs.ts";
 import type { LimitReset } from "./limitReset.ts";
 import type { SdkThread } from "./sdk.ts";
 
@@ -114,17 +114,24 @@ const schemaFile = async (schema: unknown): Promise<Readonly<{ path: string | nu
   );
 };
 
-/** One parsed line of the CLI's output, as the SDK's thread yields it (the usage's cache writes defaulted to 0). */
+/** One parsed line of the CLI's output, as the SDK's thread yields it (the usage's cache writes defaulted to 0); a line that is not an event an UnreadableEvent (issue #284). */
 const eventOf = (line: string): ThreadEvent => {
-  const parsed = ((): ThreadEvent => {
+  const parsed = ((): unknown => {
     try {
-      return JSON.parse(line) as ThreadEvent;
-    } catch (cause) {
-      throw new Error(`Failed to parse item: ${line}`, { cause });
+      return JSON.parse(line);
+    } catch {
+      throw new UnreadableEvent(line);
     }
   })();
-  return parsed.type === "turn.completed" ? { ...parsed, usage: { ...parsed.usage, cache_write_input_tokens: parsed.usage.cache_write_input_tokens ?? 0 } } : parsed;
+  if (!isRecord(parsed) || typeof parsed.type !== "string") throw new UnreadableEvent(line);
+  if (parsed.type !== "turn.completed") return parsed as ThreadEvent;
+  if (!isRecord(parsed.usage)) throw new UnreadableEvent(line);
+  const event = parsed as Extract<ThreadEvent, { type: "turn.completed" }>;
+  return { ...event, usage: { ...event.usage, cache_write_input_tokens: event.usage.cache_write_input_tokens ?? 0 } };
 };
+
+/** A JSON object, not null and not an array. */
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** A CLI that ended other than cleanly, with the SDK's text of its exit; told apart from an error kept from a stream. */
 export class CliExited extends Error {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import fc from "fast-check";
 import { Codex, type ThreadOptions } from "@openai/codex-sdk";
 import { classifiedText, codexArgs, codexEnv, exitText, lastLine, plainFailure, splitLines, turnEnd } from "../src/codexArgs.ts";
+import { UNREADABLE_EVENT_TEXT, unreadableEventFault } from "../src/prompts.ts";
 
 // Issue #158: Interloq starts the Codex CLI itself; its arguments and environment are the SDK's.
 
@@ -258,4 +259,13 @@ test("lastLine: none where nothing is left, else the text without one trailing \
   assert.equal(lastLine(""), null);
   assert.equal(lastLine("b\r"), "b");
   assert.equal(lastLine("b"), "b");
+});
+
+test("issue #284: an unreadable line's fault names where the line is kept, or says it could not be kept", () => {
+  const kept = unreadableEventFault("plan-review/runs/r/invalid-replies/codex-1.json");
+  assert.ok(kept.startsWith(UNREADABLE_EVENT_TEXT), kept);
+  assert.match(kept, /plan-review\/runs\/r\/invalid-replies\/codex-1\.json/);
+  const lost = unreadableEventFault(null);
+  assert.ok(lost.startsWith(UNREADABLE_EVENT_TEXT), lost);
+  assert.match(lost, /could not be kept/);
 });

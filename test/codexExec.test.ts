@@ -7,7 +7,9 @@ import { after, test } from "node:test";
 import type { ThreadEvent, ThreadOptions } from "@openai/codex-sdk";
 import { Effect, Layer, Result } from "effect";
 import { makeCodexReviewer } from "../src/codex.ts";
+import { UnreadableEvent } from "../src/codexArgs.ts";
 import { CliExited, type CodexExecutable, codexThread, findCodexExecutable } from "../src/codexExec.ts";
+import { unreadableEventFault } from "../src/prompts.ts";
 import type { RunError } from "../src/errors.ts";
 import { platformLayer } from "../src/platform.ts";
 import * as S from "../src/schema.ts";
@@ -411,4 +413,65 @@ test("issue #284: a CLI that exits nonzero after a cut-off line fails with its e
   const thread = codexThread(Result.succeed(printingText(text, 1)), OPTIONS, { ...process.env, CODEX_HOME: DIR });
   const { events } = await thread.runStreamed("prompt");
   await assert.rejects(consume(events), (e: unknown) => e instanceof CliExited);
+});
+
+// Issue #284 (S3): a line that is not an event is a defect of Interloq's reader: UnreadableEvent, holding the line.
+const STARTED_LINE = `${JSON.stringify(SEPARATED_EVENTS[0])}\n`;
+const unreadable = async (text: string): Promise<unknown> => {
+  const thread = codexThread(Result.succeed(printingText(text)), OPTIONS, { ...process.env, CODEX_HOME: DIR });
+  const { events } = await thread.runStreamed("prompt");
+  return consume(events).then(
+    () => assert.fail("the turn read every line"),
+    (e: unknown) => e,
+  );
+};
+
+test("issue #284: a cut-off line, ended or left last by a CLI that exits cleanly, is an UnreadableEvent holding it", async () => {
+  for (const text of [`${STARTED_LINE}{"type":"item.completed",\n`, `${STARTED_LINE}{"type":"item.completed",`]) {
+    const e = await unreadable(text);
+    assert.ok(e instanceof UnreadableEvent, String(e));
+    assert.equal(e.line, '{"type":"item.completed",');
+  }
+});
+
+test("issue #284: a line that parses but is not an event is an UnreadableEvent", async () => {
+  for (const line of ["null", "42", '"x"', "[]", "{}", '{"type":7}', '{"type":"turn.completed"}']) {
+    const e = await unreadable(`${STARTED_LINE}${line}\n`);
+    assert.ok(e instanceof UnreadableEvent && e.line === line, `${line}: ${String(e)}`);
+  }
+});
+
+/** The reviewer over a CLI printing `text`, and the run's store. */
+const reviewerOver = async (text: string) => {
+  const exe = printingText(text);
+  const fake = new FakeSdk();
+  const sdk: AgentSdk = {
+    inheritedEnv: fake.inheritedEnv,
+    localTimeZone: fake.localTimeZone,
+    readOutputTail: (p) => fake.readOutputTail(p),
+    query: (p) => fake.query(p),
+    stepReporter: (h) => fake.stepReporter(h),
+    startThread: (options) => codexThread(Result.succeed(exe), options ?? {}, { ...process.env, CODEX_HOME: DIR }),
+  };
+  const store = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
+  await Effect.runPromise(store.init("task"));
+  const deps = Layer.mergeAll(Layer.succeed(Store, store), Layer.succeed(Sdk, sdk), Layer.succeed(Ui, new ScriptedUi([])), Layer.succeed(RunConfig, S.defaultConfig));
+  const reviewer = await Effect.runPromise(makeCodexReviewer.pipe(Effect.provide(deps)));
+  return { session: await Effect.runPromise(reviewer.startPhase), store };
+};
+
+test("issue #284, the seam with the classifier: an unreadable line fails the review with TransportFault, the line kept", async () => {
+  for (const line of ['{"type":"item.completed",', '{"error":"403 Forbidden: rate limit reached"'] as const) {
+    const { session, store } = await reviewerOver(`${STARTED_LINE}${line}\n`);
+    const failure = await Effect.runPromise(Effect.flip(session.review("prompt", S.Review)));
+    assert.equal((failure as { _tag: string })._tag, "TransportFault", JSON.stringify(failure));
+    const fault = failure as { networkCode: unknown; message: string; agent: string };
+    assert.equal(fault.agent, "codex");
+    assert.equal(fault.networkCode, null);
+    const dir = path.join(store.dir, "invalid-replies");
+    const kept = fs.readdirSync(dir).filter((n) => n.startsWith("codex-"));
+    assert.equal(kept.length, 1);
+    assert.equal(fs.readFileSync(path.join(dir, kept[0]), "utf8"), line);
+    assert.equal(fault.message, unreadableEventFault(path.relative(store.project, path.join(dir, kept[0]))));
+  }
 });

@@ -65,3 +65,16 @@ test("issue #284: a run whose every Codex turn carries U+2028 and U+2029 in an e
   assert.equal(code, 0, probe.ui.said.join("\n"));
   assert.ok(fs.existsSync(path.join(dir, "work-review-1", "changes.diff")), "the code review ran");
 });
+
+// Issue #284 (S3): a turn whose CLI printed a line that is not an event is a transport fault: retried, the line kept.
+test("issue #284: an unreadable line in a Codex turn is retried as a transport fault and kept in invalid-replies/", async () => {
+  const cut = '{"type":"item.completed",';
+  const first = `${JSON.stringify({ type: "thread.started", thread_id: "th-cut" })}\n${cut}\n`;
+  const { code, probe, dir } = await runOver(fakeCli(first), { config: { transportRetryDelaySeconds: 0.01 } });
+  assert.equal(code, 0, probe.ui.said.join("\n"));
+  const retry = probe.ui.notified.find((e) => e._tag === "TransportRetrying");
+  assert.ok(retry !== undefined && retry._tag === "TransportRetrying" && retry.agent === "codex", "the Codex turn was retried");
+  assert.match(retry.fault, /invalid-replies\//);
+  const kept = fs.readdirSync(path.join(dir, "invalid-replies")).filter((n) => n.startsWith("codex-"));
+  assert.ok(kept.some((n) => fs.readFileSync(path.join(dir, "invalid-replies", n), "utf8") === cut), "the line is kept");
+});
