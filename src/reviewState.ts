@@ -1298,7 +1298,8 @@ const finishRound = (s: ReviewState, hash: string, stage: Stage, before: readonl
 };
 /**
  * Issue #273: a closing round ends the review only where its response collected every uncounted issue as a correction
- * made without review and collected nothing else; otherwise Codex looks again in the next cycle.
+ * made without review and every correction it accepted was made without review; otherwise Codex looks again in the next
+ * cycle.
  */
 const closes = (s: ReviewState): boolean => {
   const round = s.current.round!;
@@ -1306,7 +1307,10 @@ const closes = (s: ReviewState): boolean => {
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
   const selfs = round.selfCorrections.some((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error"));
   const withoutReview = (id: string): boolean => s.collected.some((c) => c.id === id && c.made === null && c.withoutReview);
-  return !selfs && accepted.length === s.current.uncounted.size && [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id));
+  // W1-R1-2-1: every accepted id is judged against the set collectedAfter reads, so an uncounted issue that never
+  // counted by severity, accepted beside the closing round's, does not keep the review going.
+  const uncounted: ReadonlySet<string> = uncountedIds(round.review, s.reportCorrected);
+  return !selfs && [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id)) && accepted.every((id) => uncounted.has(id) && withoutReview(id));
 };
 const withBefore = (t: Transition, before: readonly ReviewCommand[]): Transition => (before.length === 0 ? t : { state: t.state, commands: [...before, ...t.commands] });
 

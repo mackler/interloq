@@ -52,3 +52,26 @@ test("the rail line's three texts", () => {
   assert.equal(prompts.batchRailLine({ round: 2, reviewed: [], withoutReview: ["A"] }), "Corrections made in place without review; no further cycle.");
   assert.equal(prompts.batchRailLine({ round: 2, reviewed: ["A", "B"], withoutReview: ["C"] }), "Corrections made in place: 2 reviewed by cycle 3, 1 made without review.");
 });
+
+// Issue #273, W1-R1-1-2 and W1-R5-1: the leave line's ending clause and made clause follow each correction's flag.
+test("the leave line says raised none exactly where no correction of its cycle was made without review, and never calls one made without review reviewed", () => {
+  const entry = fc.record({ n: fc.integer({ min: 1, max: 99 }), round: fc.integer({ min: 1, max: 5 }), withoutReview: fc.boolean(), scope: fc.constantFrom<CollectedIssue["scope"]>("records", "check", "trivial", "work") });
+  fc.assert(
+    fc.property(fc.uniqueArray(entry, { minLength: 1, maxLength: 5, selector: (i) => i.n }), fc.uniqueArray(entry, { maxLength: 5, selector: (i) => i.n }), fc.integer({ min: 1, max: 6 }), (rawIssues, rawMade, round) => {
+      const issues = rawIssues.map((i): CollectedIssue => ({ id: `W1-R${i.round}-${i.n}` as IssueId, round: i.round, scope: i.scope, made: null, withoutReview: i.withoutReview }));
+      const made = rawMade.map((i): CollectedIssue => ({ id: `W1-M${i.round}-${i.n}` as IssueId, round: i.round, scope: i.scope, made: i.round, withoutReview: i.withoutReview }));
+      const line = prompts.collectedLeaveLine("Work review 1", round, issues, made);
+      const closing = issues.some((i) => i.round === round && i.withoutReview);
+      assert.equal(line.includes(`raised none in cycle ${round}`), !closing, line);
+      assert.equal(line.includes(`raised no counted issue in cycle ${round}`), closing, line);
+      const reviewedSentence = line.split(/(?<=\.) /).find((s) => s.includes("already made in place and reviewed")) ?? "";
+      for (const m of made) {
+        if (m.withoutReview) assert.ok(!new RegExp(`${m.id}\\b`).test(reviewedSentence), line);
+        else assert.ok(reviewedSentence.includes(m.id), line);
+      }
+      const withoutSentence = line.split(/(?<=\.) /).find((s) => s.includes("made in place without review")) ?? "";
+      for (const m of made.filter((m) => m.withoutReview)) assert.ok(withoutSentence.includes(m.id), line);
+    }),
+    { numRuns: 300 },
+  );
+});

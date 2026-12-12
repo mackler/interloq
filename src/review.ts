@@ -77,8 +77,9 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
   /**
    * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: the batch
    * of corrections made in place at the previous cycle's end; null where there is none, and for every subject but the work.
+   * Issue #273: `withoutReview` names the corrections made without review at the previous cycle's end, which the note
+   * leaves out.
    */
-  /** Issue #273: `withoutReview`, the corrections made without review at the previous cycle's end, which the note leaves out. */
   reviewNote: ((round: number, exempt: readonly MadeInPlace[], withoutReview: readonly string[]) => Effect.Effect<string | null, RunError, Services>) | null;
   /**
    * Issue #269, S12: the rewrite of the subject's change record after a batch of corrections made in place, so the record

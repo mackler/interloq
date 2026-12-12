@@ -63,3 +63,10 @@ test("both scope rules carry the sentence on corrections made without review", (
   assert.ok(prompts.CORRECTION_SCOPE_RESPONSE_RULE.includes(prompts.WITHOUT_REVIEW_SENTENCE));
   assert.ok(!prompts.correctionScopeReviewRule.includes("reviewed in the next cycle;"));
 });
+
+// Issue #273, W1-R1-1-1: the work response no longer says every correction made in place is reviewed in the next cycle.
+test("the work response defers to the without-review rule on which in-place corrections the next cycle reviews", () => {
+  assert.ok(!respondText.includes("and reviewed in its next cycle"));
+  assert.ok(respondText.includes("the next cycle reviews each of them except those the rule above makes without a further review"));
+  assert.ok(respondText.includes(prompts.WITHOUT_REVIEW_SENTENCE));
+});

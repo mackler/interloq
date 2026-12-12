@@ -212,6 +212,34 @@ test("(l) a correction made without review reported not made in a mixed batch be
   assert.deepEqual(last(run(t, reviewOf())), { kind: "Finish", result: "revise" });
 });
 
+// Issue #273, W1-R1-1-2 (P2-R1-1): a closing round that leaves for planning names its own cycle as raising no counted issue.
+test("(o) a closing round beside a pending work correction leaves with revise, its line naming the cycle as raising no counted issue", () => {
+  let t = run(begin(), reviewOf(["W", "work", "differs"]), answer(["W", "accepted", "work"]), observed);
+  assert.equal(call(t).round, 2);
+  t = drained(run(t, reviewOf(["A", "records", "none"])));
+  assert.equal(counted(t), 0);
+  t = drained(settle(advance(t.state, answer(["A", "accepted", "records"])), answer(["A", "accepted", "records"])));
+  assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
+  assert.ok(said(t).includes("raised no counted issue in cycle 2"), said(t));
+  assert.ok(!said(t).includes("raised none in cycle 2"), said(t));
+});
+
+// Issue #273, W1-R1-2-1: with countMinor off, a minor records issue Codex states changes nothing is accepted beside a
+// major one in a closing round; both are made without review and no further cycle follows.
+test("(n) a closing round ends where every accepted correction is made without review, a minor one that never counted included", () => {
+  let t = run(begin({}, false), reviewOf(["A", "records", "none"], ["B", "records", "none", "minor"]));
+  assert.equal(counted(t), 0);
+  assert.equal(last(t).kind, "CallPlanner");
+  t = drained(settle(advance(t.state, answer(["A", "accepted", "records"], ["B", "accepted", "records"])), answer(["A", "accepted", "records"], ["B", "accepted", "records"])));
+  assert.deepEqual(last(t), { kind: "AmendRecords", round: 1, issues: [entry("A", 1, "records", true), entry("B", 1, "records", true)] });
+  const ended = drained(batched(t, amended));
+  assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
+  assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));
+  // The boundary: B accepted as work is pending work, so the next cycle runs.
+  const work = run(begin({}, false), reviewOf(["A", "records", "none"], ["B", "records", "none", "minor"]), answer(["A", "accepted", "records"], ["B", "accepted", "work"]), observed);
+  assert.equal(call(work).round, 2);
+});
+
 // The property: generated cycles of code-review issues against a reference model of counting, collection and batches.
 type GenIssue = Readonly<{ scope: S.CorrectionScope; effect: Effect; minor: boolean; accept: boolean; agree: boolean }>;
 const genIssue = fc.record({ scope: fc.constantFrom<S.CorrectionScope>("records", "records", "check", "trivial", "work"), effect: fc.constantFrom<Effect>("none", "differs"), minor: fc.boolean(), accept: fc.boolean(), agree: fc.boolean() });
@@ -245,7 +273,7 @@ test("(property) uncounted records issues are made without review, never pending
           });
           pending = [...pending, ...collected];
           if (modelCounted === 0) {
-            const closes = closingIds.every((id) => collected.some((c) => c.id === id && c.withoutReview)) && collected.every((c) => closingIds.includes(c.id));
+            const closes = closingIds.every((id) => collected.some((c) => c.id === id && c.withoutReview)) && collected.every((c) => c.withoutReview);
             if (closes) end = true;
             else assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
           } else assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
@@ -260,6 +288,11 @@ test("(property) uncounted records issues are made without review, never pending
         }
         if (pending.some((c) => c.scope === "work")) {
           assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
+          // W1-R1-1-2: a closing round that leaves names its own cycle as raising no counted issue, a review with none as none.
+          const closingRound = modelCounted === 0 && closingIds.length > 0;
+          const leaveText = said(t);
+          assert.equal(leaveText.includes(`raised no counted issue in cycle ${round}`), closingRound, leaveText);
+          assert.equal(leaveText.includes(`raised none in cycle ${round}`), !closingRound, leaveText);
           return;
         }
         const allRecords = pending.every((c) => c.scope === "records");

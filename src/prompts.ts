@@ -1308,10 +1308,10 @@ ${STEP_CHECK_REVIEW_CRITERION}
 The plan writer was given this rule on committing the run's changes:
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
 ${COMMIT_STEP_REVIEW_CRITERION}
 The plan writer was given this rule on how a code step is developed:
 ${TEST_FIRST_RULE}
+${REPORT_INVENTORY_RULE}
 ${TEST_FIRST_REVIEW_CRITERION}
 ${REPORT_INVENTORY_REVIEW_CRITERION}
 The plan writer was given this rule on its questions to the user:
@@ -1372,13 +1372,18 @@ const madeText = (made: readonly CollectedIssue[]): string => `The correction${m
 const acceptedText = (issues: readonly CollectedIssue[]): string => `accepted ${issues.length} issue${issues.length === 1 ? "" : "s"} (${byCycle(issues, (ids, r) => `${ids}, cycle ${r}`)})`;
 /**
  * Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted;
- * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing.
+ * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing;
+ * issue #273: a closing round is named as raising no counted issue, and the corrections made in place are split by
+ * whether a cycle reviewed them.
  */
 export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[], made: readonly CollectedIssue[] = []): string =>
-  `${heading} ${acceptedText(issues)} and raised none in cycle ${round}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${made.length === 0 ? "" : ` ${madeText(made)} ${made.length === 1 ? "was" : "were"} already made in place and reviewed.`}`;
+  `${heading} ${acceptedText(issues)} and ${endingClause(round, issues)}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${madeClause(made.filter((m) => !m.withoutReview), "already made in place and reviewed")}${madeClause(made.filter((m) => m.withoutReview), "made in place without review")}`;
+/** Issue #273, W1-R5-1: a sentence naming corrections made in place, none where the list is empty. */
+const madeClause = (made: readonly CollectedIssue[], what: string): string =>
+  made.length === 0 ? "" : ` ${madeText(made)} ${made.length === 1 ? "was" : "were"} ${what}.`;
 /**
  * Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended
- * without a new plan; issue #269: the next cycle reviews the amendment.
+ * without a new plan; issue #269: the next cycle reviews the amendment, except the corrections issue #273 makes without review.
  */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
   `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues)}; Claude Code amends the report${batchClause(batchOf(round, issues), "it")}`;
@@ -2329,7 +2334,7 @@ You cannot use any tool in this response: the task, the review, the earlier entr
 ${respondRules(root, "where every correction this review accepts is one you and Codex both state \"records\", \"check\" or \"trivial\", the corrections are made in place in this review's session after it, with no new plan; otherwise every correction is made in a later execution phase after the plan has been revised; do not modify any file")}
 ${WORK_EFFECT_RESPONSE_RULE}
 ${CORRECTION_SCOPE_RESPONSE_RULE}
-Where every correction this review accepts is one you and Codex both state "records", "check" or "trivial", they are made in place in this review's session after the review, with no new plan, and reviewed in its next cycle; otherwise every correction, including one that a self-correction calls for, is made in a later execution phase after the plan has been revised. Neither modifies any file now; state in the rationale what the correction requires.
+Where every correction this review accepts is one you and Codex both state "records", "check" or "trivial", they are made in place in this review's session after the review, with no new plan; the next cycle reviews each of them except those the rule above makes without a further review; otherwise every correction, including one that a self-correction calls for, is made in a later execution phase after the plan has been revised. Neither modifies any file now; state in the rationale what the correction requires.
 Do not modify any file.
 
 The task:

@@ -39,3 +39,14 @@ test("the plan review's first round carries the rule and the criterion; a later 
   const later = prompts.planReviewPrompt(TEST_ROOT, 1, 2, false, checks, "continued");
   assert.ok(!later.includes(prompts.REPORT_INVENTORY_RULE) && !later.includes(prompts.REPORT_INVENTORY_REVIEW_CRITERION));
 });
+
+// Issue #273, W1-R3-3-1 and W1-R5-3-1: the inventory rule stands beside its criterion under the code-step heading.
+test("in the plan review's first round the inventory rule stands under the code-step heading, before its criterion, and not under the commit heading", () => {
+  const first = prompts.planReviewPrompt(TEST_ROOT, 1, 1, false, checks, "continued");
+  const codeHeading = first.indexOf("The plan writer was given this rule on how a code step is developed:");
+  const commitHeading = first.indexOf("The plan writer was given this rule on committing the run's changes:");
+  const rule = first.indexOf(prompts.REPORT_INVENTORY_RULE, codeHeading);
+  assert.ok(codeHeading >= 0 && rule > codeHeading && rule < first.indexOf(prompts.REPORT_INVENTORY_REVIEW_CRITERION), first);
+  const commitGroup = first.slice(commitHeading, first.indexOf(prompts.COMMIT_STEP_REVIEW_CRITERION, commitHeading));
+  assert.ok(!commitGroup.includes(prompts.REPORT_INVENTORY_RULE), commitGroup);
+});

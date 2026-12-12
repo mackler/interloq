@@ -111,3 +111,30 @@ test("the batch lines in their three cases, the all-reviewed case unchanged", ()
   // An issue made without review in an earlier cycle does not make this cycle a closing round.
   assert.ok(prompts.madeInPlaceConvergedLine("Work review 1", 4, [{ ...exempt, made: 3 }]).includes("raised none in cycle 4"));
 });
+
+// Issue #273, W1-R1-1-2 and W1-R5-1: the leave line names a closing round as raising no counted issue, and says which
+// corrections made in place were reviewed and which were made without review.
+test("the leave line names a closing round and splits the made corrections by whether a cycle reviewed them", () => {
+  const work: CollectedIssue = { ...one, id: "W1-R1-1" as IssueId };
+  const closing: CollectedIssue = { id: "W1-R2-1" as IssueId, round: 2, scope: "records", made: null, withoutReview: true };
+  // (a) a closing round.
+  const a = prompts.collectedLeaveLine("Work review 1", 2, [work, closing]);
+  assert.ok(a.includes("raised no counted issue in cycle 2"), a);
+  assert.ok(!a.includes("raised none in cycle 2"), a);
+  assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [work]), "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) and raised none in cycle 2; Interloq returns to planning to carry it out.");
+  const reviewedMade: CollectedIssue = { id: "W1-R1-2" as IssueId, round: 1, scope: "check", made: 1, withoutReview: false };
+  const unreviewedMade: CollectedIssue = { id: "W1-R1-3" as IssueId, round: 1, scope: "records", made: 1, withoutReview: true };
+  // (b) every made correction made without review.
+  const b = prompts.collectedLeaveLine("Work review 1", 3, [work], [unreviewedMade]);
+  assert.ok(b.includes("The correction of W1-R1-3, cycle 1 was made in place without review."), b);
+  assert.ok(!b.includes("reviewed."), b);
+  // (c) mixed.
+  const c = prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade, unreviewedMade]);
+  assert.ok(c.includes("The correction of W1-R1-2, cycle 1 was already made in place and reviewed."), c);
+  assert.ok(c.includes("The correction of W1-R1-3, cycle 1 was made in place without review."), c);
+  // (d) every made correction reviewed: today's text.
+  assert.equal(
+    prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade]),
+    "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) and raised none in cycle 3; Interloq returns to planning to carry it out. The correction of W1-R1-2, cycle 1 was already made in place and reviewed.",
+  );
+});
