@@ -60,7 +60,7 @@ test("a Codex fault without a network code still asks at exhaustion; Stop ends t
   const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
   assert.equal(code, 1);
   assert.equal(probe.ui.asked.length, 1);
-  assert.match(probe.ui.said.join("\n"), /HALTED: Codex could not be reached/);
+  assert.match(probe.ui.said.join("\n"), /HALTED: Reviewer \(Codex\) could not be reached/);
   assert.ok(!probe.ui.notified.some((e) => e._tag === "NetworkRetrying"));
 });
 

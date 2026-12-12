@@ -25,9 +25,9 @@ test("a turn that is complete with a blank summary continues the conversation in
   await runRefinement(layer);
   assert.ok(probe.ui.asked.some((p) => p.startsWith("You >")), "the blank summary was not treated as a continuing turn");
   assert.equal(probe.planner.clarificationPrompts.filter((p) => p.includes(prompts.LIST_DONE_SENTENCE)).length, 2, "no second closing request followed the reply");
-  assert.ok(probe.ui.said.includes("Gather Requirements: Claude Code formulates the question list ..."), probe.ui.said.join("\n"));
+  assert.ok(probe.ui.said.includes("Gather Requirements: the implementer formulates the question list ..."), probe.ui.said.join("\n"));
   assert.match(read(probe.dir, "requirements.md"), /None\./);
-  assert.doesNotMatch(read(probe.dir, "conversation.md"), /Summary proposed by Claude Code:\n\n\s*\n/);
+  assert.doesNotMatch(read(probe.dir, "conversation.md"), /Summary proposed by the implementer:\n\n\s*\n/);
 });
 
 test("duplicate question ids halt with QuestionListInvalid before any review", async () => {

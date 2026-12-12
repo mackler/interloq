@@ -40,7 +40,7 @@ test("(a) a halt with no commit labels the item refined, says the line and write
   const record = conversation(probe);
   const line = record.indexOf(itemReturnedLine(item));
   assert.ok(line >= 0, record);
-  assert.ok(record.endsWith(haltRecord(sessionTooLongText("Prompt is too long"))), record.slice(-400));
+  assert.ok(record.endsWith(haltRecord(sessionTooLongText("claude", "Prompt is too long"))), record.slice(-400));
   assert.ok(line < record.lastIndexOf("**Halted"), record.slice(-600));
 });
 
@@ -282,7 +282,7 @@ test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the
   assert.equal(await stateOf(probe), "refined");
   const record = conversation(probe);
   assert.ok(record.includes(itemReturnedLine(item)), record);
-  assert.ok(record.endsWith(haltRecord(sessionTooLongText("Prompt is too long"))), record.slice(-400));
+  assert.ok(record.endsWith(haltRecord(sessionTooLongText("claude", "Prompt is too long"))), record.slice(-400));
   assert.ok(!record.includes("**Interrupted by the user.**"), record);
 });
 
@@ -303,7 +303,7 @@ test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable 
   assert.ok(said(probe).includes(exhausted), said(probe));
   const record = conversation(probe);
   assert.ok(record.includes(exhausted), record);
-  assert.ok(record.endsWith(haltRecord(sessionTooLongText("Prompt is too long"))), record.slice(-400));
+  assert.ok(record.endsWith(haltRecord(sessionTooLongText("claude", "Prompt is too long"))), record.slice(-400));
 });
 
 test("W2-R1-1 (k3) after the server's fault, an interruption during the relabel leaves its 5 s bound: no answer within 5 s, code 1", heldTimeout, async () => {

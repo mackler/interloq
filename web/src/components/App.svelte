@@ -7,7 +7,7 @@
   // widths; visibility of system status: the current phase stays in view and a badge counts the right panel's new
   // messages; user control: the user chooses the column, and only a new prompt, which is answered in "You and
   // Interloq", selects it]. Issue #22: the "You and Interloq" column is a dashboard, whose status line is the activity
-  // line moved from under "Claude and Codex", which holds its messages alone. While a question takes the column, the
+  // line moved from under the right panel ("Implementer and Reviewer" since issue #280), which holds its messages alone. While a question takes the column, the
   // dashboard's compact form (its status line and the heading of every answer) stays below it; while the decision page
   // is shown nothing stands below it, at every window size (issue #200, requirements Q1).
   // Issue #191 (requirements Q1): under the Refinement tab, a second row of tabs (M3 secondary tabs) holds the items first and then one tab per refinement run in start order, each named by its item and
@@ -35,7 +35,7 @@
   import EndedLine from "./EndedLine.svelte";
   import ModeTabs from "./ModeTabs.svelte";
   import { untrack } from "svelte";
-  import { BACK_TO_LIST, CLOSE_RUN_TAB, PANEL_SPLIT_LABEL, panelSplitText, RAIL_WIDTH_LABEL, railWidthText, runTabsLabel, TAB_TEXTS, TABS_LABEL, CONNECTION_FAILED_NOTICE, endNotificationBody, endNotificationTitle, notSentNotice, PAUSE_NOTIFICATION_BODY, pauseNotificationTitle, SHOW_ANALYSIS, SHOW_QUESTION, UNSENT_HEADING, unseenBadge } from "../../../src/prompts.ts";
+  import { BACK_TO_LIST, CLOSE_RUN_TAB, PANEL_SPLIT_LABEL, ROLES_PANEL_TITLE, panelSplitText, RAIL_WIDTH_LABEL, railWidthText, runTabsLabel, TAB_TEXTS, TABS_LABEL, CONNECTION_FAILED_NOTICE, endNotificationBody, endNotificationTitle, notSentNotice, PAUSE_NOTIFICATION_BODY, pauseNotificationTitle, SHOW_ANALYSIS, SHOW_QUESTION, UNSENT_HEADING, unseenBadge } from "../../../src/prompts.ts";
   import { type AnalysisKey, analysisShown, EXPANDED_MIN_WIDTH, initialLayout, type Layout, observe, type Pane, select } from "../layout.ts";
   import type { ChainFrameSettings, ClientMessage, ListedItem } from "../../../src/protocol.ts";
   import type { TermsMode } from "../../../src/schema.ts";
@@ -194,7 +194,7 @@
   /** Whether a column is shown: both at expanded width, the selected one below it. */
   const shown = (pane: Pane): boolean => !compact || layout.selected === pane;
   // Issue #22: the dashboard keeps the panel's name, the accessible name of its region and its selector's label.
-  const TITLES: Record<Pane, string> = { dashboard: "You and Interloq", right: "Claude and Codex" };
+  const TITLES: Record<Pane, string> = { dashboard: "You and Interloq", right: ROLES_PANEL_TITLE };
 
   // Issue #120: the tab shown, its run, and the run as the draft and the notifications key it.
   const mode = $derived(view.selected);
@@ -634,7 +634,7 @@
       </div>
       <div class="right" class:hidden={!deciding && !shown("right")}>
         <div class="chat" class:hidden={deciding}>
-          <ChatPanel title={TITLES.right} messages={run.right} empty="No review yet." visible={shown("right") && !deciding} />
+          <ChatPanel title={TITLES.right} panel="right" messages={run.right} empty="No review yet." visible={shown("right") && !deciding} />
         </div>
       </div>
     </main>

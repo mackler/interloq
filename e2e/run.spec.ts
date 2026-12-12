@@ -6,7 +6,7 @@ import { modeOf, type RunScenario, runUrl } from "./ports.ts";
 import { ownName } from "../src/hostDir.ts";
 import { tabTitle } from "../web/src/title.ts";
 import { markedTabName } from "../web/src/notify.ts";
-import { AGENT_DISPLAY } from "../src/agents.ts";
+import { ROLE_DISPLAY, roleName } from "../src/agents.ts";
 import type { LimitWaitBasis } from "../src/limitReset.ts";
 import { limitWaitStatus } from "../web/src/state.ts";
 import { limitRefusalsLine } from "../src/prompts.ts";
@@ -16,7 +16,9 @@ import { longWaitEndText, purposeLabel, FULL_SUITE_PHASE, partCountsText, CHAIN_
 // fails on an uncaught error or a console error in any of its pages (e2e/fixtures.ts, finding 10 of docs/gui-review.md).
 type Scenario = RunScenario;
 const url = runUrl;
-const right = (page: Page) => page.getByRole("region", { name: "Claude and Codex" });
+// Issue #280: the right panel is titled by the roles, the implementer and the reviewer.
+const ROLES_TITLE = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
+const right = (page: Page) => page.locator('[data-panel="right"]');
 const rail = (page: Page) => page.getByRole("navigation", { name: "Progress of the run" });
 /** The question the run waits on, which takes the left column while it is pending (S27). */
 const pane = (page: Page) => page.locator("section.pane");
@@ -68,6 +70,7 @@ test.describe("the tests of the converge server, in order", () => {
 
   test("(1) a run from the form: the timeline shows its phases and the right panel the agents' exchange", async ({ page }) => {
     await startTask(page, "converge");
+    await expect(right(page)).toHaveAttribute("aria-label", ROLES_TITLE);
     // Issue #6: one iteration, so the phases carry no number.
     await expect(rail(page).getByText("Planning", { exact: true })).toBeVisible();
     await expect(rail(page).getByText("Implementation", { exact: true })).toBeVisible();
@@ -82,10 +85,12 @@ test.describe("the tests of the converge server, in order", () => {
     await expect(rail(page).getByText(loopSummary(1, 0, "converged"), { exact: true })).toBeVisible();
     await expect(rail(page).getByText(/ of \d/)).toHaveCount(0);
     await expect(page.locator("button[name=new]")).toBeVisible();
-    // Issue #2: in the right panel Claude speaks from the left and Codex from the right.
+    // Issue #2: in the right panel the implementer speaks from the left and the reviewer from the right; issue #280: the
+    // authors are the roles.
     const list = right(page).locator(".list");
-    await onSide(list.locator("article[data-author=claude]").first(), list, "left");
-    await onSide(list.locator("article[data-author=codex]").first(), list, "right");
+    await expect.poll(() => list.locator("article[data-author]").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("data-author")))].sort())).toEqual(["implementer", "reviewer"]);
+    await onSide(list.locator("article[data-author=implementer]").first(), list, "left");
+    await onSide(list.locator("article[data-author=reviewer]").first(), list, "right");
     // Issue #15: each phase is a band opened by its label with the time it began; each kind of phase has its own tone.
     // Issue #22: the bands are the right panel's, where an execution phase writes nothing: the plan review (planning)
     // and the work review (work) are its bands.
@@ -1354,7 +1359,7 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     expect(typeof call).not.toBe("string");
     const { callId, purpose } = call as { callId: string; purpose: string };
     // While that call runs, the status line is its label, as the reducer labels a call.
-    await expect(status).toHaveText(`${AGENT_DISPLAY.codex.short} — ${purposeLabel(purpose)}`, { timeout: 5_000 });
+    await expect(status).toHaveText(`${roleName("codex")} — ${purposeLabel(purpose)}`, { timeout: 5_000 });
     // W3-R1-S26-3: the page has shown the short wait's end once the full dashboard counts one wait still running.
     await expect(page.locator("section.dashboard[data-limit-waits]").first()).toHaveAttribute("data-limit-waits", "1");
     await expect(notice).toBeVisible();

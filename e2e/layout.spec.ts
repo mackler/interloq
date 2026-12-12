@@ -1,7 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { dashboard, expect, listOf, listTabOf, runTabOf, runTabsOf, startFromTab, tabOf, test, toHaveEnded, toTheList, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
-import { ELEMENT_GROUP_NAMES, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, TERMS_ON_REQUEST_NOTE, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, CHAIN_SWITCH_LABEL, QUEUE_EMPTY, QUEUE_HEADING, queueRemoveName, attachedHeading, CONTEXT_HEADING, QUESTION_HISTORY_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, PANEL_SPLIT_LABEL, RAIL_WIDTH_LABEL, CHAIN_INVALID_RUNS, clarificationProgress, progressLine, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, stepOfPhase, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, CLOSE_PICTURE, SHOW_CONVERSATION, SHOW_QUESTION, LIMIT_PAUSED_MARK, TAB_TEXTS } from "../src/prompts.ts";
+import { ELEMENT_GROUP_NAMES, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, TERMS_ON_REQUEST_NOTE, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, CHAIN_SWITCH_LABEL, QUEUE_EMPTY, QUEUE_HEADING, queueRemoveName, attachedHeading, CONTEXT_HEADING, QUESTION_HISTORY_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, RAIL_WIDTH_LABEL, CHAIN_INVALID_RUNS, clarificationProgress, progressLine, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, stepOfPhase, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, CLOSE_PICTURE, SHOW_CONVERSATION, SHOW_QUESTION, LIMIT_PAUSED_MARK, TAB_TEXTS } from "../src/prompts.ts";
 import { markedTabName } from "../web/src/notify.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import { LONG_WAIT_NOTICE_LABEL, limitRefusalsLine } from "../src/prompts.ts";
 import { ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LONG_ANSWERS, LONG_ITEM_TITLE, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
 import { LAYOUT_PORTS, type LayoutScenario, layoutUrl, modeOf } from "./ports.ts";
@@ -12,11 +13,11 @@ import { PHASE_KINDS } from "../src/uiEvents.ts";
 
 // Finding 7 of docs/gui-review.md, decision Q3: the layout adapts. At M3's expanded width (840 px and wider) the rail
 // and both columns are side by side; below it, one column at a time, chosen by its title, and a prompt selects "You and
-// Interloq". Issue #22: that column is the dashboard, which has no message list, so only "Claude and Codex" keeps a
+// Interloq". Issue #22: that column is the dashboard, which has no message list, so only the right panel ("Implementer and Reviewer" since issue #280) keeps a
 // reading position, a chip of new messages and a badge on its button. The "tabs" server asks two decisions in a row.
 const URL = layoutUrl("tabs");
 const LEFT = "You and Interloq";
-const RIGHT = "Claude and Codex";
+const RIGHT = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
 const panel = (page: Page, name: string) => page.getByRole("region", { name });
 /** The question the run waits on, which takes the left column while it is pending (S27); its order is issue #137's. */
 const pane = (page: Page) => page.locator("section.pane");
@@ -1215,7 +1216,7 @@ test.describe("the tests of the planSteps server, in order", () => {
     const root = await rootPx(page);
     await expect(rail).toHaveAttribute("role", "separator");
     await expect(rail).toHaveAttribute("aria-label", RAIL_WIDTH_LABEL);
-    await expect(split).toHaveAttribute("aria-label", PANEL_SPLIT_LABEL);
+    await expect(split).toHaveAttribute("aria-label", `Width of “You and Interloq” beside “${RIGHT}”`);
     await expect(rail).toHaveAttribute("aria-valuenow", "14");
     const width0 = (await box(column)).width;
     expect(Math.abs(width0 - 14 * root)).toBeLessThanOrEqual(1);

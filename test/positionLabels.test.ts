@@ -52,7 +52,7 @@ test("the question of a disputed pause asks for an outcome, not for whose positi
     assert.doesNotMatch(q, /Whose position/);
     assert.match(q, /\?$/);
   }
-  assert.equal(prompts.pauseQuestion(pauseOf("reraised"), "review"), "Codex has raised a point that Claude Code does not accept in full. Which outcome do you want?");
+  assert.equal(prompts.pauseQuestion(pauseOf("reraised"), "review"), "The reviewer has raised a point that the implementer does not accept in full. Which outcome do you want?");
   assert.doesNotMatch(prompts.pauseQuestion(pauseOf("disputedSelfCorrection"), "review"), /as Codex asked|as Claude Code now holds/);
   assert.doesNotMatch(prompts.TASK_DISPUTE_QUESTION, /Codex's or Claude Code's\?/);
   assert.match(prompts.TASK_DISPUTE_QUESTION, /\?$/);

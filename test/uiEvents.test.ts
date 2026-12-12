@@ -27,35 +27,35 @@ const examples: { [K in UiEvent["_tag"]]: [Extract<UiEvent, { _tag: K }>, RegExp
   ResponseReceived: [{ _tag: "ResponseReceived", subject: "requirements", round: 2, response }, /response in requirements-review, round 2/],
   LoopFinished: [{ _tag: "LoopFinished", subject: { plan: 1 }, result: "converged" }, /planning-1 finished: converged/],
   CorrectionsBatched: [{ _tag: "CorrectionsBatched", subject: { work: 1 }, round: 2, reviewed: [], withoutReview: ["W1-R2-1"] }, /Corrections made in place without review; no further cycle\./],
-  ModelNamed: [{ _tag: "ModelNamed", model: { agent: "claude", name: "opus" } }, /^Claude Code model: opus$/],
+  ModelNamed: [{ _tag: "ModelNamed", model: { agent: "claude", name: "opus" } }, /^Implementer: Claude Code, opus$/],
   AnalysisProgress: [{ _tag: "AnalysisProgress", decision: 2, question: 7, check: 1 }, /^decision 2, check 1$/],
   PlanWritten: [{ _tag: "PlanWritten", phase: 1, revised: false }, /plan written in phase 1$/],
   ExecutionEnded: [{ _tag: "ExecutionEnded", phase: 1, outcome }, /execution 1 ended: finished/],
-  AgentCallStarted: [{ _tag: "AgentCallStarted", agent: "codex", purpose: "review", callId: "codex-1" }, /Codex call started: review/],
-  ToolUsed: [{ _tag: "ToolUsed", agent: "claude", tool: "Read", target: "src/run.ts", callId: "claude-1" }, /Claude Code used Read src\/run\.ts/],
-  AgentCallEnded: [{ _tag: "AgentCallEnded", agent: "claude", ok: false, callId: "claude-1" }, /Claude Code call ended: failed/],
-  AgentReconnecting: [{ _tag: "AgentReconnecting", agent: "claude", by: "sdk", attempt: 2, of: 10, delayMs: 1500, detail: "status 503", callId: "claude-1" }, /Claude Code: reconnecting 2 of 10 in 1\.5 s \(status 503\)/],
-  TransportRetrying: [{ _tag: "TransportRetrying", wait: 1, agent: "codex", purpose: "review", attempt: 2, of: 3, delaySeconds: 10, fault: "stream disconnected", fromMs: 0, untilMs: 10_000 }, /Codex: connection lost, retry 2 of 3 in 10 s \(stream disconnected\)/],
-  TransportRecovered: [{ _tag: "TransportRecovered", agent: "claude" }, /Claude Code: connection restored/],
+  AgentCallStarted: [{ _tag: "AgentCallStarted", agent: "codex", purpose: "review", callId: "codex-1" }, /Reviewer \(Codex\) call started: review/],
+  ToolUsed: [{ _tag: "ToolUsed", agent: "claude", tool: "Read", target: "src/run.ts", callId: "claude-1" }, /Implementer \(Claude Code\) used Read src\/run\.ts/],
+  AgentCallEnded: [{ _tag: "AgentCallEnded", agent: "claude", ok: false, callId: "claude-1" }, /Implementer \(Claude Code\) call ended: failed/],
+  AgentReconnecting: [{ _tag: "AgentReconnecting", agent: "claude", by: "sdk", attempt: 2, of: 10, delayMs: 1500, detail: "status 503", callId: "claude-1" }, /Implementer \(Claude Code\): reconnecting 2 of 10 in 1\.5 s \(status 503\)/],
+  TransportRetrying: [{ _tag: "TransportRetrying", wait: 1, agent: "codex", purpose: "review", attempt: 2, of: 3, delaySeconds: 10, fault: "stream disconnected", fromMs: 0, untilMs: 10_000 }, /Reviewer \(Codex\): connection lost, retry 2 of 3 in 10 s \(stream disconnected\)/],
+  TransportRecovered: [{ _tag: "TransportRecovered", agent: "claude" }, /Implementer \(Claude Code\): connection restored/],
   // Issue #201: a try for an unreachable network, with no bound.
   NetworkRetrying: [{ _tag: "NetworkRetrying", wait: 1, agent: "claude", purpose: "planning", what: "a planning call", attempt: 2, code: "EAI_AGAIN", delaySeconds: 60, fault: "API Error (EAI_AGAIN)", fromMs: 0, untilMs: 60_000 }, new RegExp(`^${escapeRegExp(prompts.networkRetryLine("claude", "a planning call", "EAI_AGAIN", 2, 60))}$`)],
   // Issue #171: the tracker's repeats.
   TrackerRetrying: [{ _tag: "TrackerRetrying", wait: 1, tracker: "GitHub", what: "reading item 155", attempt: 2, of: 5, delaySeconds: 30, fault: "no answer", fromMs: 0, untilMs: 30_000 }, /^GitHub: request failed while reading item 155, retry 2 of 5 in 30 s \(no answer\)$/],
   TrackerRecovered: [{ _tag: "TrackerRecovered", tracker: "GitHub" }, /^GitHub: request succeeded$/],
   TrackerRateLimitWaiting: [{ _tag: "TrackerRateLimitWaiting", tracker: "GitLab", what: "reading item 130", stated: false, fromMs: 0, untilMs: 60_000, wait: 1 }, /^GitLab refused the request while reading item 130 for its rate limit; it stated no reset, so trying again in 60 seconds\.$/],
-  UsageLimitWaiting: [{ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 9_000_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null }, /^Claude Code: five-hour session limit reached; Interloq waits until 1970-01-01 02:30 UTC, then continues$/],
+  UsageLimitWaiting: [{ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 9_000_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null }, /^Implementer \(Claude Code\): five-hour session limit reached; Interloq waits until 1970-01-01 02:30 UTC, then continues$/],
   // Issue #215: a wait the developer ended early.
   WaitEndedEarly: [{ _tag: "WaitEndedEarly", wait: 3 }, /^you ended wait 3 early$/],
   // Issue #264 (W2-R3-1): a wait's end event is the page's bookkeeping alone, with no line of its own.
   UsageLimitWaitEnded: [{ _tag: "UsageLimitWaitEnded", wait: 3 }, /^$/],
-  UsageLimitLifted: [{ _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: 9_000_000 }, /^Claude Code: the usage limit has lifted after 2:30:00; continuing$/],
+  UsageLimitLifted: [{ _tag: "UsageLimitLifted", agent: "claude", limitType: "five_hour", waitedMs: 9_000_000 }, /^Implementer \(Claude Code\): the usage limit has lifted after 2:30:00; continuing$/],
   ClarificationTurn: [{ _tag: "ClarificationTurn", heading, message: "Hello", summary: null, answered: 1, total: 3 }, headed(" \\(1 of 3 answered\\): Hello")],
   ClarificationCounted: [{ _tag: "ClarificationCounted", answered: 2, total: 3 }, /^2 of 3 answered$/],
   TermsBegan: [{ _tag: "TermsBegan" }, /^explanations of terms begun$/],
   // Issue #205: the agreed question list is known.
   QuestionsAgreed: [{ _tag: "QuestionsAgreed", count: 2 }, /^agreed question list: 2 questions$/],
   ClarificationOpened: [{ _tag: "ClarificationOpened", heading, stage: "first", total: 3 }, headed(" opened, 3 questions")],
-  ClaudeSaid: [{ _tag: "ClaudeSaid", text: "done", running: [] }, /Claude Code said: done/],
+  ClaudeSaid: [{ _tag: "ClaudeSaid", text: "done", running: [] }, /Implementer said: done/],
   QuestionPresented: [
     { _tag: "QuestionPresented", question: { number: 3, origin: { kind: "relayed" }, context: { blocks: para("c"), by: "agent" }, history: [], explanations: [], question: plain("Which?"), options: [{ label: plain("A"), description: [], figure: null, answer: { token: "1" } }, { label: plain("B"), description: [], figure: null, answer: { token: "2" } }], attached: null, decision: null } },
     /question 3: Which\? \(2 options\)/,
@@ -129,12 +129,12 @@ test("describeEvent of a usage limit's wait is usageLimitWaitLine for each basis
 });
 
 // The seam of the model lines: the event describes itself with modelLine, which is the text the run said before ModelNamed.
-test("describeEvent of ModelNamed is modelLine of its model, the text the run said before", () => {
+test("describeEvent of ModelNamed is modelLine of its model, the text the run said before (model line names the role)", () => {
   const cases: [prompts.NamedModel, string][] = [
-    [{ agent: "claude", name: "claude-test-1" }, "Claude Code model: claude-test-1"],
-    [{ agent: "codex", name: "gpt-test" }, "Codex model: gpt-test"],
-    [{ agent: "codex", name: null }, "Codex model: the default of the Codex login"],
-    [{ agent: "claudeReviewer", name: "claude-sonnet-5-5[1m]" }, "Claude Code reviewer model: claude-sonnet-5-5[1m]"],
+    [{ agent: "claude", name: "claude-test-1" }, "Implementer: Claude Code, claude-test-1"],
+    [{ agent: "codex", name: "gpt-test" }, "Reviewer: Codex, gpt-test"],
+    [{ agent: "codex", name: null }, "Reviewer: Codex, the default of the Codex login"],
+    [{ agent: "claudeReviewer", name: "claude-sonnet-5-5[1m]" }, "Reviewer: Claude Code, claude-sonnet-5-5[1m]"],
   ];
   for (const [model, said] of cases) {
     assert.equal(prompts.modelLine(model), said);
@@ -154,7 +154,7 @@ test("networkRetryLine and networkRetryActivity name what is waited for, with no
 
 // Issue #40: a message written while Claude Code's commands ran is described with the note the page shows.
 test("a ClaudeSaid with running processes is described with its note; one without carries none", () => {
-  assert.equal(describeEvent({ _tag: "ClaudeSaid", text: "done", running: [] }), "Claude Code said: done");
+  assert.equal(describeEvent({ _tag: "ClaudeSaid", text: "done", running: [] }), "Implementer said: done");
   const note = prompts.runningNote(["npm test"]) ?? "";
   assert.ok(describeEvent({ _tag: "ClaudeSaid", text: "tests passed", running: ["npm test"] }).includes(note));
 });

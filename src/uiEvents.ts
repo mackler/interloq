@@ -1,6 +1,6 @@
 // The structured events of a run for a user interface (decision Q5): the scripted Ui records them, the web Ui turns them into the page's panels, activity line and progress. Pure; types only from src/.
 
-import { AGENT_DISPLAY, type Agent } from "./agents.ts";
+import { type Agent, ROLE_DISPLAY, roleAndAgent } from "./agents.ts";
 import { type SubjectId, subjectDir } from "./artifacts.ts";
 import type { LimitWaitBasis } from "./limitReset.ts";
 import type { NetworkCode } from "./transport.ts";
@@ -200,13 +200,13 @@ export const describeEvent = (event: UiEvent): string => {
     case "ExecutionEnded":
       return `execution ${event.phase} ended: ${event.outcome.status}`;
     case "AgentCallStarted":
-      return `${AGENT_DISPLAY[event.agent].name} call started: ${event.purpose}`;
+      return `${roleAndAgent(event.agent)} call started: ${event.purpose}`;
     case "ToolUsed":
-      return `${AGENT_DISPLAY[event.agent].name} used ${event.tool} ${event.target}`.trimEnd();
+      return `${roleAndAgent(event.agent)} used ${event.tool} ${event.target}`.trimEnd();
     case "AgentCallEnded":
-      return `${AGENT_DISPLAY[event.agent].name} call ended: ${event.ok ? "ok" : "failed"}`;
+      return `${roleAndAgent(event.agent)} call ended: ${event.ok ? "ok" : "failed"}`;
     case "AgentReconnecting":
-      return agentReconnectingLine(AGENT_DISPLAY[event.agent].name, event.attempt, event.of, event.delayMs, event.detail);
+      return agentReconnectingLine(roleAndAgent(event.agent), event.attempt, event.of, event.delayMs, event.detail);
     case "TransportRetrying":
       return transportRetryLine(event.agent, event.attempt, event.of, event.delaySeconds, event.fault);
     case "NetworkRetrying":
@@ -244,7 +244,7 @@ export const describeEvent = (event: UiEvent): string => {
       return `${event.heading} opened, ${plural(event.total, "question")}`;
     case "ClaudeSaid": {
       const note = runningNote(event.running);
-      return `Claude Code said: ${event.text}${note === null ? "" : ` (${note})`}`;
+      return `${ROLE_DISPLAY.implementer.name} said: ${event.text}${note === null ? "" : ` (${note})`}`;
     }
     case "QuestionPresented":
       return `question ${event.question.number}: ${piecesText(event.question.question)} (${plural(event.question.options.length, "option")})`;

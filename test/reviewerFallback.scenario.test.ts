@@ -95,13 +95,13 @@ test("(4) a Claude Code reviewer's session refused as too long after its first t
     execs: [finished],
   });
   assert.equal(code, 0);
-  assert.ok(probe.ui.said.some((l) => l.includes("the Claude Code reviewer's session") && l.includes("too long")), probe.ui.said.join("\n"));
+  assert.ok(probe.ui.said.some((l) => l.includes("of the reviewer (Claude Code) is too long") && l.includes("too long")), probe.ui.said.join("\n"));
 });
 
 test("(4b) a Claude Code reviewer's first turn refused as too long halts the run", async () => {
   const { code, probe } = await runWiring({ reviewer: { model: "claude-sonnet-5-5[1m]" }, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], sessionTooLong: true }], execs: [finished] });
   assert.equal(code, 1);
-  assert.ok(read(probe.dir, "conversation.md").includes(`**Halted (exit code 1):** ${prompts.sessionTooLongText("Prompt is too long")}`), read(probe.dir, "conversation.md"));
+  assert.ok(read(probe.dir, "conversation.md").includes(`**Halted (exit code 1):** ${prompts.sessionTooLongText("claudeReviewer", "Prompt is too long")}`), read(probe.dir, "conversation.md"));
 });
 
 test("(5) a transport fault on the fallback session, after the switch within one attempt, is retried as the Claude Code reviewer's", async () => {

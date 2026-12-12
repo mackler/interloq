@@ -37,7 +37,7 @@ test("the four-round plan review of 14 Oct 2026: the round after the 826,111-tok
   assert.ok(fourth!.startsWith(newThreadSentence(TEST_ROOT, "issue-log.json", 4)), "round 4 does not open with the new-thread sentence");
   assert.ok(!fourth!.includes(SAME_RULES));
   assert.ok(fourth!.includes("P1-R4-1"), "round 4 lacks its own id form");
-  const line = threadRestartLine(subjectHeading({ plan: 1 }), 4, 826_111, 500_000);
+  const line = threadRestartLine(subjectHeading({ plan: 1 }), 4, 826_111, 500_000, "codex");
   assert.ok(conversation(probe.dir).includes(line), "conversation.md lacks the restart");
   assert.ok(probe.ui.said.includes(line), "the page was not told");
   assert.deepEqual(probe.ui.asked, []);
@@ -67,8 +67,8 @@ test("a configured limit: a new thread whose own turn passes it is replaced agai
   });
   assert.equal(await runTask(layer), 1);
   assert.deepEqual(probe.reviewer.callPhases, [1, 2, 3, 4]);
-  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 2, 200_000, 150_000)));
-  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 3, 200_000, 150_000)));
+  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 2, 200_000, 150_000, "codex")));
+  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 3, 200_000, 150_000, "codex")));
 });
 
 test("a schema repair turn runs in the review's thread, and its input counts toward the next round's thread", async () => {
@@ -79,7 +79,7 @@ test("a schema repair turn runs in the review's thread, and its input counts tow
   });
   assert.equal(await runTask(layer), 1);
   assert.deepEqual(probe.reviewer.callPhases, [1, 1, 2, 3]);
-  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 2, 600_000, 500_000)));
+  assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 2, 600_000, 500_000, "codex")));
 });
 
 test("the work review follows the same rule", async () => {
@@ -92,6 +92,6 @@ test("the work review follows the same rule", async () => {
   assert.deepEqual(probe.reviewer.callPhases, [1, 2, 3]);
   // Issue #252: the part's marker line opens a code review's prompt.
   assert.ok(probe.reviewer.prompts[2]!.startsWith(`${reviewPartLine({ _tag: "Whole" })}\n${newThreadSentence(TEST_ROOT, "work-review-log.json", 2)}`));
-  assert.ok(conversation(probe.dir).includes(threadRestartLine("Work review 1", 2, 700_000, 500_000)));
+  assert.ok(conversation(probe.dir).includes(threadRestartLine("Work review 1", 2, 700_000, 500_000, "codex")));
   assert.deepEqual(probe.ui.asked, []);
 });

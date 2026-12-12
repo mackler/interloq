@@ -36,7 +36,7 @@ test("a plan write that hits a five-hour limit waits until it lifts, resumes, an
   assert.ok(conversation.indexOf(waitLine) >= 0 && conversation.indexOf(waitLine) < conversation.indexOf(liftedLine), "the wait and its end are not in conversation.md in order");
   const waits = fs.readFileSync(path.join(probe.dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.kind === "usage_limit_wait");
   assert.deepEqual(waits.map((w) => w.outcome), ["lifted"]);
-  assert.match(probe.ui.said.join("\n"), /Usage: .*Waited for Claude Code's usage limits: 1 time, 2:31:00 in all\./);
+  assert.match(probe.ui.said.join("\n"), /Usage: .*Waited for the agents' usage limits: 1 time, 2:31:00 in all\./);
 });
 
 // Issue #179: the wait is recorded when it begins, so a run whose process is killed during it leaves the record. Reading
@@ -72,7 +72,7 @@ test("issue #179: a wait that runs out clears the note, ends with the end line, 
   assert.equal((JSON.parse(fs.readFileSync(path.join(probe.dir, "checkpoint.json"), "utf8")) as Record<string, unknown>).waiting, null);
   const waitLines = linesOf(fs.readFileSync(path.join(probe.dir, "usage.jsonl"), "utf8")).filter((l) => l.kind === "usage_limit_wait_began" || l.kind === "usage_limit_wait");
   assert.deepEqual(waitLines.map((l) => [l.kind, l.outcome]), [["usage_limit_wait_began", undefined], ["usage_limit_wait", "lifted"]]);
-  assert.match(probe.ui.said.join("\n"), /Usage: .*Waited for Claude Code's usage limits: 1 time, 2:31:00 in all\./);
+  assert.match(probe.ui.said.join("\n"), /Usage: .*Waited for the agents' usage limits: 1 time, 2:31:00 in all\./);
 });
 
 test("issue #179: Stop task during the wait clears the note and ends with an interrupted end line", async () => {

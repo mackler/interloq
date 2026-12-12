@@ -4,7 +4,7 @@
 
 import { Effect, Fiber, Ref, Result, Schema } from "effect";
 import { type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
-import { AGENT_DISPLAY, type Agent } from "./agents.ts";
+import { type Agent, theRoleAndAgent } from "./agents.ts";
 import { AgentReplyInvalid, ClaudeSessionTooLong, type PlannerSessionTooLong, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
 import type { LoopResult } from "./uiEvents.ts";
 import { largestInput, threadAfter, type ReviewThread } from "./reviewThread.ts";
@@ -299,7 +299,7 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
         const decoded = decode(value);
         if (!decoded.ok) {
           const file = yield* keep(value);
-          if (schemaFile !== null) return yield* Effect.fail(new AgentReplyInvalid({ agent: AGENT_DISPLAY[yield* agentNow].name, issue: decoded.issue, files: [schemaFile, file] }));
+          if (schemaFile !== null) return yield* Effect.fail(new AgentReplyInvalid({ agent: theRoleAndAgent(yield* agentNow), issue: decoded.issue, files: [schemaFile, file] }));
           return yield* step(yield* repair({ kind: "schema", prompt: repairReplyPrompt(decoded.issue) }), file, spent);
         }
         if (validate === null) return { value: decoded.value, notes: [] };
@@ -389,7 +389,7 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
           Effect.gen(function* () {
             // Issue #285: a continued session refused as too long is replaced at once, inside the attempt so the guards cover
             // it, where the request can be carried by a new session; the replacement is a first request, whose refusal halts.
-            const halts = (e: PlannerSessionTooLong) => Effect.fail(new ClaudeSessionTooLong({ message: e.message }));
+            const halts = (e: PlannerSessionTooLong) => Effect.fail(new ClaudeSessionTooLong({ message: e.message, agent: "claude" }));
             const result = yield* Effect.result(
               planner.planning((yield* Ref.get(pending)) ?? text, schema, purpose, capability).pipe(
                 Effect.catchTag("PlannerSessionTooLong", (e) =>
@@ -752,8 +752,9 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         if (round === 1) return "new" satisfies ReviewThread;
         const thread = threadAfter(inputs, config.reviewTurnInputLimit);
         if (thread === "new") {
+          const replaced = (yield* Ref.get(part.session)).agent;
           yield* Ref.set(part.session, yield* newSession);
-          yield* sayAndWrite(prompts.threadRestartLine(heading, round, largestInput(inputs) ?? 0, config.reviewTurnInputLimit, single ? null : part.part));
+          yield* sayAndWrite(prompts.threadRestartLine(heading, round, largestInput(inputs) ?? 0, config.reviewTurnInputLimit, replaced, single ? null : part.part));
         }
         return thread;
       });

@@ -8,6 +8,7 @@ import { itemTextOf } from "../src/refinement.ts";
 import { bringUpToDate } from "../src/bringUpToDate.ts";
 import { runTrackerEnv } from "../src/trackerRetry.ts";
 import { Store } from "../src/services.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import type * as S from "../src/schema.ts";
 import { piecesText } from "../src/pieces.ts";
 import { fakeTrackerOf, issue, respond, tempRepo, testLayer } from "./helpers.ts";
@@ -15,8 +16,9 @@ import { fakeTrackerOf, issue, respond, tempRepo, testLayer } from "./helpers.ts
 // Issue #216, work review 1 (W1-R1-2): every text the user reads of Codex's pass in Bring Up to Date says check.
 
 const PATHS = /\S*\/\S*|\S+\.(json|md|jsonl|diff|log)\b/gu;
-/** The prose of a text: its paths removed, and Interloq's opening sentence, which names Codex's role in every context. */
-const prose = (t: string): string => t.split(prompts.INTERLOQ_SENTENCE).join("").replace(PATHS, "");
+/** The prose of a text: its paths removed, Interloq's opening sentence, which names Codex's role in every context, and
+ * the reviewer's role name (issue #280), which names the agent and not its pass. */
+const prose = (t: string): string => t.split(prompts.INTERLOQ_SENTENCE).join("").replace(PATHS, "").replace(new RegExp(`${ROLE_DISPLAY.reviewer.phrase}|${ROLE_DISPLAY.reviewer.name}`, "giu"), "");
 const noReview = (t: string): void => assert.doesNotMatch(prose(t), /\breview/iu, t);
 /** The text with pass review is the text with pass check, its noun swapped (and the file "being checked" "under review"): nothing else differs. */
 const asReview = (t: string): string => t.split(prompts.INTERLOQ_SENTENCE).map(swap).join(prompts.INTERLOQ_SENTENCE);

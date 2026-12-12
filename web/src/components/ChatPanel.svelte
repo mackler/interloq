@@ -12,8 +12,8 @@
   // `visible` (P3-R1-1): a panel hidden by the compact layout stays mounted with display: none, where its list has no
   // height. While hidden it neither scrolls nor reads scroll events; shown again, it goes to its end if it was
   // following, and otherwise keeps the user's place, with the chip counting what arrived meanwhile.
-  type Props = { title: string; messages: readonly Message[]; empty: string; visible?: boolean };
-  let { title, messages, empty, visible = true }: Props = $props();
+  type Props = { title: string; messages: readonly Message[]; empty: string; visible?: boolean; panel?: string | null };
+  let { title, messages, empty, visible = true, panel = null }: Props = $props();
   // Issue #15: each phase is a band behind its messages, one subtle tone per kind of phase, so that every execution phase
   // looks alike and a planning phase between two of them stands apart; a small label opens the band with the phase's
   // name and the time it began [visibility of system status: where a phase begins, and when; aesthetic and minimalist
@@ -46,7 +46,7 @@
   });
 </script>
 
-<section class="panel" aria-label={title}>
+<section class="panel" aria-label={title} data-panel={panel}>
   <h2 class="m3-font-title-small">{title}</h2>
   <div class="list" bind:this={list} onscroll={() => { if (list !== null && visible) { following = atBottom(list); if (following) unseen = 0; } }} aria-live="polite">
     {#if messages.length === 0}<p class="empty m3-font-body-medium">{empty}</p>{/if}

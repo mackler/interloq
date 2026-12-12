@@ -32,9 +32,19 @@ import type { ReviewThread } from "./reviewThread.ts";
 import type { NonEmptyPaths } from "./commitCheck.ts";
 import type { WriteCheck } from "./errors.ts";
 import type { TrackerOperation } from "./trackerRetry.ts";
-import { AGENT_DISPLAY, AGENTS, type Agent } from "./agents.ts";
+import { AGENT_DISPLAY, AGENTS, type Agent, type ClaudeAgent, ROLE_DISPLAY, roleName, roleAndAgent, theRoleAndAgent } from "./agents.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitWaitBasis, USAGE_LIMIT_RETRY_SECONDS } from "./limitReset.ts";
 import { TRACKER_RATE_LIMIT_FALLBACK_SECONDS } from "./trackerRateLimit.ts";
+
+/** Issue #280: the roles as Interloq's texts name them, from ROLE_DISPLAY of src/agents.ts: inside a sentence, at its start, and as a heading. */
+const IMPLEMENTER = ROLE_DISPLAY.implementer.phrase;
+const REVIEWER = ROLE_DISPLAY.reviewer.phrase;
+const IMPLEMENTER_AT_START = IMPLEMENTER.charAt(0).toUpperCase() + IMPLEMENTER.slice(1);
+const REVIEWER_AT_START = REVIEWER.charAt(0).toUpperCase() + REVIEWER.slice(1);
+const REVIEWER_NAME = ROLE_DISPLAY.reviewer.name;
+/** Issue #280: the heading of the implementer's part of a round record. */
+export const IMPLEMENTER_NAME = ROLE_DISPLAY.implementer.name;
+export { REVIEWER_NAME };
 
 /**
  * The run's records directory as the prompts name it, relative to the project: plan-review/<root> (issue #120). Every
@@ -141,27 +151,27 @@ const byThread = (round: number, thread: ReviewThread, logFile: string, root: Ru
  */
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
 const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `stage ${part.number}`})`);
-export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, part: ReviewPart | null = null): string =>
-  `${heading}${partSuffix(part)}: Codex's last turn took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
+export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, agent: Agent, part: ReviewPart | null = null): string =>
+  `${heading}${partSuffix(part)}: the last turn of ${theRoleAndAgent(agent)} took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new session of the reviewer, which reads the issue log instead of the earlier conversation.`;
 
 /**
  * Issue #262: the line said and written when Codex could not resume a review thread, and the round's turn is repeated on
  * a new thread.
  */
 export const threadResumeFailedLine = (heading: string, round: number, thread: string, message: string, part: ReviewPart | null = null): string =>
-  `${heading}${partSuffix(part)}: Codex could not resume thread ${thread} (${message.trim()}); round ${round} starts a new Codex thread, which reads the issue log instead of the earlier conversation.`;
+  `${heading}${partSuffix(part)}: ${theRoleAndAgent("codex")} could not resume thread ${thread} (${message.trim()}); round ${round} starts a new thread of ${theRoleAndAgent("codex")}, which reads the issue log instead of the earlier conversation.`;
 /**
  * Issue #276 (requirements Q1): Codex declined a request of a check or review for a limit, and the fallback reviewer
  * makes the rest of it; the next check or review starts with Codex again.
  */
 export const fallbackReviewerLine = (heading: string, round: number, declined: string, model: string, pass: PassNoun): string =>
-  `${heading}, cycle ${round}: Codex declined (${declined.trim() === "" ? "a limit" : declined.trim()}); the Claude Code reviewer (${model}) makes the rest of this ${pass}, and the next one starts with Codex again.`;
+  `${heading}, cycle ${round}: ${theRoleAndAgent("codex")} declined (${declined.trim() === "" ? "a limit" : declined.trim()}); ${ROLE_DISPLAY.reviewer.phrase} (${AGENT_DISPLAY.claudeReviewer.program}, ${model}) makes the rest of this ${pass}, and the next one starts with ${theRoleAndAgent("codex")} again.`;
 /**
  * Issue #276: a Claude Code reviewer's session refused as too long after its first turn: the round goes on in a new
  * session, which reads the issue log instead of the earlier conversation.
  */
 export const reviewSessionTooLongLine = (heading: string, round: number, session: string, message: string, part: ReviewPart | null = null): string =>
-  `${heading}${partSuffix(part)}: the Claude Code reviewer's session ${session} is too long (${message.trim()}); round ${round} goes on in a new session, which reads the issue log instead of the earlier conversation.`;
+  `${heading}${partSuffix(part)}: the session ${session} of ${theRoleAndAgent("claudeReviewer")} is too long (${message.trim()}); round ${round} goes on in a new session, which reads the issue log instead of the earlier conversation.`;
 
 /** The heading of the explanations of terms: in conversation.md (decision Q6) and in a relayed question's text (S13). */
 export const TERMS_HEADING = "Terms:";
@@ -802,7 +812,7 @@ export type UnexplainedChange = Readonly<{ fileLabel: string; heading: string; r
 export const UNEXPLAINED_CHANGE_HEADING = "Changed without a stated reason, not put to the user:";
 /** Issue #208: the line said on the page and written to conversation.md after UNEXPLAINED_CHANGE_HEADING. */
 export const unexplainedChangeLine = (change: UnexplainedChange): string =>
-  `${cycleHeading(change.heading, change.round)}: ${change.fileLabel} changed (${changedLines(change)}) although Claude Code accepted no point of the review, corrected nothing of its own and had no decision of yours to apply. It is not put to you: Codex reviews the change in cycle ${change.round + 1}.`;
+  `${cycleHeading(change.heading, change.round)}: ${change.fileLabel} changed (${changedLines(change)}) although ${IMPLEMENTER} accepted no point of the review, corrected nothing of its own and had no decision of yours to apply. It is not put to you: ${REVIEWER} reviews the change in cycle ${change.round + 1}.`;
 /** Issue #208: the sentence appended to the next round's review prompt, so that Codex examines the change. */
 export const unexplainedChangeReviewNote = (change: UnexplainedChange): string =>
   `In round ${change.round}, Claude Code changed ${change.fileLabel} (${changedLines(change)}) although it accepted no issue, declared no self-correction and had no decision of the user's to apply. Examine that change in this review as well, and raise an issue for any part of it that is not justified.`;
@@ -813,19 +823,19 @@ const changedLines = (change: UnexplainedChange): string => `${change.added} ${c
  * about what the disagreement concerns, which nothing checked; only that Claude Code did not mark it (issue #156).
  */
 export const unmarkedDisputeLine = (origin: PauseOrigin, heading: string): string =>
-  `${heading}: ${pauseSubject(origin)}. Claude Code did not mark this disagreement as one about what the task requires, so Codex and Claude Code settle it between themselves; ${origin.pause === "reraised" ? "Claude Code answers it in this cycle's response" : "Claude Code's disposition stands, and Codex reads its rationale in the next cycle"}.`;
+  `${heading}: ${pauseSubject(origin)}. ${IMPLEMENTER_AT_START} did not mark this disagreement as one about what the task requires, so ${REVIEWER} and ${IMPLEMENTER} settle it between themselves; ${origin.pause === "reraised" ? `${IMPLEMENTER_AT_START} answers it in this cycle's response` : `The disposition of ${IMPLEMENTER} stands, and ${REVIEWER} reads its rationale in the next cycle`}.`;
 
 /**
  * Issue #183: a disputed pause of the plan's or the work's review that both agents state changes nothing in the work, as
  * recorded under NO_WORK_EFFECT_HEADING, with both positions.
  */
 export const noWorkEffectDisputeLine = (origin: PauseOrigin, heading: string, reviewer: string, planner: string): string =>
-  `${heading}: ${pauseSubject(origin)}. Codex and Claude Code both state that following either position changes nothing in the work, so it is not put to the user; ${origin.pause === "reraised" ? "Claude Code answers it in this cycle's response" : "Claude Code's disposition stands"}. Codex's position: ${reviewer} Claude Code's position: ${planner}`;
+  `${heading}: ${pauseSubject(origin)}. ${REVIEWER_AT_START} and ${IMPLEMENTER} both state that following either position changes nothing in the work, so it is not put to the user; ${origin.pause === "reraised" ? `${IMPLEMENTER_AT_START} answers it in this cycle's response` : `The disposition of ${IMPLEMENTER} stands`}. The position of ${REVIEWER}: ${reviewer} The position of ${IMPLEMENTER}: ${planner}`;
 
 /** Issue #183: what each agent states would differ in the work, attributed, for a disputed pause's facts and Codex's option. */
-export const workEffectsFact = (effects: WorkEffects): string => `What each agent states would differ in the work if Codex's position were adopted: ${statedBy(effects)}`;
+export const workEffectsFact = (effects: WorkEffects): string => `What each agent states would differ in the work if ${REVIEWER}'s position were adopted: ${statedBy(effects)}`;
 /** Each agent's statement, attributed: its difference, or "nothing" for none. */
-const statedBy = (effects: WorkEffects): string => `Codex states: ${statedText(effects.reviewer)}. Claude Code states: ${statedText(effects.planner)}.`;
+const statedBy = (effects: WorkEffects): string => `${REVIEWER_AT_START} states: ${statedText(effects.reviewer)}. ${IMPLEMENTER_AT_START} states: ${statedText(effects.planner)}.`;
 const statedText = (effect: WorkEffect): string => (effect.kind === "none" ? "nothing" : effect.difference.trim().replace(/[.\s]+$/u, ""));
 /** Issue #183: Codex's option of a dispute of the plan's or the work's review: the differences each agent named. */
 export const followCodexChanges = (effects: WorkEffects): string => `What would differ in the work: ${statedBy(effects)}`;
@@ -834,16 +844,16 @@ export const followClaudeCodeKeeps = (_effects: WorkEffects): string => "The wor
 /** Issue #183: what choosing Codex's position costs: a plan revision cycle where the review leaves on a decision (the work), an amended plan otherwise. */
 export const followCodexCost = (leavesOnDecision: boolean): string =>
   leavesOnDecision
-    ? "Interloq then revises the plan, Claude Code carries out the revision and Codex reviews the work again: one more planning phase, execution phase and work review."
-    : "Claude Code then amends the plan to follow it.";
+    ? `Interloq then revises the plan, ${IMPLEMENTER} carries out the revision and ${REVIEWER} reviews the work again: one more planning phase, execution phase and work review.`
+    : `${IMPLEMENTER_AT_START} then amends the plan to follow it.`;
 /** Issue #183: what choosing Claude Code's position costs. */
 export const FOLLOW_CLAUDE_CODE_COST = "The review goes on with no revision.";
 
 /** Issue #183: Codex's statement of an issue's effect on the work, as conversation.md shows it under the issue. */
-export const reviewerEffectLine = (effect: WorkEffectReply): string => `Codex: ${effectWords(effect)}`;
+export const reviewerEffectLine = (effect: WorkEffectReply): string => `${REVIEWER_NAME}: ${effectWords(effect)}`;
 const effectWords = (effect: WorkEffectReply): string => (effect.kind === "none" ? "nothing in the work would differ" : `what would differ in the work: ${effect.difference}`);
 /** Issue #183: Claude Code's statement on a disposition not accepted in full, as conversation.md shows it. */
-export const plannerEffectLine = (effect: WorkEffectReply): string => `Claude Code: ${effectWords(effect)}`;
+export const plannerEffectLine = (effect: WorkEffectReply): string => `${IMPLEMENTER_NAME}: ${effectWords(effect)}`;
 
 // ---- question list ------------------------------------------------------------------------------
 
@@ -989,7 +999,7 @@ Return in 'questions' the complete question list of ${runDir(root)}/questions.js
 ${keepCorrectionsApplyRule(root, pathOf({ kind: "log", subject }))}`;
 
 /** Issue #166: the line said and written before Codex reads the agreed questions' last sentences. */
-export const questionReadingLine = "Gather Requirements: Codex reads the last sentence of each agreed question on its own.";
+export const questionReadingLine = `Gather Requirements: ${REVIEWER} reads the last sentence of each agreed question on its own.`;
 
 // ---- clarification ------------------------------------------------------------------------------
 
@@ -1088,7 +1098,7 @@ export const firstClarificationRequestPrompt = (entries: readonly FirstClarifica
   [...entries.map(entryLine), ...notes, ...(trailer === null ? [] : [trailerText(trailer)])].join("\n\n");
 
 /** Issue #184: Claude Code's judgment that a question was unnecessary, said to the user and written to conversation.md. */
-export const unnecessaryLine = (id: string, reason: string): string => `Claude Code judges question ${id} unnecessary: ${reason}`;
+export const unnecessaryLine = (id: string, reason: string): string => `${IMPLEMENTER_AT_START} judges question ${id} unnecessary: ${reason}`;
 
 // ---- requirements -------------------------------------------------------------------------------
 
@@ -1387,10 +1397,10 @@ const madeClause = (made: readonly CollectedIssue[], what: string): string =>
  * without a new plan; issue #269: the next cycle reviews the amendment, except the corrections issue #273 makes without review.
  */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues)}; Claude Code amends the report${batchClause(batchOf(round, issues), "it")}`;
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues)}; ${IMPLEMENTER} amends the report${batchClause(batchOf(round, issues), "it")}`;
 /** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session. */
 export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues)}; Claude Code makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
+  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues)}; ${IMPLEMENTER} makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
 /** Issue #269: a collecting code review whose corrections were all made in place converges without a new plan. */
 export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[]): string =>
   `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and ${endingClause(round, made)}; Interloq goes on without a new plan.`;
@@ -1638,10 +1648,10 @@ const correctedFields = (): string => `${CONCERN_FIELD}, ${REMEDY_FIELD}, ${RESO
 export const INVESTIGATION_HEADING = "Looking for a resolution of both concerns:";
 /** The line said and written before the agents investigate a disagreement that would be put to the user (issue #38). */
 export const investigationLine = (heading: string, ids: readonly string[], pass: PassNoun): string =>
-  `${heading} before you are asked about ${ids.join(", ")} in this ${pass}, Claude Code looks for a resolution that meets both concerns, and Codex reviews it.`;
+  `${heading} before you are asked about ${ids.join(", ")} in this ${pass}, ${IMPLEMENTER} looks for a resolution that meets both concerns, and ${REVIEWER} reviews it.`;
 /** Issue #38: the heading of the line of a resolution both agents agreed, said and written, asking nothing. */
 export const RESOLUTION_AGREED_HEADING = "Resolved, not put to the user:";
-export const resolutionAgreedLine = (heading: string, id: string, text: string): string => `${heading} ${id}: Claude Code's resolution meets both concerns, and Codex raised no further point on it: ${text}`;
+export const resolutionAgreedLine = (heading: string, id: string, text: string): string => `${heading} ${id}: the resolution of ${IMPLEMENTER} meets both concerns, and ${REVIEWER} raised no further point on it: ${text}`;
 /** Issue #38: appended to a response prompt in a round whose review raised a disputed point again (behavior 7, amended). */
 export const investigationNote = (ids: readonly string[]): string =>
   `Codex has raised ${ids.join(", ")} again although you did not accept ${ids.length === 1 ? "it" : "them"} in full. Before the user is asked, for each of them state ${CONCERN_FIELD} apart from ${REMEDY_FIELD} and look for a resolution that meets both your concern and Codex's, as the rules above say for ${RESOLUTION_FIELD}. Codex reviews this response next, and the user is asked only if Codex raises the point again.`;
@@ -1729,10 +1739,10 @@ export const ROUND_REPAIR = {
 
 /** What a review or a response did wrong (RoundInvalid), one sentence per field: the halt's text and the repair prompts state it from here. */
 export const roundInvalidParts = (error: RoundProblems): readonly string[] => [
-  ...(error.duplicateIssues.length > 0 ? [`Codex returned more than one issue with the id: ${error.duplicateIssues.join(", ")}`] : []),
-  ...(error.missing.length > 0 ? [`Claude Code returned no disposition for: ${error.missing.join(", ")}`] : []),
-  ...(error.duplicateDispositions.length > 0 ? [`Claude Code returned more than one disposition for: ${error.duplicateDispositions.join(", ")}`] : []),
-  ...(error.unknownDispositions.length > 0 ? [`Claude Code returned a disposition for an id that is not in the review: ${error.unknownDispositions.join(", ")}`] : []),
+  ...(error.duplicateIssues.length > 0 ? [`${REVIEWER_AT_START} returned more than one issue with the id: ${error.duplicateIssues.join(", ")}`] : []),
+  ...(error.missing.length > 0 ? [`${IMPLEMENTER_AT_START} returned no disposition for: ${error.missing.join(", ")}`] : []),
+  ...(error.duplicateDispositions.length > 0 ? [`${IMPLEMENTER_AT_START} returned more than one disposition for: ${error.duplicateDispositions.join(", ")}`] : []),
+  ...(error.unknownDispositions.length > 0 ? [`${IMPLEMENTER_AT_START} returned a disposition for an id that is not in the review: ${error.unknownDispositions.join(", ")}`] : []),
   ...(error.emptyIds.length > 0 ? [`an empty id in ${error.emptyIds.join(" and ")}`] : []),
   ...(error.collidingIds.length > 0 ? [`a generated self-correction id already exists in the log: ${error.collidingIds.join(", ")}`] : []),
   ...(error.blankEffects.length > 0 ? [`${WORK_EFFECT_FIELD} names a blank difference for: ${error.blankEffects.join(", ")}`] : []),
@@ -1792,10 +1802,10 @@ export const clarificationMessagePrompt = "You > ";
 // ---- status lines to the user (issue #14: "Gather Requirements", "Implementation", "cycle") -----------------------
 
 /** The start of the question phase. */
-export const questionListLine = "Gather Requirements: Claude Code formulates the question list ...";
+export const questionListLine = `Gather Requirements: ${IMPLEMENTER} formulates the question list ...`;
 /** The start and the end of an execution phase, under its label (issue #6: numbered only when the run holds two). */
 export function implementationBeganLine(label: string, permissionMode: string): string {
-  return `\n${label}: Claude Code implements the plan (permission mode ${permissionMode}) ...`;
+  return `\n${label}: ${IMPLEMENTER} implements the plan (permission mode ${permissionMode}) ...`;
 }
 export function implementationEndedLine(label: string, status: string): string {
   return `\n${label} ended with status: ${status}`;
@@ -1808,18 +1818,18 @@ export function implementationEndedLine(label: string, status: string): string {
 export function sessionsLine(root: RunRoot, mode: RunMode, mainId: string | null): string {
   switch (mode) {
     case "refinement":
-      return `Claude Code main session id: ${mainId ?? "none"} (the question phase; the terms, each question's context and each decision ran in a session of its own, counted below and listed in ${runDir(root)}/usage.jsonl)`;
+      return `${roleAndAgent("claude")} main session id: ${mainId ?? "none"} (the question phase; the terms, each question's context and each decision ran in a session of its own, counted below and listed in ${runDir(root)}/usage.jsonl)`;
     case "implementation":
-      return `Claude Code sessions: each planning phase, implementation phase, work review and decision ran in a session of its own, counted below and listed with their costs in ${runDir(root)}/usage.jsonl`;
+      return `${roleAndAgent("claude")} sessions: each planning phase, implementation phase, work review and decision ran in a session of its own, counted below and listed with their costs in ${runDir(root)}/usage.jsonl`;
   }
 }
 /** The start of a planning phase: the first plan, or a revision. */
 export function planningBeganLine(label: string, first: boolean): string {
-  return first ? `${label}: requesting the initial plan from Claude Code ...` : `\n${label}: Claude Code revises the plan ...`;
+  return first ? `${label}: requesting the initial plan from ${IMPLEMENTER} ...` : `\n${label}: ${IMPLEMENTER} revises the plan ...`;
 }
 /** The start of a work review. */
 export function workReviewBeganLine(label: string): string {
-  return `\n${label}: Codex reviews the changes to the project since the run began ...`;
+  return `\n${label}: ${REVIEWER} reviews the changes to the project since the run began ...`;
 }
 /** The plan could not be written when an execution call ended by a failure or an interruption (issue #6, G-R1-2). */
 export function planNotEndedLine(reason: string): string {
@@ -1827,10 +1837,10 @@ export function planNotEndedLine(reason: string): string {
 }
 /** The end of a finished run. */
 export function taskFinishedLine(phases: number): string {
-  return `\nClaude Code reports that the task is finished after ${phases} implementation phase(s).`;
+  return `\n${IMPLEMENTER_AT_START} reports that the task is finished after ${phases} implementation phase(s).`;
 }
 /** An AskUserQuestion stop of an execution call. */
-export const IMPLEMENTATION_STOPPED_LINE = "\nClaude Code has stopped implementation with a question.";
+export const IMPLEMENTATION_STOPPED_LINE = `\n${IMPLEMENTER_AT_START} has stopped implementation with a question.`;
 /** The proceed choices of the subjects at the cycle limit (the work review has none). */
 export const PROCEED_TO_CLARIFICATION = "proceed to the clarification with the question list as it is";
 export const PROCEED_TO_PLANNING = "proceed to planning with the requirements as they are";
@@ -1838,20 +1848,20 @@ export const PROCEED_TO_IMPLEMENTATION = "proceed to implementation with the pla
 /** The "p" choice at the cycle limit of the terms review (S17). */
 export const PROCEED_TO_CLARIFICATION_WITH_TERMS = "proceed to the clarification with the explanations as they are";
 /** The start of the terms' writing (S17), as the run says it. */
-export const termsLine = "\nGather Requirements: Claude Code explains the terms of the agreed questions ...";
+export const termsLine = `\nGather Requirements: ${IMPLEMENTER} explains the terms of the agreed questions ...`;
 /** Issue #142: the run's choice of how the agreed questions' terms are explained, recorded and said as the question phase begins. */
 export const termsChoiceLine = (terms: TermsMode): string => {
   switch (terms) {
     case "checked":
-      return "Explanations of terms: written by Claude Code and checked by Codex before the first question.";
+      return `Explanations of terms: written by ${IMPLEMENTER} and checked by ${REVIEWER} before the first question.`;
     case "unchecked":
-      return "Explanations of terms: written by Claude Code before the first question, not checked by Codex.";
+      return `Explanations of terms: written by ${IMPLEMENTER} before the first question, not checked by ${REVIEWER}.`;
     case "onRequest":
       return "Explanations of terms: not written before the first question; you can ask for a question's explanations while it is on the screen.";
   }
 };
 /** Issue #142: the start of a question's explanations written on the user's request, as the run says it. */
-export const termsRequestedLine = (question: number): string => `Claude Code explains the terms of Question ${question} ...`;
+export const termsRequestedLine = (question: number): string => `${IMPLEMENTER_AT_START} explains the terms of Question ${question} ...`;
 /** Issue #217: said on the page alone when an answer given while a question's terms were written stopped the request. */
 export const termsAbandonedLine = (question: number): string => `Your answer to Question ${question} stopped the explanation of its terms.`;
 /** Issue #142: the heading in conversation.md of a question's explanations written on the user's request. */
@@ -1860,14 +1870,14 @@ export const termsRequestedHeading = (question: number): string => `Explanations
 export const PROCEED_TO_CHOICE = "proceed to your choice with the analysis as it is";
 /** The review loop's lines: a cycle's review and response. */
 export function cycleReviewLine(heading: string, n: number, noun: "check" | "review" = "review"): string {
-  return `\n${cycleHeading(heading, n)}: Codex ${noun} ...`;
+  return `\n${cycleHeading(heading, n)}: ${REVIEWER} ${noun} ...`;
 }
 export function cycleResponseLine(heading: string, n: number): string {
-  return `${cycleHeading(heading, n)}: Claude Code response ...`;
+  return `${cycleHeading(heading, n)}: the response of ${IMPLEMENTER} ...`;
 }
 /** The counts listed at the cycle limit. */
 export function cycleCountsLines(heading: string, counts: readonly number[], costs: readonly (number | null | undefined)[]): readonly string[] {
-  return [`\nCounted issues and reported Claude Code usage per cycle of ${heading}:`, ...counts.map((c, i) => `  cycle ${i + 1}: counted issues = ${c}, total_cost_usd = ${costs[i] ?? "not reported"}`)];
+  return [`\nCounted issues and reported usage of ${theRoleAndAgent("claude")} per cycle of ${heading}:`, ...counts.map((c, i) => `  cycle ${i + 1}: counted issues = ${c}, total_cost_usd = ${costs[i] ?? "not reported"}`)];
 }
 /** Behaviour 7's pauses in the user's words: identical content and idle cycles. */
 export function identicalContentLine(fileLabel: string, cycle: number, seen: string): string {
@@ -1918,15 +1928,9 @@ export function planInvalidText(problems: PlanProblems): string {
 export type NamedModel = Readonly<{ agent: "claude" | "claudeReviewer"; name: string }> | Readonly<{ agent: "codex"; name: string | null }>;
 
 /** The line that names an agent's model, the text the run said before the dashboard showed it in a place of its own. */
+// Issue #280: the line names the role the agent holds, the agent's program and its model.
 export function modelLine(model: NamedModel): string {
-  switch (model.agent) {
-    case "claude":
-      return `Claude Code model: ${model.name}`;
-    case "codex":
-      return `Codex model: ${model.name ?? "the default of the Codex login"}`;
-    case "claudeReviewer":
-      return `Claude Code reviewer model: ${model.name}`;
-  }
+  return `${roleName(model.agent)}: ${AGENT_DISPLAY[model.agent].program}, ${model.name ?? "the default of the Codex login"}`;
 }
 
 export function itemStartedLine(mode: "refinement" | "implementation", id: string, title: string): string {
@@ -1945,7 +1949,7 @@ export function sectionMalformedText(id: string, reason: string): string {
  * agreed that no question needed the user's answer, so the refinement found nothing to settle (issue #120).
  */
 export const NOTHING_TO_SETTLE =
-  "This refinement found nothing to settle: Claude Code and Codex agreed that no question needed your answer. That is not a failure.";
+  `This refinement found nothing to settle: ${IMPLEMENTER} and ${REVIEWER} agreed that no question needed your answer. That is not a failure.`;
 /** What a refinement run says when it has written its requirements back to the item. */
 export function refinementWrittenLine(item: string, requirements: string): string {
   return `The requirements (${requirements}) were written to item ${item} as its section "Refined using Interloq", and the item was set to refined.`;
@@ -2437,7 +2441,7 @@ Settle what it needed from the task, the requirements, the codebase and ${runDir
 };
 /** Issue #181: the line said and written when an execution stop is revised from Claude Code's account, without a question. */
 export function execStopRevisionLine(label: string, status: string): string {
-  return `${label} stopped with the status ${status}. After the review of the work, Claude Code revises the plan from its own account of the stop, without a question to you.`;
+  return `${label} stopped with the status ${status}. After the review of the work, ${IMPLEMENTER} revises the plan from its own account of the stop, without a question to you.`;
 }
 /**
  * Issue #252: a code review collects its findings over its cycles before it leaves, so the revision is given every round
@@ -2581,8 +2585,10 @@ export function clarificationHelp(heading: string): string {
 // layout's progress line and badge. Field and button labels stay in the components.
 
 /** The opening line of the page's message about a plan written in a planning phase (issue #5: the page says "Claude"), under the phase's label (issue #6). */
+/** Issue #280: a role's phrase at the start of a sentence, "The implementer", "The reviewer". */
+export const roleAtStart = (role: "implementer" | "reviewer"): string => (role === "implementer" ? IMPLEMENTER_AT_START : REVIEWER_AT_START);
 export function planWrittenHeading(label: string): string {
-  return `Claude wrote the plan (${label}).`;
+  return `${roleAtStart("implementer")} wrote the plan (${label}).`;
 }
 /**
  * Issue #27 (requirements Q1, G-R1-1): the body of Claude Code's latest message after a plan is written or revised. It
@@ -2590,10 +2596,10 @@ export function planWrittenHeading(label: string): string {
  * (`documentLabel` of the plan subject), and never holds any part of the planning call's reply.
  */
 export function planWrittenBody(revised: boolean, stage: string, label: string): string {
-  return `Claude Code ${revised ? "revised" : "wrote"} the plan in ${stage}; open the ${label} heading below to read it.`;
+  return `${roleAtStart("implementer")} ${revised ? "revised" : "wrote"} the plan in ${stage}; open the ${label} heading below to read it.`;
 }
-/** The heading of the summary Claude proposes at the end of a clarification, in the page. */
-export const SUMMARY_PROPOSED_HEADING = "Summary proposed by Claude:";
+/** The heading of the summary the implementer proposes at the end of a clarification, in the page and conversation.md. */
+export const SUMMARY_PROPOSED_HEADING = `Summary proposed by ${IMPLEMENTER}:`;
 
 /**
  * The name of a phase as both interfaces show it (issue #14): the first phase gathers the requirements, and an
@@ -2711,7 +2717,7 @@ export function suitePassedLine(label: string, command: string, reports: readonl
   return withReports(`${label} passed: ${command}.`, reports);
 }
 export function suiteFailedLine(label: string, command: string, reason: WorkFailure, log: string, reports: readonly CommandReport[]): string {
-  return `${withReports(`${label} failed: ${command}; ${suiteFailureText(reason)}.`, reports)} Its output is in ${log}. Claude Code revises the plan to correct it, and the suite runs again after the next review of the work finds nothing left to correct.`;
+  return `${withReports(`${label} failed: ${command}; ${suiteFailureText(reason)}.`, reports)} Its output is in ${log}. ${IMPLEMENTER_AT_START} revises the plan to correct it, and the suite runs again after the next review of the work finds nothing left to correct.`;
 }
 /**
  * Issue #181 (requirements Q1): a suite run stopped outside the work, by its limit or unable to start, said on the page
@@ -2784,7 +2790,7 @@ export function suiteStoppedText(command: string, suite: number, stops: number, 
 export function uncommittedLine(label: string, paths: NonEmptyPaths, suite: ReadonlyArray<string>): string {
   const after = suite.length === 0 ? `${label} found nothing left to correct` : `${label} found nothing left to correct and the whole suite, ${passedCommandsText(suite, (c) => c)}, passed`;
   const again = suite.length === 0 ? "" : " and the suite passes";
-  return `${after}, but the run left ${paths.length === 1 ? "this file" : "these files"} uncommitted: ${paths.join(", ")}. Claude Code revises the plan to commit ${paths.length === 1 ? "it" : "them"}, and Interloq checks again after the next review of the work finds nothing left to correct${again}.`;
+  return `${after}, but the run left ${paths.length === 1 ? "this file" : "these files"} uncommitted: ${paths.join(", ")}. ${IMPLEMENTER_AT_START} revises the plan to commit ${paths.length === 1 ? "it" : "them"}, and Interloq checks again after the next review of the work finds nothing left to correct${again}.`;
 }
 /** Issue #162: a Full test suite's result as the progress rail shows it. */
 export function suiteResultText(outcome: SuiteOutcome): string {
@@ -3396,7 +3402,7 @@ export const OFFER_LINE = `/decide = ${HELP_ME_DECIDE}: work out the arguments f
 /** A prompt with the offer: the offer line, then the prompt. */
 export const withOffer = (prompt: string): string => `${OFFER_LINE}\n${prompt}`;
 /** The line that carries the request for a question's terms in a prompt text: the page turns it into a button. */
-export const TERMS_OFFER_LINE = `/terms = ${EXPLAIN_TERMS}: Claude Code explains the words of this question that you may not know`;
+export const TERMS_OFFER_LINE = `/terms = ${EXPLAIN_TERMS}: ${IMPLEMENTER} explains the words of this question that you may not know`;
 /** A prompt with the request for its question's terms, put outermost, over the offer of decision support. */
 export const withTermsOffer = (prompt: string): string => `${TERMS_OFFER_LINE}\n${prompt}`;
 /** The prompt without its offer lines, and which it carried: the terms line first (outermost), then the decide line. */
@@ -3419,16 +3425,16 @@ export const UNCHANGED_ANSWERS = { retry: "r", proceed: "p", stop: "s" } as cons
 export const unchangedPrompt = `${UNCHANGED_ANSWERS.retry} = retry; ${UNCHANGED_ANSWERS.proceed} = proceed with the file unchanged; ${UNCHANGED_ANSWERS.stop} = stop the run > `;
 export function unchangedOptionDescriptions(clarification: boolean, pass: PassNoun): Readonly<{ retry: string; proceed: string; stop: string }> {
   return {
-    retry: clarification ? "another clarification is held on the accepted issues, so that the summary can be amended." : "Claude Code gets one more corrective turn to apply the amendments it described or to change its answers to the issues.",
+    retry: clarification ? "another clarification is held on the accepted issues, so that the summary can be amended." : `${IMPLEMENTER_AT_START} gets one more corrective turn to apply the amendments it described or to change its answers to the issues.`,
     proceed: `the answers to the issues stand with the file unchanged, and the next cycle's ${pass} goes ahead.`,
     stop: "the run ends here, and no further cycle runs.",
   };
 }
 export function unchangedLine(fileLabel: string, round: number, acceptedIds: readonly string[], corrected: boolean): string {
-  return `\nCycle ${round}: Claude Code accepted ${acceptedIds.join(", ")} in full or in part, but ${fileLabel} is unchanged${corrected ? " after a corrective turn" : ""}.`;
+  return `\nCycle ${round}: ${IMPLEMENTER} accepted ${acceptedIds.join(", ")} in full or in part, but ${fileLabel} is unchanged${corrected ? " after a corrective turn" : ""}.`;
 }
 export function unchangedQuestion(heading: string, fileLabel: string): string {
-  return `${heading}: Claude Code accepted issues, but ${fileLabel} is unchanged. The review goes on meanwhile as if you had answered Proceed; your answer applies when the current cycle ends. How do you want the run to continue?`;
+  return `${heading}: ${IMPLEMENTER} accepted issues, but ${fileLabel} is unchanged. The review goes on meanwhile as if you had answered Proceed; your answer applies when the current cycle ends. How do you want the run to continue?`;
 }
 export function unchangedDecisionLine(answer: "retry" | "proceed" | "stop", fileLabel: string, round: number, heading: string): string {
   const what = answer === "retry" ? "retry" : answer === "proceed" ? `proceed with ${fileLabel} unchanged` : "stop the run";
@@ -3467,12 +3473,12 @@ export function limitOptionDescriptions(proceed: string | null): Readonly<{ proc
   return {
     proceed: proceed === null ? "" : `the run ${proceed.replace(/^proceed\b/, "proceeds")}.`,
     stop: "the run ends here, and no further cycle runs.",
-    more: "Codex and Claude Code continue for more cycles, whose number you enter after choosing this option.",
+    more: `${REVIEWER_AT_START} and ${IMPLEMENTER} continue for more cycles, whose number you enter after choosing this option.`,
   };
 }
 /** The question of the cycle limit for a decision. */
 export function limitQuestion(heading: string, limit: number): string {
-  return `${heading} has completed ${limit} cycles and Codex still raises points. The review goes on meanwhile; your answer applies when the current cycle ends. How do you want the run to continue?`;
+  return `${heading} has completed ${limit} cycles and ${REVIEWER} still raises points. The review goes on meanwhile; your answer applies when the current cycle ends. How do you want the run to continue?`;
 }
 /** The options of a permission request. */
 export const PERMISSION_ALLOW = "Allow this";
@@ -3482,7 +3488,7 @@ export const PERMISSION_DENY = "Do not allow this";
  * OPTION_DIFFERENCE_PREAMBLE, and what both share, that Claude Code then continues, is in neither.
  */
 export const PERMISSION_ALLOW_DESCRIPTION = "the action is performed in the project.";
-export const PERMISSION_DENY_DESCRIPTION = "the action is not performed, and Claude Code is told that you denied it.";
+export const PERMISSION_DENY_DESCRIPTION = `the action is not performed, and ${IMPLEMENTER} is told that you denied it.`;
 /**
  * The fields of a tool's input that Interloq names in plain words (S34, W1-R1-2): the tools Claude Code uses while it
  * carries out the plan. A field not listed is shown under its own name, explained as a term (P2-R1-2).
@@ -3494,7 +3500,7 @@ export const TOOL_INPUT_LABELS: Readonly<Record<string, string>> = {
   replace_all: "Replace every occurrence",
   content: "The new content of the file",
   command: "The command",
-  description: "What Claude Code says the command does",
+  description: `What ${IMPLEMENTER} says the command does`,
   pattern: "What to search for",
   path: "Where to search",
   url: "The web address",
@@ -3503,7 +3509,7 @@ export const TOOL_INPUT_LABELS: Readonly<Record<string, string>> = {
   new_source: "The new content of the cell",
   timeout: "The time limit in milliseconds",
   query: "The search query",
-  prompt: "What Claude Code asks about the page",
+  prompt: `What ${IMPLEMENTER} asks about the page`,
 };
 /** The line of a field Interloq has no words for: its own name, so that two such fields never look alike (P2-R1-2). */
 /**
@@ -3752,7 +3758,7 @@ export function permissionQuestion(tool: string, input: unknown): string {
         : typeof fields.url === "string"
           ? `use its tool ${tool} on the web address ${shown}`
           : `use its tool ${tool} as ${shown}`;
-  return `Claude Code wants to ${what}. Do you want to allow it?`;
+  return `${IMPLEMENTER_AT_START} wants to ${what}. Do you want to allow it?`;
 }
 /** The facts of a permission request a context call is given (S12). */
 export function permissionFacts(tool: string, input: unknown): string {
@@ -3763,11 +3769,11 @@ export function permissionFacts(tool: string, input: unknown): string {
 }
 /** The facts of the cycle limit a context call is given (S12). */
 export function limitFacts(heading: string, limit: number, counts: readonly number[], pass: PassNoun): string {
-  return `${heading} has had ${limit} rounds of ${pass} without convergence; the configuration allows ${limit} before the user is asked. The issues Codex counted in each round: ${counts.join(", ") || "none"}.`;
+  return `${heading} has had ${limit} rounds of ${pass} without convergence; the configuration allows ${limit} before the user is asked. The issues ${REVIEWER} counted in each round: ${counts.join(", ") || "none"}.`;
 }
 /** The facts of the unchanged pause a context call is given (S12). */
 export function unchangedFacts(heading: string, fileLabel: string, accepted: readonly string[], pass: PassNoun): string {
-  return `In ${heading}, Claude Code accepted ${accepted.join(", ")} of Codex's ${pass} in full or in part, but ${fileLabel}, ${fileUnder(pass)}, did not change, also after Claude Code was told so.`;
+  return `In ${heading}, ${IMPLEMENTER} accepted ${accepted.join(", ")} of ${REVIEWER}'s ${pass} in full or in part, but ${fileLabel}, ${fileUnder(pass)}, did not change, also after ${IMPLEMENTER} was told so.`;
 }
 /**
  * The program's record labels of the two positions at a disputed pause (decision Q1): what Codex asks for, and what
@@ -3816,7 +3822,7 @@ export function positionLabels(pause: DisputedPauseKind, pass: PassNoun): Positi
   return { ...two, resolution: MEET_BOTH };
 }
 /** Issue #38: how a pause's facts introduce a resolution Claude Code proposes. */
-export const RESOLUTION_PROPOSED = "Claude Code proposes a change that meets both concerns:";
+export const RESOLUTION_PROPOSED = `${IMPLEMENTER_AT_START} proposes a change that meets both concerns:`;
 /** Issue #38: the third choice's description: the resolution, then each change only the developer may authorize. */
 export const resolutionDescription = (r: Resolution): string =>
   r.changes.length === 0 ? r.text : `${r.text} It would change: ${r.changes.join("; ")}.`;
@@ -3923,8 +3929,8 @@ export const NO_AGENT_WORKING = "No agent is working.";
 export const DASHBOARD_COMPACT_NAME = "Status and earlier answers";
 /** Issue #22: the dashboard's label of its status line, Interloq's own place. */
 export const DASHBOARD_INTERLOQ_LABEL = "Interloq";
-/** Issue #22: the dashboard's label of Claude Code's latest message; the page names Claude Code "Claude" (issue #5). */
-export const DASHBOARD_CLAUDE_LABEL = "Claude";
+/** Issue #22: the dashboard's label of the implementer's latest message; issue #280: named by its role. */
+export const DASHBOARD_IMPLEMENTER_LABEL = ROLE_DISPLAY.implementer.name;
 /** Issue #22: the dashboard's label of the last answered question. */
 export const LAST_ANSWER_LABEL = "Your last answer";
 /** Issue #22: the developer's own answer, as the page names him. */
@@ -3961,7 +3967,6 @@ export const TRANSPORT_RETRY_AGAIN = "Retry again";
 export const TRANSPORT_STOP = "Stop the run";
 export const TRANSPORT_ANSWERS = { retry: "r", stop: "s" } as const;
 export const transportPrompt = `${TRANSPORT_ANSWERS.retry} = retry again; ${TRANSPORT_ANSWERS.stop} = stop the run > `;
-const agentName = (agent: Agent): string => AGENT_DISPLAY[agent].name;
 export function transportOptionDescriptions(): Readonly<{ retry: string; stop: string }> {
   return {
     retry: "the call is made again, with another full set of retries and the waits between them starting again from the shortest.",
@@ -3970,7 +3975,7 @@ export function transportOptionDescriptions(): Readonly<{ retry: string; stop: s
 }
 /** A retry of the program after a transport fault, as the page and conversation.md show it. */
 export function transportRetryLine(agent: Agent, attempt: number, of: number, delaySeconds: number, fault: string): string {
-  return `${agentName(agent)}: connection lost, retry ${attempt} of ${of} in ${delaySeconds} s (${fault})`;
+  return `${roleAndAgent(agent)}: connection lost, retry ${attempt} of ${of} in ${delaySeconds} s (${fault})`;
 }
 /** The accessible name of the determinate indicator while the program waits for a usage limit to lift (issue #68). */
 export const USAGE_LIMIT_WAITING_LABEL = "Waiting for the usage limit to lift";
@@ -4004,7 +4009,7 @@ const RETRY_INTERVAL_TEXT = `${USAGE_LIMIT_RETRY_SECONDS / 60} minutes`;
  * where the reset named its zone or was an instant.
  */
 function assumedZoneClause(agent: Agent, zone: string | null): string {
-  return zone === null ? "" : `; ${agentName(agent)} stated the time with no time zone, and Interloq read it in ${assumedZoneText(agent, zone)}`;
+  return zone === null ? "" : `; ${theRoleAndAgent(agent)} stated the time with no time zone, and Interloq read it in ${assumedZoneText(agent, zone)}`;
 }
 /** Issue #264 (W3-R2-S18-1): the inline form of the clause, after a time that has passed; nothing with no zone assumed. */
 function readInClause(agent: Agent, zone: string | null): string {
@@ -4012,7 +4017,7 @@ function readInClause(agent: Agent, zone: string | null): string {
 }
 /** The zone Interloq assumed and why, stated once for both forms of the clause. */
 function assumedZoneText(agent: Agent, zone: string): string {
-  return `${zone}, the local time zone of the container the ${agentName(agent)} CLI runs in, where it writes its times`;
+  return `${zone}, the local time zone of the container the command-line program of ${theRoleAndAgent(agent)} runs in, where it writes its times`;
 }
 /**
  * The start of a wait for a usage limit, as the page and conversation.md show it (issue #68), by what the wait rests on
@@ -4023,7 +4028,7 @@ function assumedZoneText(agent: Agent, zone: string): string {
  * passed names that time as passed (W2-R1-2).
  */
 export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis: LimitWaitBasis, untilMs: number, message: string | null): string {
-  const reached = `${agentName(agent)}: ${limitName(limitType)} reached`;
+  const reached = `${roleAndAgent(agent)}: ${limitName(limitType)} reached`;
   switch (basis.kind) {
     case "reset":
       return `${reached}; Interloq waits until ${utcMinute(untilMs)}, then continues${assumedZoneClause(agent, basis.assumedZone)}`;
@@ -4031,9 +4036,9 @@ export function usageLimitWaitLine(agent: Agent, limitType: string | null, basis
       return `${reached}; its stated reset, ${utcMinute(basis.namedMs)}, has already passed; Interloq tries again at ${utcMinute(untilMs)}${assumedZoneClause(agent, basis.assumedZone)}`;
     case "noKnownEnd": {
       if (basis.passed !== null)
-        return `${reached}; the time it named to try again, ${utcMinute(basis.passed.namedMs)}, has passed${readInClause(agent, basis.passed.assumedZone)}, so Interloq does not know when the limit ends. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
+        return `${reached}; the time it named to try again, ${utcMinute(basis.passed.namedMs)}, has passed${readInClause(agent, basis.passed.assumedZone)}, so Interloq does not know when the limit ends. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${theRoleAndAgent(agent)} accepts a request`;
       const quoted = message === null ? "" : `: "${message}"`;
-      return `${reached}; its message did not match a form Interloq reads, so Interloq does not know when the limit ends${quoted}. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${agentName(agent)} accepts a request`;
+      return `${reached}; its message did not match a form Interloq reads, so Interloq does not know when the limit ends${quoted}. Interloq makes try ${basis.attempt} at ${utcMinute(untilMs)}, and tries every ${RETRY_INTERVAL_TEXT} until ${theRoleAndAgent(agent)} accepts a request`;
     }
   }
 }
@@ -4046,13 +4051,13 @@ export function waitLineQuotesRefusal(basis: LimitWaitBasis): boolean {
  * every refusal: how many, from when to when, and the next try.
  */
 export function limitRefusalsLine(agent: Agent, limitType: string | null, count: number, firstMs: number, latestMs: number, untilMs: number): string {
-  return `${agentName(agent)}: ${limitName(limitType)}; the request was refused ${count} times, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
+  return `${roleAndAgent(agent)}: ${limitName(limitType)}; the request was refused ${count} times, from ${utcMinute(firstMs)} to ${utcMinute(latestMs)}, the latest try at ${utcMinute(latestMs)}; next try at ${utcMinute(untilMs)}`;
 }
 /** Issue #264: the accessible name of the dashboard's notice of a long wait for a usage limit. */
 export const LONG_WAIT_NOTICE_LABEL = "Long wait for a usage limit";
 /** Issue #264: when a long wait ends and how far off that is from the refusal; the run waits by itself and asks nothing. */
 export function longWaitEndText(agent: Agent, limitType: string | null, fromMs: number, untilMs: number): string {
-  return `${agentName(agent)}'s ${limitName(limitType)} ends at ${utcMinute(untilMs)}, ${longDurationText(untilMs - fromMs)} after ${agentName(agent)} refused the request; the run waits until then by itself and asks you nothing.`;
+  return `The ${limitName(limitType)} of ${theRoleAndAgent(agent)} ends at ${utcMinute(untilMs)}, ${longDurationText(untilMs - fromMs)} after ${theRoleAndAgent(agent)} refused the request; the run waits until then by itself and asks you nothing.`;
 }
 /** A long span in days, hours and minutes, the largest two units that are not zero. */
 function longDurationText(ms: number): string {
@@ -4082,7 +4087,7 @@ export function longWaitStopText(mode: RunMode): string {
 }
 /** The end of a wait for a usage limit whose end was not stated (issue #170): a try, with no claim that the limit lifted. */
 export function usageLimitTryingAgainLine(agent: Agent, limitType: string | null): string {
-  return `${agentName(agent)}: trying again after the wait for the ${waitedLimitNoun(limitType)}`;
+  return `${roleAndAgent(agent)}: trying again after the wait for the ${waitedLimitNoun(limitType)}`;
 }
 /**
  * The nouns of the limits a wait's end names by their own name (issues #233 and #251): every Codex limit type.
@@ -4103,7 +4108,7 @@ export const unreadableEventFault = (kept: string | null): string =>
 
 /** Issue #233 and #251: the failure an agent's adapter recorded for a request refused for a limit, said and written before the wait's line. */
 export function limitRefusalLine(agent: Agent, message: string): string {
-  return `${agentName(agent)} refused the request: ${message}`;
+  return `${roleAndAgent(agent)} refused the request: ${message}`;
 }
 /**
  * Issue #215: the text of the control beside a wait's countdown. It asserts only that the wait ends and the request is
@@ -4120,11 +4125,11 @@ export type WaitSubject =
 export function waitEndedLine(subject: WaitSubject): string {
   switch (subject.kind) {
     case "usageLimit":
-      return `You ended the wait for ${agentName(subject.agent)}'s ${waitedLimitNoun(subject.limitType)}; Interloq is trying the request again now`;
+      return `You ended the wait for the ${waitedLimitNoun(subject.limitType)} of ${theRoleAndAgent(subject.agent)}; Interloq is trying the request again now`;
     case "retry":
-      return `You ended the wait before the next try to reach ${agentName(subject.agent)}; Interloq is trying the request again now`;
+      return `You ended the wait before the next try to reach ${theRoleAndAgent(subject.agent)}; Interloq is trying the request again now`;
     case "network":
-      return `You ended the wait for the network to reach ${agentName(subject.agent)}; Interloq is trying the request again now`;
+      return `You ended the wait for the network to reach ${theRoleAndAgent(subject.agent)}; Interloq is trying the request again now`;
     case "tracker":
       return `You ended the wait before the next try of ${subject.tracker} while ${subject.what}; Interloq is trying the request again now`;
   }
@@ -4134,18 +4139,18 @@ export const WAIT_NOT_WAITING_TEXT = "That run is not waiting.";
 export const WAIT_ALREADY_ENDED_TEXT = "That wait has already ended.";
 /** Issue #184: a background try of a request whose retries are used up, while the developer answers the agreed questions. */
 export function backgroundRetryLine(agent: Agent, what: string, count: number, seconds: number): string {
-  return `${agentName(agent)} could not be reached for ${what}; trying again in the background every ${durationText(seconds * 1000)} while you answer, try ${count}`;
+  return `${roleAndAgent(agent)} could not be reached for ${what}; trying again in the background every ${durationText(seconds * 1000)} while you answer, try ${count}`;
 }
 /**
  * Issue #201: a try for an unreachable network after the retries are used up, as the page and conversation.md show it:
  * the code that shows no answer was reached, the try counted from 1, and its wait; no bound, since there is none.
  */
 export function networkRetryLine(agent: Agent, what: string, code: NetworkCode, attempt: number, delaySeconds: number): string {
-  return `${agentName(agent)} could not be reached for ${what}: the network is unreachable (${code}); try ${attempt} in ${durationText(delaySeconds * 1000)}. Interloq keeps trying and continues by itself once ${agentName(agent)} answers; nothing is asked.`;
+  return `${roleAndAgent(agent)} could not be reached for ${what}: the network is unreachable (${code}); try ${attempt} in ${durationText(delaySeconds * 1000)}. Interloq keeps trying and continues by itself once ${theRoleAndAgent(agent)} answers; nothing is asked.`;
 }
 /** The end of a wait for a usage limit (issue #68). */
 export function usageLimitLiftedLine(agent: Agent, limitType: string | null, waitedMs: number): string {
-  return `${agentName(agent)}: the ${waitedLimitNoun(limitType)} has lifted after ${durationText(waitedMs)}; continuing`;
+  return `${roleAndAgent(agent)}: the ${waitedLimitNoun(limitType)} has lifted after ${durationText(waitedMs)}; continuing`;
 }
 /**
  * The page's activity line during a wait for a usage limit (issue #68): what is waited for and until when, by what the
@@ -4168,14 +4173,14 @@ export function remainingTime(remainingMs: number): string {
 }
 /** A call that succeeded after a retry. */
 export function transportRecoveredLine(agent: Agent): string {
-  return `${agentName(agent)}: connection restored`;
+  return `${roleAndAgent(agent)}: connection restored`;
 }
 /**
  * The question of the pause when the retries are exhausted (S52, W5-R1-1): the agent and the kind of call, both chosen
  * by the program. The attempts and the fault, whose length the program does not choose, are in its details.
  */
 export function transportExhaustedQuestion(agent: Agent, what: string): string {
-  return `${agentName(agent)} could not be reached for ${what}; the attempts and the last error are shown under "${attachedHeading("fault")}". Interloq keeps trying meanwhile. Do you want Interloq to retry again at once with a full set of retries, or to stop the run?`;
+  return `${roleAndAgent(agent)} could not be reached for ${what}; the attempts and the last error are shown under "${attachedHeading("fault")}". Interloq keeps trying meanwhile. Do you want Interloq to retry again at once with a full set of retries, or to stop the run?`;
 }
 /**
  * The exhaustion pause's details (S52, P6-R1-1): the attempts in the program's words, and the last fault. The fault is
@@ -4194,7 +4199,7 @@ export function transportDetails(attempts: number, fault: string): readonly Bloc
   return fault_;
 }
 export function transportDecisionLine(answer: "retry" | "stop", agent: Agent, what: string): string {
-  return `**User decision:** ${answer === "retry" ? "retry again" : "stop the run"} after ${agentName(agent)} could not be reached for ${what}.\n\n`;
+  return `**User decision:** ${answer === "retry" ? "retry again" : "stop the run"} after ${theRoleAndAgent(agent)} could not be reached for ${what}.\n\n`;
 }
 /** The halt of AgentUnreachable. */
 /**
@@ -4205,9 +4210,9 @@ export function transportDecisionLine(answer: "retry" | "stop", agent: Agent, wh
  * The warning of a Claude Code request whose cost, the growth of its session's running total, is more than the amount
  * set (issue #122). It is said and written to conversation.md; it asks nothing.
  */
-export function costWarningLine(session: string | null, costUsd: number, thresholdUsd: number): string {
-  const which = session === null ? "a Claude Code request without a session id" : `one Claude Code request in session ${session}`;
-  return `Warning: ${which} cost $${costUsd.toFixed(2)}, more than the $${thresholdUsd.toFixed(2)} set by costWarningUsd. Each request re-sends its session's history, and Claude Code refuses a session that has grown too long.`;
+export function costWarningLine(agent: ClaudeAgent, session: string | null, costUsd: number, thresholdUsd: number): string {
+  const which = session === null ? `a request of ${theRoleAndAgent(agent)} without a session id` : `one request of ${theRoleAndAgent(agent)} in session ${session}`;
+  return `Warning: ${which} cost $${costUsd.toFixed(2)}, more than the $${thresholdUsd.toFixed(2)} set by costWarningUsd. Each request re-sends its session's history, and a session that has grown too long is refused.`;
 }
 
 /**
@@ -4223,8 +4228,8 @@ export function checkCommandInvalidText(problems: readonly ManifestProblem[]): s
   return `the commands of checkCommands and suiteCommand in the configuration (behavior 9) do not match the project: ${lines.join("; ")}. The run did not start; correct the configuration or the scripts and start it again`;
 }
 
-export function sessionTooLongText(message: string): string {
-  return `Claude Code refused the request because its session's history was too long for Claude Code to accept (${message})`;
+export function sessionTooLongText(agent: ClaudeAgent, message: string): string {
+  return `${theRoleAndAgent(agent)} refused the request because its session's history was too long to accept (${message})`;
 }
 
 /**
@@ -4269,7 +4274,7 @@ export function unrecordedHaltLine(ids: readonly number[]): string {
 }
 
 export function agentUnreachableText(agent: Agent, attempts: number, lastFault: string): string {
-  return `${agentName(agent)} could not be reached after ${attempts} attempts: ${lastFault}. The records are preserved.`;
+  return `${roleAndAgent(agent)} could not be reached after ${attempts} attempts: ${lastFault}. The records are preserved.`;
 }
 
 /** What a retried planning call is, as the exhaustion pause names it. */
@@ -4287,7 +4292,7 @@ export function transportReviewWhat(heading: string, pass: PassNoun): string {
  */
 export const CLAUDE_REVIEWER_ROLE = "In this run you take the place of Codex, the reviewing agent: every instruction addressed to Codex is addressed to you.";
 /** Issue #276: why a Claude Code reviewer's call never decides: its permission callback denies every request without asking. */
-export const REVIEWER_DECIDES_NOTHING = "A Claude Code reviewer's turn asks no question and takes no decision.";
+export const REVIEWER_DECIDES_NOTHING = `A turn of ${theRoleAndAgent("claudeReviewer")} asks no question and takes no decision.`;
 
 /** What a retried execution call is, as the exhaustion pause names it. */
 export const TRANSPORT_WHAT_EXECUTION = "the implementation";
@@ -4311,11 +4316,11 @@ export function stillRunningText(names: readonly string[]): string {
 }
 /** The question of an execution call that the SDK ended while a background command was still running (issue #154). */
 export function backgroundKilledText(names: readonly string[]): string {
-  return `The execution call ended while a command or watch Claude Code had started was still running, so its result is lost: ${commandList(names)}.`;
+  return `The execution call ended while a command or watch ${IMPLEMENTER} had started was still running, so its result is lost: ${commandList(names)}.`;
 }
 /** The line said on the page while an execution call waits for its background commands (issue #154). */
 export function backgroundWaitLine(names: readonly string[]): string {
-  return `Waiting for a command or watch Claude Code started: ${commandList(names)}`;
+  return `Waiting for a command or watch ${IMPLEMENTER} started: ${commandList(names)}`;
 }
 /** The line said on the page when the background commands an execution call waited for have ended (issue #154). */
 export function backgroundEndedLine(ends: readonly NamedEnd[]): string {
@@ -4323,7 +4328,7 @@ export function backgroundEndedLine(ends: readonly NamedEnd[]): string {
 }
 /** The line said on the page when one wait's bound passes and the command still runs (issue #154). */
 export function backgroundStillRunningLine(names: readonly string[]): string {
-  return `A command or watch Claude Code started is still running: ${commandList(names)}; Interloq goes on waiting.`;
+  return `A command or watch ${IMPLEMENTER} started is still running: ${commandList(names)}; Interloq goes on waiting.`;
 }
 /** The reason given to Claude Code when the wait for its background commands ends (issue #154, decision Q1). */
 export function backgroundEndedText(ends: readonly NamedEnd[]): string {
@@ -4342,7 +4347,7 @@ Call the tool ${REPORT_STEP_TOOL_NAME} as before when a step begins and when it 
 }
 /** The line said on the page and written to conversation.md when an execution call ends with status continuing (issue #154). */
 export function continuingLine(label: string, remainingWork: string): string {
-  return `${label} ended a turn with work remaining and nothing for you to decide; Interloq told Claude Code to continue. Remaining work: ${remainingWork.trim() === "" ? "not reported" : remainingWork}`;
+  return `${label} ended a turn with work remaining and nothing for you to decide; Interloq told ${IMPLEMENTER} to continue. Remaining work: ${remainingWork.trim() === "" ? "not reported" : remainingWork}`;
 }
 export const executionContinuePrompt = `This execution phase was interrupted: the connection to the model dropped, the Claude Code process ended, or a usage limit was waited out. The work done so far is in the project, and the steps you reported so far are recorded. Continue from where you were: call the tool ${REPORT_STEP_TOOL_NAME} as before when a step begins and when it is done, and return the status report at the end.`;
 
@@ -4377,7 +4382,7 @@ export function questionTitle(n: number): string {
 }
 /** The note beside a context paragraph that the program wrote itself (S7, S10). */
 export const CONTEXT_BY_PROGRAM = "written by Interloq";
-const agentWords = (agent: Agent): string => `${AGENT_DISPLAY[agent].name}, ${AGENT_DISPLAY[agent].role},`;
+const agentWords = (agent: Agent): string => `${theRoleAndAgent(agent)},`;
 /**
  * Where a question came from, in ordinary words (S5): the subdued line under its heading. A question inside decision k
  * says that it belongs to the analysis the user asked for, and why it is asked (issue #57).
@@ -4386,33 +4391,33 @@ export function originLine(origin: QuestionOrigin, decision: number | null): str
   const within =
     decision === null
       ? ""
-      : ` This question belongs to Decision ${decision}, the analysis you asked for with "${HELP_ME_DECIDE}": Claude Code cannot work out the arguments for and against an option whose meaning is undetermined, so it asks you first. The analysis follows once you have answered.`;
+      : ` This question belongs to Decision ${decision}, the analysis you asked for with "${HELP_ME_DECIDE}": ${IMPLEMENTER} cannot work out the arguments for and against an option whose meaning is undetermined, so it asks you first. The analysis follows once you have answered.`;
   return `${originText(origin)}.${within}`;
 }
 const originText = (origin: QuestionOrigin): string => {
   switch (origin.kind) {
     case "clarification":
-      return "One of the questions Claude Code and Codex agreed to ask you before the plan is written";
+      return `One of the questions ${IMPLEMENTER} and ${REVIEWER} agreed to ask you before the plan is written`;
     case "followUp":
-      return "A further question Claude Code asks you while it clarifies the task";
+      return `A further question ${IMPLEMENTER} asks you while it clarifies the task`;
     case "reply":
-      return "Claude Code, the planning agent, waits for your reply while it clarifies the task";
+      return `${IMPLEMENTER_AT_START} waits for your reply while it clarifies the task`;
     case "planner":
-      return `Asked by Claude Code, the planning agent, during ${origin.heading}`;
+      return `Asked by ${IMPLEMENTER} during ${origin.heading}`;
     case "relayed":
-      return "Asked by Claude Code, the coding agent, while it carries out the plan";
+      return `Asked by ${IMPLEMENTER} while it carries out the plan`;
     case "permission":
-      return "Claude Code, the coding agent, asks for permission while it carries out the plan";
+      return `${IMPLEMENTER_AT_START} asks for permission while it carries out the plan`;
     case "pause":
       return origin.pause === "idle"
         ? `Asked because the ${origin.pass} in ${origin.heading} is not making progress`
-        : `Asked because Claude Code and Codex disagree during ${origin.heading}`;
+        : `Asked because ${IMPLEMENTER} and ${REVIEWER} disagree during ${origin.heading}`;
     case "limit":
       return `Asked because ${origin.heading} has used all its rounds of ${origin.pass}`;
     case "unchanged":
-      return `Asked because Claude Code accepted points of the ${origin.pass} in ${origin.heading} but did not change the file`;
+      return `Asked because ${IMPLEMENTER} accepted points of the ${origin.pass} in ${origin.heading} but did not change the file`;
     case "transport":
-      return `Asked because ${AGENT_DISPLAY[origin.agent].name} could not be reached`;
+      return `Asked because ${theRoleAndAgent(origin.agent)} could not be reached`;
     case "tracker":
       return `Asked because the ${origin.tracker} issue tracker could not be reached`;
     case "suiteStopped":
@@ -4428,7 +4433,7 @@ export function recordSubject(origin: QuestionOrigin, question: string): string 
       return pauseSubject(origin);
     case "planner":
     case "relayed":
-      return `question from Claude Code: ${text}`;
+      return `question from ${IMPLEMENTER}: ${text}`;
     case "clarification":
     case "followUp":
       return `question ${origin.id}: ${text}`;
@@ -4439,11 +4444,11 @@ export function recordSubject(origin: QuestionOrigin, question: string): string 
 export const pauseSubject = (p: PauseOrigin): string => {
   switch (p.pause) {
     case "reraised":
-      return `issue ${p.id}, raised again after Claude Code did not accept it in full`;
+      return `issue ${p.id}, raised again after ${IMPLEMENTER} did not accept it in full`;
     case "secondClarification":
       return `issue ${p.id}, for which one clarification exchange did not produce a disposition`;
     case "disputedSelfCorrection":
-      return `the accepted correction for ${p.id}, which Claude Code now considers wrong`;
+      return `the accepted correction for ${p.id}, which ${IMPLEMENTER} now considers wrong`;
     case "reversal":
       return `issue ${p.id} against the accepted correction for ${p.reverses}`;
     case "repeatedUnderNewId":
@@ -4460,7 +4465,7 @@ export const pauseSubject = (p: PauseOrigin): string => {
  * its interrogative sentence last; its options are Codex's position and Claude Code's, as in every disputed pause.
  */
 export const TASK_DISPUTE_QUESTION =
-  "Codex and Claude Code read the task differently on this point: the first option follows Codex's reading and the second Claude Code's. Which reading of the task do you want the work to follow?";
+  `${REVIEWER_AT_START} and ${IMPLEMENTER} read the task differently on this point: the first option follows ${REVIEWER}'s reading and the second ${IMPLEMENTER}'s. Which reading of the task do you want the work to follow?`;
 /** The question a pause of behaviour 7 asks, its interrogative sentence last (issue #34). */
 export function pauseQuestion(p: PauseOrigin, pass: PassNoun): string {
   switch (p.pause) {
@@ -4468,13 +4473,13 @@ export function pauseQuestion(p: PauseOrigin, pass: PassNoun): string {
     case "secondClarification":
     case "reversal":
     case "repeatedUnderNewId":
-      return "Codex has raised a point that Claude Code does not accept in full. Which outcome do you want?";
+      return `${REVIEWER_AT_START} has raised a point that ${IMPLEMENTER} does not accept in full. Which outcome do you want?`;
     case "disputedSelfCorrection":
-      return "Claude Code now considers wrong a correction it made earlier for a point that Codex raised. Do you want the correction to stay or to be withdrawn?";
+      return `${IMPLEMENTER_AT_START} now considers wrong a correction it made earlier for a point that ${REVIEWER} raised. Do you want the correction to stay or to be withdrawn?`;
     case "authorityResolution":
       return "A change that meets both concerns would change a requirement, a decision of yours or a decided behavior of the program, which only you may change. Which outcome do you want?";
     case "idle":
-      return `Claude Code has accepted no point of the ${pass} ${p.idle === 1 ? "in the last cycle" : `in ${p.idle} cycles in a row`}. The ${pass} goes on meanwhile; your answer applies when the current cycle ends. What do you want Claude Code and Codex to do about the points that led to no change?`;
+      return `${IMPLEMENTER_AT_START} has accepted no point of the ${pass} ${p.idle === 1 ? "in the last cycle" : `in ${p.idle} cycles in a row`}. The ${pass} goes on meanwhile; your answer applies when the current cycle ends. What do you want ${IMPLEMENTER} and ${REVIEWER} to do about the points that led to no change?`;
   }
 }
 /** The heading of a question's context on the page (issue #137), the name issue #133 gives the same field on the decision page. */
@@ -4485,7 +4490,7 @@ export function attachedHeading(kind: AttachedKind): string {
     case "reason":
       return "Why You're Being Asked This";
     case "request":
-      return "What Claude Code Would Do";
+      return `What the ${ROLE_DISPLAY.implementer.name} Would Do`;
     case "reviewFacts":
       return "What Happened in the Review";
     case "fault":
@@ -4499,9 +4504,9 @@ export function defaultMarked(description: string): string {
   return description.trim() === "" ? "(the default)" : `${description} (the default)`;
 }
 /** Issue #138: the heading in conversation.md above the summary a clarification ends with, which the program writes to requirements.md. */
-export const SUMMARY_WRITTEN_HEADING = "Requirements written from Claude Code's summary";
+export const SUMMARY_WRITTEN_HEADING = `Requirements written from the summary of ${IMPLEMENTER}`;
 /** The question of a clarification turn that asks no particular question: its context is Claude Code's message. */
-export const REPLY_QUESTION = "What do you want to reply to Claude Code?";
+export const REPLY_QUESTION = `What do you want to reply to ${IMPLEMENTER}?`;
 
 // ---- an execution call whose Claude Code process ended, its retries used up (issue #157) ----------------------------
 
@@ -4518,7 +4523,7 @@ export function processEndText(end: ProcessEnd): string {
 }
 /** The outcome's question: what ended the call, true whatever ended the attempts before the last. */
 export function processEndedQuestion(end: ProcessEnd, attempts: number): string {
-  return `The Claude Code process ${processEndText(end)} on the last of ${attempts} attempts, before it wrote a status report.`;
+  return `The process of ${theRoleAndAgent("claude")} ${processEndText(end)} on the last of ${attempts} attempts, before it wrote a status report.`;
 }
 /** A step on one line: its id and its label, the label's line breaks and runs of whitespace one space. */
 const stepOnOneLine = (step: NamedStep): string => `${step.id} (${step.label.replace(/\s+/g, " ").trim()})`;
@@ -4537,13 +4542,13 @@ export function processEndedRemaining(unfinished: readonly NamedStep[]): string 
 
 /** The opening sentence of the program's own context paragraphs: what Interloq and the two agents are. */
 export const INTERLOQ_SENTENCE =
-  "Interloq, the orchestrator that runs this task, starts two AI agents in this project and passes their work between them: Claude Code, the planning and coding agent, writes the plan and carries it out, and Codex, the reviewing agent, checks each document and the finished work.";
+  `Interloq, the orchestrator that runs this task, starts two AI agents in this project and passes their work between them: ${theRoleAndAgent(`claude`)} writes the plan and carries it out, and ${REVIEWER} (Codex or Claude Code, as configured) checks each document and the finished work.`;
 /**
  * The program's context of a disputed pause whose disagreement Claude Code marked as about what the task requires
  * (issue #156): it states that the disagreement is a reading of the task, not the wording of a question.
  */
 export function taskDisputeContext(heading: string): string {
-  return `${INTERLOQ_SENTENCE} During ${heading}, Codex reviews the questions, or the explanations of their terms, that Interloq will put to you, and Claude Code answers each point. On this point the two agents read the task differently, and Claude Code marked the disagreement as one about what the task requires rather than about how a question is worded. Interloq asks you which reading the work should follow, because what the task requires is yours to decide and you can settle it in a line.`;
+  return `${INTERLOQ_SENTENCE} During ${heading}, ${REVIEWER} reviews the questions, or the explanations of their terms, that Interloq will put to you, and ${IMPLEMENTER} answers each point. On this point the two agents read the task differently, and ${IMPLEMENTER} marked the disagreement as one about what the task requires rather than about how a question is worded. Interloq asks you which reading the work should follow, because what the task requires is yours to decide and you can settle it in a line.`;
 }
 /**
  * The facts a context call is given for a disputed pause whose disagreement Claude Code marked (issue #156, W1-R1-1):
@@ -4560,23 +4565,23 @@ export function fallbackContext(origin: QuestionOrigin): string {
   switch (origin.kind) {
     case "clarification":
     case "followUp":
-      return `${interloq} Before the plan is written, Claude Code asks you questions in a conversation, so that the plan follows your decisions and not its own assumptions.`;
+      return `${interloq} Before the plan is written, ${IMPLEMENTER} asks you questions in a conversation, so that the plan follows your decisions and not its own assumptions.`;
     case "reply":
-      return `${interloq} Before the plan is written, Claude Code clarifies the task with you in a conversation.`;
+      return `${interloq} Before the plan is written, ${IMPLEMENTER} clarifies the task with you in a conversation.`;
     case "planner":
-      return `${interloq} While Claude Code writes or revises a document during ${origin.heading}, it may find a decision that only you can make. It asks you here rather than deciding on an assumption, so that the plan follows your choice.`;
+      return `${interloq} While ${IMPLEMENTER} writes or revises a document during ${origin.heading}, it may find a decision that only you can make. It asks you here rather than deciding on an assumption, so that the plan follows your choice.`;
     case "relayed":
-      return `${interloq} While Claude Code carries out the plan, changing the project's files, it may need a decision it cannot take on its own. It stops and asks you, and the plan is revised and reviewed with your answer before the work continues.`;
+      return `${interloq} While ${IMPLEMENTER} carries out the plan, changing the project's files, it may need a decision it cannot take on its own. It stops and asks you, and the plan is revised and reviewed with your answer before the work continues.`;
     case "permission":
-      return `${interloq} While Claude Code carries out the plan, it asks before it uses a tool that Interloq's permission settings do not allow on their own: here ${origin.tool}, with the input shown below. If you allow it, the tool runs in this project; if not, Claude Code is told so and continues without it. The question protects the project from an action you did not intend.`;
+      return `${interloq} While ${IMPLEMENTER} carries out the plan, it asks before it uses a tool that Interloq's permission settings do not allow on their own: here ${origin.tool}, with the input shown below. If you allow it, the tool runs in this project; if not, ${IMPLEMENTER} is told so and continues without it. The question protects the project from an action you did not intend.`;
     case "pause":
       return origin.pause === "idle"
-        ? `${interloq} During ${origin.heading}, Codex ${origin.pass}s a document in rounds and Claude Code answers each point and amends the document. When the rounds stop making progress, Interloq halts the ${origin.pass} and asks you how to continue, so that the agents do not go round in circles at your cost.`
-        : `${interloq} During ${origin.heading}, Codex ${origin.pass}s a document in rounds, and Claude Code accepts, rejects or questions each point it raises. When the two keep disagreeing about a point, Interloq stops the ${origin.pass} and asks you to settle it, so that the document follows your judgment rather than whichever agent insists longer.`;
+        ? `${interloq} During ${origin.heading}, ${REVIEWER} ${origin.pass}s a document in rounds and ${IMPLEMENTER} answers each point and amends the document. When the rounds stop making progress, Interloq halts the ${origin.pass} and asks you how to continue, so that the agents do not go round in circles at your cost.`
+        : `${interloq} During ${origin.heading}, ${REVIEWER} ${origin.pass}s a document in rounds, and ${IMPLEMENTER} accepts, rejects or questions each point it raises. When the two keep disagreeing about a point, Interloq stops the ${origin.pass} and asks you to settle it, so that the document follows your judgment rather than whichever agent insists longer.`;
     case "limit":
-      return `${interloq} During ${origin.heading}, Codex ${origin.pass}s a document in rounds until it raises no further point; the configuration allows ${origin.limit} rounds. They are used up without agreement, so Interloq asks you whether to continue, accept the document as it is, or stop, because further rounds take time and cost money.`;
+      return `${interloq} During ${origin.heading}, ${REVIEWER} ${origin.pass}s a document in rounds until it raises no further point; the configuration allows ${origin.limit} rounds. They are used up without agreement, so Interloq asks you whether to continue, accept the document as it is, or stop, because further rounds take time and cost money.`;
     case "unchanged":
-      return `${interloq} During ${origin.heading}, Claude Code accepted points ${origin.accepted.join(", ")} of Codex's ${origin.pass} but did not change ${origin.fileLabel}, ${fileUnder(origin.pass)}, even after being told so. Interloq asks you how to continue, because an accepted point that changes nothing would otherwise be ${origin.pass}ed again and again.`;
+      return `${interloq} During ${origin.heading}, ${IMPLEMENTER} accepted points ${origin.accepted.join(", ")} of ${REVIEWER}'s ${origin.pass} but did not change ${origin.fileLabel}, ${fileUnder(origin.pass)}, even after being told so. Interloq asks you how to continue, because an accepted point that changes nothing would otherwise be ${origin.pass}ed again and again.`;
     case "transport":
       return `${interloq} Every call to an agent goes over the network. ${agentWords(origin.agent)} could not be reached for ${origin.what} after ${origin.attempts} attempts; the last error is shown below. Interloq waited and tried again automatically. It now asks you whether to try again or stop the run; the run's records are kept either way.`;
     case "tracker":
@@ -4600,7 +4605,7 @@ export function dispositionWords(action: "accepted" | "partially_accepted" | "re
     case "no_change_needed":
       return "found that no change was needed";
     case "clarification_requested":
-      return "asked Codex to clarify it";
+      return `asked ${REVIEWER} to clarify it`;
   }
 }
 /** What Claude Code did to its own earlier work, in words. */
@@ -4616,10 +4621,10 @@ export function selfCorrectionWords(action: "accepted" | "plan_error" | "correct
 }
 /** One earlier entry of an issue's history. */
 export function reviewEntryLine(round: number, problem: string, action: string, rationale: string): string {
-  return `In cycle ${round}, Codex raised it: ${problem.trim()} — Claude Code ${action}: ${rationale.trim()}`;
+  return `In cycle ${round}, ${REVIEWER} raised it: ${problem.trim()} — ${IMPLEMENTER} ${action}: ${rationale.trim()}`;
 }
 export function selfCorrectionLine(round: number, action: string, rationale: string): string {
-  return `In cycle ${round}, Claude Code ${action}: ${rationale.trim()}`;
+  return `In cycle ${round}, ${IMPLEMENTER} ${action}: ${rationale.trim()}`;
 }
 export function userDecisionLine(round: number, rationale: string): string {
   return `In cycle ${round}, you decided: ${rationale.trim()}`;
@@ -4627,41 +4632,41 @@ export function userDecisionLine(round: number, rationale: string): string {
 export const HISTORY_HEADING = "What happened to this point before:";
 /** The paragraph of a pause's facts whose disagreement Claude Code marked (issue #156), after the lead. */
 export const TASK_DISPUTE_FACT =
-  "Claude Code marked this disagreement as one about what the task requires, not about how a question is worded: Codex's point and Claude Code's answer are two readings of the task.";
+  `${IMPLEMENTER_AT_START} marked this disagreement as one about what the task requires, not about how a question is worded: ${REVIEWER}'s point and ${IMPLEMENTER}'s answer are two readings of the task.`;
 /** Appended to an entry of an issue's history that Claude Code marked (issue #156). */
-export const TASK_DISPUTE_ENTRY_MARK = "Claude Code marked this as a disagreement about what the task requires.";
+export const TASK_DISPUTE_ENTRY_MARK = `${IMPLEMENTER_AT_START} marked this as a disagreement about what the task requires.`;
 /**
  * The heading of a question's history (issue #133, decision Q1): in conversation.md, and on the question page and the
  * decision page, where it heads a collapsed section of its own. Not HISTORY_HEADING, which heads an issue's history in a
  * pause's facts.
  */
 export const QUESTION_HISTORY_HEADING = "History";
-export const CODEX_SAYS = "Codex says:";
+export const CODEX_SAYS = `${REVIEWER_AT_START} says:`;
 /** Issue #38: an agent's concern apart from its remedy, as conversation.md and a pause's facts show them. */
 export const positionLine = (concern: string, remedy: string): string => `Concern: ${concern.trim()} Remedy: ${remedy.trim()}`;
 /** W1-R1-3 of issue #38: an agent's position named as that agent's, where the text around it does not say whose it is. */
-export const reviewerPositionLine = (concern: string, remedy: string): string => `Codex's position: ${positionLine(concern, remedy)}`;
-export const plannerPositionLine = (concern: string, remedy: string): string => `Claude Code's position: ${positionLine(concern, remedy)}`;
+export const reviewerPositionLine = (concern: string, remedy: string): string => `${REVIEWER_AT_START}'s position: ${positionLine(concern, remedy)}`;
+export const plannerPositionLine = (concern: string, remedy: string): string => `${IMPLEMENTER_AT_START}'s position: ${positionLine(concern, remedy)}`;
 export function claudeAnswers(action: string, rationale: string): string {
-  return `Claude Code ${action}: ${rationale.trim()}`;
+  return `${IMPLEMENTER_AT_START} ${action}: ${rationale.trim()}`;
 }
 /** The first sentence of each pause's facts. */
 export function pauseLead(p: PauseOrigin): string {
   switch (p.pause) {
     case "reraised":
-      return `Codex has raised issue ${p.id} again, although Claude Code did not accept it in full.`;
+      return `${REVIEWER_AT_START} has raised issue ${p.id} again, although ${IMPLEMENTER} did not accept it in full.`;
     case "secondClarification":
-      return `Claude Code asks for a clarification of issue ${p.id} a second time; one exchange did not settle it.`;
+      return `${IMPLEMENTER_AT_START} asks for a clarification of issue ${p.id} a second time; one exchange did not settle it.`;
     case "disputedSelfCorrection":
-      return `Claude Code now considers wrong the correction it made for issue ${p.id}.`;
+      return `${IMPLEMENTER_AT_START} now considers wrong the correction it made for issue ${p.id}.`;
     case "reversal":
-      return `Codex's issue ${p.id} asks to reverse the correction that was made for issue ${p.reverses}.`;
+      return `${REVIEWER_AT_START}'s issue ${p.id} asks to reverse the correction that was made for issue ${p.reverses}.`;
     case "repeatedUnderNewId":
-      return `Codex's issue ${p.id} repeats issue ${p.repeats}, which Claude Code did not accept in full.`;
+      return `${REVIEWER_AT_START}'s issue ${p.id} repeats issue ${p.repeats}, which ${IMPLEMENTER} did not accept in full.`;
     case "authorityResolution":
-      return `Claude Code proposes, for issue ${p.id}, a change that meets both concerns but would change what only you may change.`;
+      return `${IMPLEMENTER_AT_START} proposes, for issue ${p.id}, a change that meets both concerns but would change what only you may change.`;
     case "idle":
-      return `Claude Code accepted no issue ${p.idle === 1 ? "in the last cycle" : `in ${p.idle} cycles in a row`}.`;
+      return `${IMPLEMENTER_AT_START} accepted no issue ${p.idle === 1 ? "in the last cycle" : `in ${p.idle} cycles in a row`}.`;
   }
 }
 export function identicalFacts(fileLabel: string, round: number, seen: string): string {
@@ -4730,7 +4735,7 @@ export function contextFallbackNote(reason: string): string {
 
 /** The facts of the transport pause a context call is given (S12). */
 export function transportFacts(agent: Agent, what: string, attempts: number, fault: string): string {
-  return `${agentName(agent)} could not be reached for ${what} after ${attempts} attempts; the last error was: ${fault}. Interloq waited between the attempts, each time twice as long as before. Retry again makes another full set of attempts; Stop the run ends the run and keeps its records.`;
+  return `${roleAndAgent(agent)} could not be reached for ${what} after ${attempts} attempts; the last error was: ${fault}. Interloq waited between the attempts, each time twice as long as before. Retry again makes another full set of attempts; Stop the run ends the run and keeps its records.`;
 }
 
 /** The facts of a relayed question without the shape that a context call is given (S14, Q2): the plan being carried out. */
@@ -4744,8 +4749,14 @@ export function relayedFacts(root: RunRoot, plan: string | null): string {
  */
 export const reviewConvergedMarkdown = (heading: string, round: number, fileLabel: string, noun: "check" | "review" = "review"): string =>
   noun === "review"
-    ? `## ${heading}, round ${round}\n\n### Codex\n\nNo counted issue. The review of ${fileLabel} has converged.\n\n`
-    : `## ${heading}, round ${round}\n\n### Codex\n\nNo counted point. The check of ${fileLabel} found nothing more to correct.\n\n`;
+    ? `## ${heading}, round ${round}\n\n### ${REVIEWER_NAME}\n\nNo counted issue. The review of ${fileLabel} has converged.\n\n`
+    : `## ${heading}, round ${round}\n\n### ${REVIEWER_NAME}\n\nNo counted point. The check of ${fileLabel} found nothing more to correct.\n\n`;
+/**
+ * Issue #280: the agreement block as written before the round headings named the reviewer, "### Codex", so an earlier
+ * run recorded then still gives its plan (behavior 12, issue #180).
+ */
+export const legacyReviewConvergedMarkdown = (heading: string, round: number, fileLabel: string, noun: "check" | "review" = "review"): string =>
+  reviewConvergedMarkdown(heading, round, fileLabel, noun).replace(`### ${REVIEWER_NAME}\n`, "### Codex\n");
 /** The plan subject's reviewed file as its loop names it (`fileLabel`), shared with src/earlierPlan.ts (issue #180). */
 export const PLAN_FILE_LABEL = "plan.json";
 
@@ -4782,7 +4793,7 @@ export const parkedMergeConflictLine = (earlier: RunRoot, branch: string, messag
   `The earlier implementation run in ${RECORDS_DIR}/${earlier} left its work on the branch ${branch}, but merging that branch into the working branch conflicted (${message}). Interloq abandoned the merge, so that work is not in the project, and every step of the plan is to be implemented again; the branch is left in place.`;
 /** Said and written where the run took an earlier run's plan (issue #180). */
 export const earlierPlanTakenLine = (earlier: RunRoot): string =>
-  `This run starts from the plan of the earlier implementation run in ${RECORDS_DIR}/${earlier}, whose plan review ended with Codex raising no further issue. Claude Code revises it for the project and the requirements as they are now, and Codex reviews the revision.`;
+  `This run starts from the plan of the earlier implementation run in ${RECORDS_DIR}/${earlier}, whose plan review ended with ${REVIEWER} raising no further issue. ${IMPLEMENTER_AT_START} revises it for the project and the requirements as they are now, and ${REVIEWER} reviews the revision.`;
 /** Said and written where the earlier run's record of the project at its start is gone (issue #180, F1). */
 export const earlierPlanSetAsideLine = (earlier: RunRoot): string =>
   `The plan of the earlier implementation run in ${RECORDS_DIR}/${earlier} is set aside: that run's record of the project at its start is gone, so this run plans the item from nothing, and the earlier run's changes count as already there when this run began.`;
@@ -5144,11 +5155,11 @@ Task: ${task}`;
 }
 
 /** Said and written when Claude Code gives its verdict (issue #186): where, and that Codex reviews it. */
-export const verdictGivenLine = (label: string): string => `${label}: Claude Code declares that the item is not refined: its requirements leave open what the work should achieve. Codex reviews the verdict.`;
+export const verdictGivenLine = (label: string): string => `${label}: ${IMPLEMENTER_AT_START} declares that the item is not refined: its requirements leave open what the work should achieve. ${REVIEWER_AT_START} reviews the verdict.`;
 /** Said and written when Codex raised nothing against verdict n. */
-export const verdictStandsLine = (n: number): string => `Verdict ${n} stands: Codex found that nothing available settles what it names.`;
+export const verdictStandsLine = (n: number): string => `Verdict ${n} stands: ${REVIEWER} found that nothing available settles what it names.`;
 /** Said and written when Claude Code withdrew verdict n after Codex's review. */
-export const verdictWithdrawnLine = (n: number): string => `Verdict ${n} is withdrawn: Codex showed that the sources settle what it named, and Claude Code accepted it. The run goes on with a plan.`;
+export const verdictWithdrawnLine = (n: number): string => `Verdict ${n} is withdrawn: ${REVIEWER} showed that the sources settle what it named, and ${IMPLEMENTER} accepted it. The run goes on with a plan.`;
 /** Said and written when the item was sent back (issue #186): unrefined, with its comment, `count` times in all. */
 /** The fixed part of sentBackLine after the item, which src/earlierPlan.ts recognizes in an earlier run's conversation.md (issue #185). */
 export const SENT_BACK_PHRASE = "is sent back to refinement: Interloq labeled it unrefined and added a comment saying what its requirements left out.";
@@ -5163,7 +5174,7 @@ export const sentBackCountText = (n: number): string => `Sent back ${n === 1 ? "
 /** Why a verdict reply is refused (issue #186), one line each. */
 export const VERDICT_PROBLEMS = { blankMissing: "the field 'missing' is blank", questionsAsked: "questions_for_user is not empty" } as const;
 export type VerdictProblem = keyof typeof VERDICT_PROBLEMS;
-export const verdictInvalidText = (problem: VerdictProblem): string => `Claude Code's verdict that the item is not refined cannot be accepted: ${VERDICT_PROBLEMS[problem]}`;
+export const verdictInvalidText = (problem: VerdictProblem): string => `The verdict of ${IMPLEMENTER} that the item is not refined cannot be accepted: ${VERDICT_PROBLEMS[problem]}`;
 /** The validation repair turn of a verdict (issue #186). */
 export const verdictRepairPrompt = (problem: VerdictProblem): string =>
   validationRepairPrompt([VERDICT_PROBLEMS[problem]], [problem === "blankMissing" ? "State in 'missing' each thing the requirements leave out, why the sources do not settle it, and what a refinement would have to ask." : "Return an empty questions_for_user array: a point the developer must settle is what the verdict states."]);
@@ -5171,8 +5182,8 @@ export const verdictRepairPrompt = (problem: VerdictProblem): string =>
 /** Issue #186: the halt of a verdict that stood and did not send the item back. */
 export const notRefinedStoppedText = (item: string | null, reason: "refinementAskedNothing" | "noTracker", missing: string): string =>
   reason === "noTracker"
-    ? `Claude Code declared the task not refined and Codex's review let the verdict stand, but the run has no item in a tracker to send back. What its requirements leave out: ${missing}`
-    : `item ${item} was declared not refined, and Codex's review let the verdict stand, but it was not sent back: the refinement that last refined it asked the developer no question, so refining it again with nobody asked could repeat the same requirements. Its work is parked and it stays implementing, with a comment saying what was missing`;
+    ? `${IMPLEMENTER_AT_START} declared the task not refined and the review of ${REVIEWER} let the verdict stand, but the run has no item in a tracker to send back. What its requirements leave out: ${missing}`
+    : `item ${item} was declared not refined, and the review of ${REVIEWER} let the verdict stand, but it was not sent back: the refinement that last refined it asked the developer no question, so refining it again with nobody asked could repeat the same requirements. Its work is parked and it stays implementing, with a comment saying what was missing`;
 /**
  * Issue #185 (G-R1-3): a review loop's round limit (`rounds`) or limit of cycles without a correction (`idle`) extended
  * by `added` cycles: `first` where its question went unanswered, otherwise a later limit extended without a question.
@@ -5208,7 +5219,7 @@ export const trackerBesideRetryLine = (tracker: string, what: string, attempts: 
   `${what} on ${tracker} failed after ${attempts} attempts; Interloq repeats it in ${durationText(seconds * 1000)}, and the question about it waits for your answer beside the repeats.`;
 /** Issue #243: the transport retries used up with no network code: Interloq keeps trying, the question open beside the call. */
 export const transportBesideLine = (agent: Agent, what: string, tries: number, seconds: number): string =>
-  `${AGENT_DISPLAY[agent].name} could not be reached for ${what} after its retries; Interloq tries again in ${durationText(seconds * 1000)} (try ${tries}), and the question about it waits for your answer beside the call.`;
+  `${roleAndAgent(agent)} could not be reached for ${what} after its retries; Interloq tries again in ${durationText(seconds * 1000)} (try ${tries}), and the question about it waits for your answer beside the call.`;
 /** Issue #243: an answer to a disagreement given after its review ended, recorded where the run can still change the work. */
 export const disputeAnsweredLine = (heading: string, text: string): string =>
   `${heading}: your answer "${text}" to a disagreement put to you there is recorded in user-decisions.md, and the run follows it from here.`;
@@ -5217,7 +5228,7 @@ export const disputesRevisionLine = (heading: string): string =>
   `${heading}: you answered disagreements after their review ended, so the plan is revised and reviewed again before the run finishes.`;
 /** Issue #243: a disagreement the developer did not answer before the run ended, withdrawn, with both positions. */
 export const disputeSettledWithoutYouLine = (heading: string, reviewer: string, planner: string): string =>
-  `${heading}: a disagreement put to you was not answered before the run ended; it is settled without you, Claude Code's position standing. Codex's position: ${reviewer} Claude Code's position: ${planner}`;
+  `${heading}: a disagreement put to you was not answered before the run ended; it is settled without you, the position of ${IMPLEMENTER} standing. The position of ${REVIEWER}: ${reviewer} The position of ${IMPLEMENTER}: ${planner}`;
 /** Issue #243: the note with an answer whose disagreement the item's send-back left with nothing to change. */
 export const DISPUTE_SENT_BACK_NOTE = "(not applied: the item was sent back to refinement, so nothing remained for the answer to change)";
 /** Issue #243: a disagreement inside decision k's review withdrawn when the asking of the question it served ended. */
@@ -5235,7 +5246,7 @@ export const IDENTICAL_CONTENT_HEADING = "Returned to an earlier version:";
 export const DISPUTE_PUT_TO_YOU_HEADING = "Put to you beside the review:";
 /** Issue #243: a disputed point put to the developer beside the review; Claude Code's position stands meanwhile. */
 export const disputeBesideLine = (origin: PauseOrigin, heading: string): string =>
-  `${heading}: ${pauseSubject(origin)}. The question waits for your answer beside the review, which goes on meanwhile with Claude Code's position standing; an answer for Codex's position is carried out at the next point where the run can still change the work.`;
+  `${heading}: ${pauseSubject(origin)}. The question waits for your answer beside the review, which goes on meanwhile with the position of ${IMPLEMENTER} standing; an answer for the position of ${REVIEWER} is carried out at the next point where the run can still change the work.`;
 /** Issue #185 (G-R1-1): the tracker's repeats used up after an abandonment, where nothing is asked. */
 export const trackerRepeatsExhaustedLine = (tracker: string, what: string, attempts: number, fault: string): string =>
   `Interloq made its last repeat of ${what} on ${tracker} (${attempts} attempts; last failure: ${fault}) and asked nothing, because the run was abandoned for want of an answer.`;
@@ -5285,7 +5296,7 @@ export const LIVE_OUTPUT_EMPTY = "Nothing has printed since this tab connected."
 /** The prefix of the suite's lines. */
 export const SUITE_OUTPUT_NAME = "suite";
 /** The prefix of Codex's reasoning summaries. */
-export const CODEX_REASONING_NAME = "Codex reasoning";
+export const CODEX_REASONING_NAME = `${roleAndAgent("codex")} reasoning`;
 /** Issue #221: a running process's icon's accessible name, with its time where known. */
 export const outputRunningName = (name: string, seconds: number | null): string => `${name}: running${seconds === null ? "" : ` for ${durationText(seconds * 1000)}`}`;
 /** Issue #221: the short text the panel shows after an ended process's icon; its accessible name is `outputEndedLine`. */
@@ -5299,8 +5310,10 @@ export const panelHeightText = (lines: number): string => `${lines} lines`;
 // Issue #204: the run's two vertical separators, the rail's width and the split between the two panels.
 export const RAIL_WIDTH_LABEL = "Width of the progress column";
 export const railWidthText = (rem: number): string => `${rem} rem wide`;
-export const PANEL_SPLIT_LABEL = "Width of “You and Interloq” beside “Claude and Codex”";
-export const panelSplitText = (left: number): string => `You and Interloq ${left} %, Claude and Codex ${100 - left} %`;
+/** Issue #280: the right panel's title names the roles, not the agents that hold them. */
+export const ROLES_PANEL_TITLE = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
+export const PANEL_SPLIT_LABEL = `Width of “You and Interloq” beside “${ROLES_PANEL_TITLE}”`;
+export const panelSplitText = (left: number): string => `You and Interloq ${left} %, ${ROLES_PANEL_TITLE} ${100 - left} %`;
 /** The line the panel adds when a process ends: its name and how it ended, where known. */
 export const outputEndedLine = (name: string, status: ProcessStatus): string => {
   switch (status._tag) {
@@ -5327,7 +5340,7 @@ export const outputEndedLine = (name: string, status: ProcessStatus): string => 
 /** The heading of a prepared question's comment on the item, which a person reading the issue sees. */
 export const preparedQuestionHeading = (n: number, count: number): string => `**Interloq prepared question ${n} of ${count} for this item.**`;
 /** What a prepared question's comment says will become of it. */
-export const PREPARED_QUESTION_NOTE = "Interloq asks this question, as Codex reviewed it, at once when Refine is pressed on this item.";
+export const PREPARED_QUESTION_NOTE = `Interloq asks this question, as ${REVIEWER} reviewed it, at once when Refine is pressed on this item.`;
 /** The heading of a prepared question's explanations of its terms in its comment. */
 export const PREPARED_TERMS_HEADING = "Terms:";
 /** The preparation's own comment when the questions were prepared (requirements Q1 and G-R1-2: a count of 0 is a preparation that needed no question). */
@@ -5361,7 +5374,7 @@ export const PREPARATION_STOPPED = "**Preparation stopped.**";
 /** A refinement run that uses a current preparation (issue #131): which one, by its comment key, its records directory's name. */
 export const preparationUsedLine = (key: string): string => `This item's questions were prepared and reviewed in advance (${key}); the first one is asked at once.`;
 /** In place of the terms choice line (requirements Q5): for a prepared item the Refinement tab's choice of terms has no effect. */
-export const PREPARED_TERMS_CHOICE_LINE = "The questions and the explanations of their terms come from the preparation, which Codex reviewed; the Refinement tab's choice of terms has no effect for this item.";
+export const PREPARED_TERMS_CHOICE_LINE = "The questions and the explanations of their terms come from the preparation, which ${REVIEWER} reviewed; the Refinement tab's choice of terms has no effect for this item.";
 /** A deletion of the preparation's comments after the item was refined that failed for good; the run does not halt. */
 export const preparationCleanupFailedLine = (item: string, cause: string): string => `The prepared questions' comments on item ${item} could not all be deleted: ${cause}. They are not used again, since the item's refinement record follows them.`;
 /** Why an item whose preparation could not be recorded on it is set aside, as its mark says it (issue #131). */
@@ -5558,7 +5571,7 @@ export function keepCorrectionsApplyRule(root: RunRoot, logFile: string): string
 }
 /** The halt's text where a response was refused twice for dropping an accepted correction (issue #232). */
 export const correctionDroppedText = (problems: readonly KeptCorrectionProblem[]): string =>
-  `Claude Code's response was refused twice for its accepted corrections: ${problems.map(keptCorrectionProblemText).join("; ")}.`;
+  `The response of ${IMPLEMENTER} was refused twice for its accepted corrections: ${problems.map(keptCorrectionProblemText).join("; ")}.`;
 /** Issue #286: the closest text of the returned file to a missing passage, as the repair prompt names it. */
 export function closestTextClause(closest: ClosestText): string {
   if (closest.kind === "none") return "no text of the file resembles it";
@@ -5791,17 +5804,17 @@ export function requirementsFindingLine(finding: ClarificationFinding | WrittenF
   }
 }
 export const passageMissingText = (problems: readonly IssueTextProblem[]): string =>
-  `Claude Code's issue brought up to date was refused twice: ${problems.map(issueTextProblemText).join("; ")}.`;
+  `The issue as ${IMPLEMENTER} brought it up to date was refused twice: ${problems.map(issueTextProblemText).join("; ")}.`;
 /** The validation repair turn of the phase, built from the failure. */
 export const passageRepairPrompt = (problems: readonly IssueTextProblem[]): string =>
   validationRepairPrompt(problems.map(issueTextProblemText), [PASSAGE_RULE, `Every passage of protected in ${ISSUE_FILE} must stand verbatim in your title or text.`]);
 
 /** Issue #216: the phase's lines, said on the page and written to conversation.md. */
-export const updateBeganLine = (item: string): string => `${UPDATE_PHASE}: Codex checks item ${item}'s title and text against the project as it is now, before any question is asked.`;
+export const updateBeganLine = (item: string): string => `${UPDATE_PHASE}: ${REVIEWER_AT_START} checks item ${item}'s title and text against the project as it is now, before any question is asked.`;
 export const citedUnreadableLine = (id: string, reason: string): string => `${UPDATE_PHASE}: the cited issue ${id} could not be read (${reason}); the check goes on without it.`;
 export const UPDATE_UNCHANGED_LINE = `${UPDATE_PHASE}: the issue's title and text are up to date; nothing is written to the item.`;
-export const updateAmendedLine = (added: number, removed: number): string => `${UPDATE_PHASE}: Codex and Claude Code agreed on corrections to the issue (${added} ${added === 1 ? "line" : "lines"} added, ${removed} removed).`;
-export const updateObsoleteLine = (reason: string): string => `${UPDATE_PHASE}: Codex and Claude Code agreed that the whole issue is already built or replaced: ${reason}`;
+export const updateAmendedLine = (added: number, removed: number): string => `${UPDATE_PHASE}: ${REVIEWER_AT_START} and ${IMPLEMENTER} agreed on corrections to the issue (${added} ${added === 1 ? "line" : "lines"} added, ${removed} removed).`;
+export const updateObsoleteLine = (reason: string): string => `${UPDATE_PHASE}: ${REVIEWER_AT_START} and ${IMPLEMENTER} agreed that the whole issue is already built or replaced: ${reason}`;
 export const UPDATE_NOT_AGREED_LINE = `${UPDATE_PHASE}: the check ended without agreement, so nothing is written to the item and the questions are asked of the issue as filed.`;
 /** Issue #216: the line after Interloq wrote the corrected title and text to the item. */
 export const issueUpdatedLine = (item: string): string => `${UPDATE_PHASE}: Interloq wrote the corrected title and text to item ${item}; its section "${OPENING_LINE}" and its labels are unchanged.`;
@@ -5856,7 +5869,7 @@ export const freshExecutionPrompt = (executePrompt: string, continuation: string
   [FRESH_SESSION_SENTENCE, headed("The execution phase's instructions:", executePrompt), headed(REQUEST_NOW_HEADING, continuation)].join("\n\n");
 /** The line said and written when a request is made again in a new session. */
 export const sessionReplacedLine = (session: string, message: string): string =>
-  `Claude Code refused a request because its session ${session} was too long (${message.trim()}); the request is made again in a new session, which this phase's later requests continue.`;
+  `${roleAndAgent("claude")} refused a request because its session ${session} was too long (${message.trim()}); the request is made again in a new session, which this phase's later requests continue.`;
 /** The line said and written when a code review's response is made once more naming the change by its path (decision Q1). */
 export const changeByPathLine = (phase: number, round: number, path: string, message: string): string =>
-  `Code review ${phase}, cycle ${round}: the response's prompt was too long even for a new session (${message.trim()}); it is made once more in a new session that names the change by its path, ${path}, which Claude Code may read and not change.`;
+  `Code review ${phase}, cycle ${round}: the response's prompt was too long even for a new session (${message.trim()}); it is made once more in a new session that names the change by its path, ${path}, which ${IMPLEMENTER} may read and not change.`;

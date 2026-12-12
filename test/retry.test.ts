@@ -105,7 +105,7 @@ test("faults beyond the retries, then Stop: AgentUnreachable with the agent, the
   const error = errorOf(await exitOf(withTransportRetry("codex", "review", "the review", attempt, Effect.void), layer));
   assert.equal(error._tag, "AgentUnreachable");
   assert.deepEqual(calls, [1, 2, 3]);
-  assert.match(describe(error as never), /Codex could not be reached after 3 attempts: stream disconnected before completion\. The records are preserved\./);
+  assert.match(describe(error as never), /Reviewer \(Codex\) could not be reached after 3 attempts: stream disconnected before completion\. The records are preserved\./);
   assert.match(haltMessage(error) ?? "", /^HALTED: /);
   assert.match(conversation(), /\*\*User decision:\*\* stop/);
 });
@@ -252,8 +252,8 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
 
 test("the wait lines name the limit and the instant it lifts in UTC, and the time waited", () => {
   const until = Date.UTC(2026, 8, 30, 8, 11);
-  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null), "Claude Code: five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
-  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Claude Code: the usage limit has lifted after 2:31:00; continuing");
+  assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null), "Implementer (Claude Code): five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
+  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
   assert.equal(prompts.limitName("seven_day"), "weekly limit");
   assert.equal(prompts.limitName(null), "usage limit");
   assert.equal(prompts.limitName("something_new"), "usage limit");
@@ -670,13 +670,13 @@ for (const kind of ["ask", "fail", "background"] as const) {
 import { CODEX_RATE_LIMIT_TYPE } from "../src/limitReset.ts";
 test("texts: Codex's rate limit is named as such, and Claude's texts are unchanged", () => {
   assert.equal(prompts.limitName(CODEX_RATE_LIMIT_TYPE), "rate limit (429 Too Many Requests)");
-  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }, START, "M"), /^Codex: rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
-  assert.equal(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE), "Codex: trying again after the wait for the rate limit (429 Too Many Requests)");
+  assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }, START, "M"), /^Reviewer \(Codex\): rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
+  assert.equal(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE), "Reviewer (Codex): trying again after the wait for the rate limit (429 Too Many Requests)");
   assert.match(prompts.waitEndedLine({ kind: "usageLimit", agent: "codex", limitType: CODEX_RATE_LIMIT_TYPE }), /rate limit \(429 Too Many Requests\)/);
-  assert.equal(prompts.limitRefusalLine("codex", "M"), "Codex refused the request: M");
+  assert.equal(prompts.limitRefusalLine("codex", "M"), "Reviewer (Codex) refused the request: M");
   for (const limitType of [null, "five_hour", "seven_day", "overage", "unheard_of"]) {
-    assert.equal(prompts.usageLimitTryingAgainLine("claude", limitType), "Claude Code: trying again after the wait for the usage limit");
-    assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType }), "You ended the wait for Claude Code's usage limit; Interloq is trying the request again now");
+    assert.equal(prompts.usageLimitTryingAgainLine("claude", limitType), "Implementer (Claude Code): trying again after the wait for the usage limit");
+    assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType }), "You ended the wait for the usage limit of the implementer (Claude Code); Interloq is trying the request again now");
   }
 });
 

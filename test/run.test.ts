@@ -78,7 +78,7 @@ test("a pause shows the log entries without file_change, while issue-log.json ke
   await runTask(layer);
   // S11: the pause shows the point's history as prose; the measurement is not in it.
   const details = presentedQuestions(probe.ui).map((q) => blocksMarkdown(q.attached?.blocks ?? [])).join("\n");
-  assert.match(details, /Claude Code rejected it: rationale B/, "the pause showed no log entry");
+  assert.match(details, /the implementer rejected it: rationale B/, "the pause showed no log entry");
   assert.equal([...probe.ui.said, details].some((line) => line.includes(S.FILE_CHANGE_FIELD) || /lines? added/.test(line)), false, "the user was shown file_change");
   assert.ok((await probe.loadLog()).some((e) => S.FILE_CHANGE_FIELD in e), "issue-log.json lacks file_change");
 });
@@ -241,7 +241,7 @@ test("a missing disposition, after its repair turn, stops with RoundInvalid nami
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["A", "accepted"]]), plan: "v2" }, { output: respond([["A", "accepted"]]), plan: "v2" }],
     reviews: [{ issues: [issue("A"), issue("B")] }],
   });
-  await runFails(layer, "RoundInvalid", /Claude Code returned no disposition for: B/);
+  await runFails(layer, "RoundInvalid", /The implementer returned no disposition for: B/);
 });
 
 // Issue #6 (F1): a plan write without a plan is a schema mismatch, with its repair turn, not a missing file.
@@ -256,7 +256,7 @@ test("Codex changing the reviewed file stops with ReviewedFileChanged", async ()
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [issue("A")], plan: "changed by the reviewer" }],
   });
-  await runFails(layer, "ReviewedFileChanged", /plan\.json changed during a Codex review/);
+  await runFails(layer, "ReviewedFileChanged", /plan\.json changed during a review/);
 });
 
 // Finding 14 of docs/functional-design-review.md: after an idle-round decision appended a second hash for one
@@ -342,7 +342,7 @@ test("at the round limit, an integer beyond the safe range is an invalid answer 
     config: { maxRounds: 1 },
   });
   assert.equal(await runTask(three.layer), 1);
-  assert.ok(three.probe.ui.said.some((line) => /^\nPlanning phase 1, cycle 2: Codex review \.\.\.$/.test(line)), three.probe.ui.said.join("\n"));
+  assert.ok(three.probe.ui.said.some((line) => /^\nPlanning phase 1, cycle 2: the reviewer review \.\.\.$/.test(line)), three.probe.ui.said.join("\n"));
 });
 
 // Finding 16 / decision Q6: checkpoint.json names the last committed transition (no resume).
@@ -371,7 +371,7 @@ test("the checkpoint names the last committed transition: the execution phase af
 });
 
 // The Codex model is the configured one; the SDK does not report which model answered.
-test("the run announces the Codex model it was configured with, or the login's default", async () => {
+test("the run announces the Codex model it was configured with, or the login's default (model line)", async () => {
   const configured = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [] }],
@@ -381,11 +381,11 @@ test("the run announces the Codex model it was configured with, or the login's d
   await runTask(configured.layer);
   const models = (ui: { notified: readonly { _tag: string }[] }) => ui.notified.filter((e) => e._tag === "ModelNamed");
   assert.deepEqual(models(configured.probe.ui), [{ _tag: "ModelNamed", model: { agent: "codex", name: "gpt-test" } }]);
-  assert.ok(!configured.probe.ui.said.some((l) => l.startsWith("Codex model:")), configured.probe.ui.said.slice(0, 3).join(" | "));
+  assert.ok(!configured.probe.ui.said.some((l) => l.startsWith(prompts.modelLine({ agent: "codex", name: null }).split(",")[0])), configured.probe.ui.said.slice(0, 3).join(" | "));
   const byDefault = testLayer(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] });
   await runTask(byDefault.layer);
   assert.deepEqual(models(byDefault.probe.ui), [{ _tag: "ModelNamed", model: { agent: "codex", name: null } }]);
-  assert.ok(!byDefault.probe.ui.said.some((l) => l.startsWith("Codex model:")));
+  assert.ok(!byDefault.probe.ui.said.some((l) => l.startsWith(prompts.modelLine({ agent: "codex", name: null }).split(",")[0])));
 });
 
 // Issue #27 (requirements G-R1-1): a planning phase revises the plan exactly where it starts from an existing plan, an
@@ -460,7 +460,7 @@ test("a plan that breaks the id rule gets one validation repair turn, and a seco
 
 test("Codex changing plan.json during its turn stops with ReviewedFileChanged naming plan.json", async () => {
   const { layer } = testLayer(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], plan: "changed by Codex" }] });
-  await runFails(layer, "ReviewedFileChanged", /plan\.json changed during a Codex review/);
+  await runFails(layer, "ReviewedFileChanged", /plan\.json changed during a review/);
 });
 
 // Issue #6 (Q2, Q5, G-R1-2): the steps reported during execution, and a started step that the call leaves unfinished.
@@ -632,7 +632,7 @@ test("an execution that ends in AgentUnreachable halts the run, and a started st
     reviews: [{ issues: [] }],
     execScripts: [{ reports: [["S1", "started"]], unreachable: true }],
   });
-  await runFails(layer, "AgentUnreachable", /Claude Code could not be reached after 4 attempts: read ECONNRESET\. The records are preserved\./);
+  await runFails(layer, "AgentUnreachable", /Implementer \(Claude Code\) could not be reached after 4 attempts: read ECONNRESET\. The records are preserved\./);
   const plan = JSON.parse(fs.readFileSync(path.join(probe.dir, "plan.json"), "utf8")).plan;
   assert.equal(plan.stages[0].steps[0].status, "unfinished");
 });

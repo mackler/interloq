@@ -241,7 +241,7 @@ test("W9-R1-1: a dispute withdrawn unanswered at the run's end is recorded even 
   assert.match(read(probe.dir, "user-decisions.md"), /issue A, raised again/);
   const settledLines = conversation.match(/was not answered before the run ended; it is settled without you/g) ?? [];
   assert.equal(settledLines.length, 1, conversation);
-  assert.match(conversation, /was not answered before the run ended[^\n]*Claude Code's position: rationale B/, "the line names B's positions");
+  assert.match(conversation, /was not answered before the run ended[^\n]*The position of the implementer: rationale B/, "the line names B's positions");
   const item = (await Effect.runPromise(probe.tracker!.items)).find((i) => i.id === scriptedItem.id);
   assert.equal(item?.state, "implemented");
 });

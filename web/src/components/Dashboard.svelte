@@ -15,7 +15,7 @@
   // showing only its latest version; in the compact form, the same heading with a decision's draft analysis, only while
   // that decision is being prepared. Its open state is the run's shared state, as the answers' heading is.
   import { render } from "../markdown.ts";
-  import { allAnswersHeading, documentLabel, DASHBOARD_CLAUDE_LABEL, DASHBOARD_COMPACT_NAME, itemHeadline, LAST_ANSWER_LABEL, runningNoteLead, YOU_LABEL } from "../../../src/prompts.ts";
+  import { allAnswersHeading, documentLabel, DASHBOARD_IMPLEMENTER_LABEL, DASHBOARD_COMPACT_NAME, itemHeadline, LAST_ANSWER_LABEL, runningNoteLead, YOU_LABEL } from "../../../src/prompts.ts";
   import { type AnsweredEntry, lastAnswer, type RunView, shownDraft, shownLimitWait } from "../state.ts";
   import ReviewedDocument from "./ReviewedDocument.svelte";
   import type { SubjectId } from "../../../src/artifacts.ts";
@@ -123,7 +123,7 @@
       {#if d.clarificationHelp !== null}<p class="help m3-font-body-small" data-clarification-help>{d.clarificationHelp}</p>{/if}
       {#if d.claude !== null}
         <article class="surface claude" data-claude>
-          <header class="m3-font-label-medium">{DASHBOARD_CLAUDE_LABEL}{#if d.claude.heading !== null} · {d.claude.heading}{/if}</header>
+          <header class="m3-font-label-medium">{DASHBOARD_IMPLEMENTER_LABEL}{#if d.claude.heading !== null} · {d.claude.heading}{/if}</header>
           <div class="markdown m3-font-body-medium">{@html render(d.claude.body)}</div>
           {#if d.claude.running.length > 0}
             <div class="running m3-font-body-small" data-claude-running>

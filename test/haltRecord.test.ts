@@ -81,8 +81,8 @@ const samples: { readonly [K in RunError["_tag"]]: Extract<RunError, { _tag: K }
   InvestigationInvalid: new InvestigationInvalid({ changedIds: ["B"], other: [] }),
   QuestionListInvalid: new QuestionListInvalid({ duplicateIds: ["Q1"], emptyIds: 0, cycle: [] }),
   RoundLimitStop: new RoundLimitStop({ heading: "Planning phase 1" }),
-  ClaudeCallFailed: new ClaudeCallFailed({ message: "authentication failed" }),
-  ClaudeSessionTooLong: new ClaudeSessionTooLong({ message: "Prompt is too long" }),
+  ClaudeCallFailed: new ClaudeCallFailed({ message: "authentication failed", agent: "claude" }),
+  ClaudeSessionTooLong: new ClaudeSessionTooLong({ message: "Prompt is too long", agent: "claude" }),
   CheckCommandInvalid: new CheckCommandInvalid({ problems: [{ _tag: "MissingScript", command: "npm run x", script: "x" }] }),
   CodexCallFailed: new CodexCallFailed({ message: "turn failed" }),
   AgentReplyInvalid: new AgentReplyInvalid({ agent: "Codex", issue: "schema mismatch", files: ["invalid-replies/a.json"] }),
@@ -115,7 +115,7 @@ const samples: { readonly [K in RunError["_tag"]]: Extract<RunError, { _tag: K }
   SendBackUnanswered: new SendBackUnanswered({ item: "185", step: "label", park: { _tag: "Parked", branch: "interloq/halted/185/r", commit: "abc" }, where: "Your answer:", seconds: 120, question: null }),
 };
 
-test("over the whole union, the page's halt text and the record are derived from the one describe", () => {
+test("over the whole union, the page's halt text and the record are derived from the one describe (describe seam)", () => {
   for (const sample of Object.values(samples)) {
     const text = describe(sample);
     assert.equal(haltMessage(sample), `HALTED: ${text}`, sample._tag);

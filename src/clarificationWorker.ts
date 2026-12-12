@@ -7,6 +7,7 @@
 // takes its queue, so an answer given before or during it waits in the queue and goes in the next request (work review 1
 // of issue #184, W1-R1-1); the queue's items admit no opening that a batch could swallow.
 
+import { ROLE_DISPLAY } from "./agents.ts";
 import { Deferred, Effect, Latch, Queue, Ref } from "effect";
 import { type FirstClarificationState, progressOf, withFollowUps } from "./firstClarificationState.ts";
 import type { RunError } from "./errors.ts";
@@ -86,7 +87,7 @@ export const makeClarificationWorker = (setup: WorkerSetup): Effect.Effect<Clari
           yield* ui.notify({ _tag: "ClarificationTurn", heading: setup.heading, message: reply.message, summary: reply.kind === "summary_proposed" ? reply.summary : null, ...count });
           if (reply.message.trim() !== "") {
             yield* ui.say(clarificationSays(text)[0]);
-            yield* store.converse(`**Claude Code:** ${reply.message}\n\n`);
+            yield* store.converse(`**${ROLE_DISPLAY.implementer.name}:** ${reply.message}\n\n`);
           }
         }
         if (reply.kind === "acknowledged" && reply.followUps.length > 0) yield* ui.notify({ _tag: "ClarificationCounted", ...count });

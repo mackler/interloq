@@ -89,7 +89,7 @@ test("(c) a new thread's first turn that fails with the resume text halts: it re
   });
   assert.equal(await runProgram(wiring, probe.project), 1);
   const text = conversation(probe.dir);
-  assert.ok(text.includes("Codex review failed:"), "conversation.md lacks the halt's record");
+  assert.ok(text.includes("the review of the reviewer (Codex) failed:"), "conversation.md lacks the halt's record");
   assert.equal(resumeLines(text), 1);
 });
 
@@ -138,7 +138,7 @@ test("(f) the replaced thread's inputs are not counted: the next round continues
   });
   assert.equal(await runProgram(wiring, probe.project), 0);
   assert.deepEqual(probe.reviewer.callPhases, [1, 1, 2, 2, 3]);
-  const restart = threadRestartLine(subjectHeading({ plan: 1 }), 2, 900_000, 500_000);
+  const restart = threadRestartLine(subjectHeading({ plan: 1 }), 2, 900_000, 500_000, "codex");
   assert.ok(!conversation(probe.dir).includes(restart));
   assert.ok(!probe.ui.said.includes(restart));
 });
@@ -190,7 +190,7 @@ test("(h) a fault and a refused resume on every replacement spend one transport 
   });
   assert.equal(await runProgram(wiring, probe.project), 1);
   assert.ok(probe.ui.notified.some(isTransportQuestion), "no transport question was presented");
-  assert.match(conversation(probe.dir), /Codex could not be reached/);
+  assert.match(conversation(probe.dir), /Reviewer \(Codex\) could not be reached/);
 });
 
 test("(i) a replacement that succeeds after a fault reports the recovery, so the page's retry state is cleared before the phase ends", async () => {

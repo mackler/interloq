@@ -10,12 +10,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import type { CanUseTool, HookCallback, HookInput, HookJSONOutput, Options, PermissionResult, PreToolUseHookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Clock, Effect, Exit, Fiber, Layer } from "effect";
-import { claudeEnv, makeClaudePlanner, makeClaudePlannerWith, toSdkAnswers } from "../src/claude.ts";
+import { callFailure, claudeEnv, makeClaudePlanner, makeClaudePlannerWith, toSdkAnswers } from "../src/claude.ts";
 import { FileSystemError, type RunError } from "../src/errors.ts";
 import type { NamedEnd } from "../src/claudeEvents.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { agentJsonSchema } from "../src/jsonSchema.ts";
 import * as prompts from "../src/prompts.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import * as S from "../src/schema.ts";
 import { Decider, type DeciderShape, Planner, type PlannerShape, RunConfig, RunKind, Sdk, Store, type StoreShape, Ui } from "../src/services.ts";
 import { runRootOf } from "../src/artifacts.ts";
@@ -168,7 +169,7 @@ test("the model reported by Claude Code's init message is said once per change",
     { _tag: "ModelNamed", model: { agent: "claude", name: "claude-test-1" } },
     { _tag: "ModelNamed", model: { agent: "claude", name: "claude-test-2" } },
   ]);
-  assert.ok(!fake.ui.said.some((line) => line.startsWith("Claude Code model: ")));
+  assert.ok(!fake.ui.said.some((line) => line.startsWith(prompts.modelLine({ agent: "claude", name: "x" }).split(",")[0])));
 });
 
 test("the session id of the first call is resumed by the next call", async () => {
@@ -245,7 +246,7 @@ test("execution AskUserQuestion is a stop: needs_input with the answer, even wit
   assert.equal(outcome.question, "A or B?");
   assert.equal(outcome.userInput, "A or B? -> A");
   assert.equal(fake.sdk.calls[0].options.permissionMode, "auto");
-  assert.ok(fake.ui.said.includes("\nClaude Code has stopped implementation with a question."), fake.ui.said.join("\n"));
+  assert.ok(fake.ui.said.includes("\nThe implementer has stopped implementation with a question."), fake.ui.said.join("\n"));
 });
 
 test("after a stop, the hook denies tools but permits the final structured output", async () => {
@@ -450,7 +451,7 @@ test("only a whole in-range number chooses an option; anything else is the answe
 
 // Step 2.5 of the plan: answers are collected by question index; two questions with the same text are
 // answered separately, the later one wins in the SDK object, and the record says so once.
-test("two questions with identical text are answered separately; the later answer reaches the SDK, with one note in the record", async () => {
+test("two questions with identical text are answered separately; the later answer reaches the SDK, with one note in the record (duplicate question role)", async () => {
   const questions = [{ question: "Same?", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] }, { question: "Same?", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] }];
   let relayed: Record<string, string> = {};
   const script: Script = (call) => (async function* () {
@@ -465,6 +466,9 @@ test("two questions with identical text are answered separately; the later answe
   const conversation = fs.readFileSync(path.join(fake.dir, "conversation.md"), "utf8");
   assert.equal(conversation.match(/\*\*User answer:\*\*/g)?.length, 2, "both answers are recorded");
   assert.equal(conversation.match(/\*\*Duplicate question text:\*\*/g)?.length, 1, "exactly one note");
+  // Issue #280: the note names the implementer, not Claude Code.
+  assert.ok(conversation.includes(`the one ${ROLE_DISPLAY.implementer.phrase} receives`), conversation);
+  assert.ok(!conversation.includes("Claude Code receives"));
   const edge = toSdkAnswers(questions, new Map([[0, "A"], [1, "B"]]));
   assert.deepEqual(edge.answers, { "Same?": "B" });
   assert.deepEqual(edge.duplicates, ["Same?"]);
@@ -483,7 +487,7 @@ test("a planning call notifies its start, every tool use other than StructuredOu
     { _tag: "ToolUsed", agent: "claude", tool: "Grep", target: "foo", callId: "claude-1" },
     { _tag: "AgentCallEnded", agent: "claude", ok: true, callId: "claude-1" },
   ]);
-  assert.ok(!fake.ui.said.some((l) => l.includes("[claude: Read")), "a planning call printed its tool use");
+  assert.ok(!fake.ui.said.some((l) => l.includes("[Implementer: Read")), "a planning call printed its tool use");
 });
 
 // Issue #184 (S13): calls may overlap, so each carries an id on its start and its end, unique across the planner's
@@ -497,10 +501,10 @@ test("each call's start and end carry one id, and two calls, one of them on a fr
   assert.deepEqual(ids, ["AgentCallStarted:claude-1", "AgentCallEnded:claude-1", "AgentCallStarted:claude-2", "AgentCallEnded:claude-2"]);
 });
 
-test("a clarification call says its lines for the tool use", async () => {
+test("a clarification call says its lines for the tool use (role names)", async () => {
   const fake = await planner([messages(init(), assistantTool("Read", { file_path: "/x" }), success({}))]);
   await run(fake.planner.planning("clarification", schema, "clarification"));
-  assert.ok(fake.ui.said.includes("  [claude: Read /x]"));
+  assert.ok(fake.ui.said.includes(`  [${ROLE_DISPLAY.implementer.name}: Read /x]`));
   assert.deepEqual(activity(fake.ui)[0], { _tag: "AgentCallStarted", agent: "claude", purpose: "clarification", callId: "claude-1" });
 });
 
@@ -1257,13 +1261,13 @@ test("an execution call refused because the prompt is too long fails with Claude
 // Issue #122: a request whose cost (the growth of its session's running total) is more than costWarningUsd is warned
 // about, said on the page and written to conversation.md; the same function decides it as the records attribute it.
 const conversationOf = (dir: string): string => fs.readFileSync(path.join(dir, "conversation.md"), "utf8");
-const warnings = (said: readonly string[]): readonly string[] => said.filter((t) => t.startsWith(prompts.costWarningLine("x", 1, 1).split(" ")[0]));
+const warnings = (said: readonly string[]): readonly string[] => said.filter((t) => t.startsWith(prompts.costWarningLine("claude", "x", 1, 1).split(" ")[0]));
 
 test("a planning call that costs more than costWarningUsd is warned about once, on the page and in conversation.md", async () => {
   const fake = await planner([messages(init("s-main"), success({ questions_for_user: [] }, "", 1)), messages(init("s-main"), success({ questions_for_user: [] }, "", 7))], [], { costWarningUsd: 5 });
   await run(fake.planner.planning("write the plan", schema));
   await run(fake.planner.planning("revise the plan", schema));
-  const line = prompts.costWarningLine("s-main", 6, 5);
+  const line = prompts.costWarningLine("claude", "s-main", 6, 5);
   assert.deepEqual(warnings(fake.ui.said), [line]);
   assert.equal(conversationOf(fake.dir).split(line).length - 1, 1);
 });
@@ -1273,13 +1277,13 @@ test("with costWarningUsd 10 the same calls warn about nothing", async () => {
   await run(fake.planner.planning("write the plan", schema));
   await run(fake.planner.planning("revise the plan", schema));
   assert.deepEqual(warnings(fake.ui.said), []);
-  assert.ok(!conversationOf(fake.dir).includes(prompts.costWarningLine("s-main", 6, 10)));
+  assert.ok(!conversationOf(fake.dir).includes(prompts.costWarningLine("claude", "s-main", 6, 10)));
 });
 
 test("an execution call that costs more than costWarningUsd is warned about", async () => {
   const fake = await planner([messages(init("s-exec"), success(report, "", 5.5))], [], { costWarningUsd: 5 });
   await run(fake.planner.executing("implement the plan", noReporter));
-  assert.deepEqual(warnings(fake.ui.said), [prompts.costWarningLine("s-exec", 5.5, 5)]);
+  assert.deepEqual(warnings(fake.ui.said), [prompts.costWarningLine("claude", "s-exec", 5.5, 5)]);
 });
 
 // ---- issue #154 (decision Q1): an execution call waits for its background commands ----------------------------------
@@ -2309,4 +2313,17 @@ test("S9 (d2): a stop recorded before the refusal is kept, and the replacement's
   assert.deepEqual(seen, ["deny", undefined]);
   assert.ok(outcome.status === "needs_input");
   assert.equal(outcome.userInput, "A or B? -> A");
+});
+
+// Issue #280: a Claude Code error carries its agent, so a halt names the implementer or the reviewer.
+test("callFailure's Claude Code errors carry its agent (carries its agent)", () => {
+  const base = { streamCode: null, apiStatus: 400, terminalReason: null, assistantError: null, retrySeen: null, subtype: "error_during_execution", rejection: null, resultText: null, processEnd: null };
+  const tooLong = callFailure("x", { ...base, resultText: "Prompt is too long" }, "claudeReviewer");
+  const permanent = callFailure("x", { ...base, apiStatus: 401, assistantError: "authentication_failed" }, "claudeReviewer");
+  assert.equal(tooLong._tag, "ClaudeSessionTooLong");
+  assert.equal(tooLong._tag === "ClaudeSessionTooLong" ? tooLong.agent : null, "claudeReviewer");
+  assert.equal(permanent._tag, "ClaudeCallFailed");
+  assert.equal(permanent._tag === "ClaudeCallFailed" ? permanent.agent : null, "claudeReviewer");
+  const implementer = callFailure("x", { ...base, apiStatus: 401, assistantError: "authentication_failed" });
+  assert.equal(implementer._tag === "ClaudeCallFailed" ? implementer.agent : null, "claude");
 });

@@ -90,7 +90,7 @@ test("a missing disposition is named in the halt after the second failure", asyn
     steps: [{ output: noQuestions, plan: "v1" }, { output: refused, plan: "v2" }, { output: refused, plan: "v2" }],
     reviews: [{ issues: [issue("A"), issue("B")] }],
   });
-  await runFails(layer, "RoundInvalid", /Claude Code returned no disposition for: B/);
+  await runFails(layer, "RoundInvalid", /The implementer returned no disposition for: B/);
 });
 
 // S8: a generated self-correction id that already exists in the log is repaired with an explicit free id.
@@ -224,7 +224,7 @@ test("one validation repair turn per call: a reply that fails the questions' rul
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["A", "accepted"]], { questions_for_user: [badQuestion] }), plan: "v2" }, { output: respond([]), plan: "v2" }],
     reviews: [{ issues: [issue("A")] }],
   });
-  await runFails(layer, "RoundInvalid", /Claude Code returned no disposition for: A/);
+  await runFails(layer, "RoundInvalid", /The implementer returned no disposition for: A/);
   assert.equal(probe.planner.prompts.length, 3);
 });
 

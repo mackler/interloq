@@ -1,10 +1,10 @@
 // Typed errors: one per cause that ends a run, and one per I/O or parse failure that used to escape
 // raw. `describe` produces the text that the program prints. Replaces the single Halt class.
-import { Data, Result, Schema } from "effect";
+import { Data, Effect, Result, Schema } from "effect";
 import { type Change, isOwnTemporary, renderChange } from "./snapshot.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { LimitRefusal, LimitReset } from "./limitReset.ts";
-import { AGENTS, type Agent, type ClaudeAgent } from "./agents.ts";
+import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, roleAndAgent, theRoleAndAgent } from "./agents.ts";
 import type { RateLimitReset } from "./trackerRateLimit.ts";
 import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
@@ -13,7 +13,7 @@ import { FINDING_PROBLEM_KINDS, type FindingProblem } from "./requirementsFindin
 import { AMENDMENT_PROBLEM_KINDS, type AmendmentProblem, IN_PLACE_PROBLEM_KINDS, type InPlaceProblem } from "./correctionScope.ts";
 import { type SkipProblem, SkipProblemSchema, type TurnProblem, TurnProblemSchema } from "./premises.ts";
 import type { TrackerError } from "./services.ts";
-import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, recordsAmendmentInvalidText, inPlaceCorrectionInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText, ownTemporaryNote } from "./prompts.ts";
+import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, recordsAmendmentInvalidText, inPlaceCorrectionInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText, ownTemporaryNote, roleAtStart } from "./prompts.ts";
 
 export class UserStopped extends Data.TaggedError("UserStopped")<{ readonly where: string }> {}
 export class ProjectChanged extends Data.TaggedError("ProjectChanged")<{ readonly during: "planning" | "review"; readonly fileLabel: string | null; readonly changes: readonly Change[] }> {}
@@ -46,9 +46,10 @@ export class RoundInvalid extends Data.TaggedError("RoundInvalid")<{
  */
 export class QuestionListInvalid extends Data.TaggedError("QuestionListInvalid")<{ readonly duplicateIds: readonly string[]; readonly emptyIds: number; readonly cycle: readonly string[] }> {}
 export class RoundLimitStop extends Data.TaggedError("RoundLimitStop")<{ readonly heading: string }> {}
-export class ClaudeCallFailed extends Data.TaggedError("ClaudeCallFailed")<{ readonly message: string }> {}
+/** Issue #280: `agent`, the Claude Code agent whose request failed, the implementer or a Claude Code reviewer. */
+export class ClaudeCallFailed extends Data.TaggedError("ClaudeCallFailed")<{ readonly message: string; readonly agent: ClaudeAgent }> {}
 /** A Claude Code request refused because its session is too long for Claude Code to accept (issue #122): never retried. */
-export class ClaudeSessionTooLong extends Data.TaggedError("ClaudeSessionTooLong")<{ readonly message: string }> {}
+export class ClaudeSessionTooLong extends Data.TaggedError("ClaudeSessionTooLong")<{ readonly message: string; readonly agent: ClaudeAgent }> {}
 /**
  * Issue #162: a command listed in checkCommands or suiteCommand names an npm script the project's package.json lacks,
  * or the project has none; an implementation run halts with it at its start, before any record or agent call.
@@ -347,14 +348,14 @@ export const describe = (error: RunErrorFields): string => {
       return "stopped by the user";
     case "ProjectChanged":
       return error.during === "planning"
-        ? `the project outside plan-review/ changed during a planning-phase call. Either Claude Code changed it, or another process did (for example another Claude Code session in the same project).${indent(error.changes)}`
-        : `the project or ${error.fileLabel} changed during a Codex review. Either Codex changed it, or another process did.${indent(error.changes)}`;
+        ? `the project outside plan-review/ changed during a planning-phase call. Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did (for example another session of ${theRoleAndAgent("claude")} in the same project).${indent(error.changes)}`
+        : `the project or ${error.fileLabel} changed during a review. Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.${indent(error.changes)}`;
     case "ReviewedFileChanged":
-      return `the project or ${error.fileLabel} changed during a Codex review. Either Codex changed it, or another process did.${indent(error.changes)}`;
+      return `the project or ${error.fileLabel} changed during a review. Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.${indent(error.changes)}`;
     case "RecordsChanged":
-      return `a record under plan-review/ changed during a read-only response of Claude Code (a work response may not change any file). Either Claude Code changed it, or another process did.${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
+      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did.${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
     case "AcceptedWithoutChange":
-      return `Claude Code accepted ${error.accepted} issues in full or in part but ${error.fileLabel} is unchanged`;
+      return `${roleAtStart("implementer")} accepted ${error.accepted} issues in full or in part but ${error.fileLabel} is unchanged`;
     case "RoundInvalid":
       return cycleInvalidText(roundInvalidParts(error));
     case "QuestionListInvalid": {
@@ -367,13 +368,13 @@ export const describe = (error: RunErrorFields): string => {
     case "RoundLimitStop":
       return cycleLimitStopText(error.heading);
     case "ClaudeCallFailed":
-      return `Claude Code planning call failed: ${error.message}`;
+      return `the call of ${theRoleAndAgent(error.agent)} failed: ${error.message}`;
     case "ClaudeSessionTooLong":
-      return sessionTooLongText(error.message);
+      return sessionTooLongText(error.agent, error.message);
     case "CheckCommandInvalid":
       return checkCommandInvalidText(error.problems);
     case "CodexCallFailed":
-      return `Codex review failed: ${error.message}`;
+      return `the review of ${theRoleAndAgent("codex")} failed: ${error.message}`;
     case "AgentUnreachable":
       return agentUnreachableText(error.agent, error.attempts, error.lastFault);
     case "AgentReplyInvalid":
@@ -459,6 +460,8 @@ const ChangeData = Schema.Struct({
   to: Schema.optionalKey(Schema.String),
 });
 const AskedQuestionData = Schema.Struct({ number: Schema.Number, text: Schema.String });
+/** Issue #280: a Claude Code error's agent, decoded as the implementer where a record written before the field lacks it. */
+const ClaudeAgentRecord = Schema.Literals(CLAUDE_AGENTS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const)));
 const RunErrorData = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("UserStopped"), where: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("ProjectChanged"), during: Schema.Literals(["planning", "review"]), fileLabel: Schema.NullOr(Schema.String), changes: Schema.Array(ChangeData) }),
@@ -478,8 +481,8 @@ const RunErrorData = Schema.Union([
   }),
   Schema.Struct({ _tag: Schema.Literal("QuestionListInvalid"), duplicateIds: Strings, emptyIds: Schema.Number, cycle: Strings }),
   Schema.Struct({ _tag: Schema.Literal("RoundLimitStop"), heading: Schema.String }),
-  Schema.Struct({ _tag: Schema.Literal("ClaudeCallFailed"), message: Schema.String }),
-  Schema.Struct({ _tag: Schema.Literal("ClaudeSessionTooLong"), message: Schema.String }),
+  Schema.Struct({ _tag: Schema.Literal("ClaudeCallFailed"), message: Schema.String, agent: ClaudeAgentRecord }),
+  Schema.Struct({ _tag: Schema.Literal("ClaudeSessionTooLong"), message: Schema.String, agent: ClaudeAgentRecord }),
   Schema.Struct({ _tag: Schema.Literal("CheckCommandInvalid"), problems: Schema.Array(ManifestProblemSchema) }),
   Schema.Struct({ _tag: Schema.Literal("CodexCallFailed"), message: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("AgentReplyInvalid"), agent: Schema.String, issue: Schema.String, files: Strings }),

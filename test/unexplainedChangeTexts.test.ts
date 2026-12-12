@@ -18,7 +18,7 @@ test("the line names the file, the cycle, the counts, that nothing was accepted,
   assert.match(line, /corrected nothing of its own/u);
   assert.match(line, /no decision of yours to apply/u);
   assert.match(line, /not put to you/u);
-  assert.match(line, /Codex reviews the change in cycle 2/u);
+  assert.match(line, /the reviewer reviews the change in cycle 2/u);
 });
 
 test("the review note names the file, the round, the counts, and asks Codex to examine the change", () => {

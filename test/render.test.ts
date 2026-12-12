@@ -26,10 +26,10 @@ test("renderRound lists the issues, the dispositions with their references, the 
     reviewer_feedback: "be brief",
   };
   const text = renderRound("Planning phase 1", 2, review, response);
-  assert.match(text, /^## Planning phase 1, round 2\n\n### Codex\n\n- \*\*\[A\]\*\* /);
+  assert.match(text, /^## Planning phase 1, round 2\n\n### Reviewer\n\n- \*\*\[A\]\*\* /);
   // Issue #38: each reply's position, where it gives one, on the line under it.
   const scripted = "\n  Concern: scripted concern Remedy: scripted remedy";
-  assert.ok(text.endsWith(`### Claude Code\n\n- **[A]** accepted: rationale A${scripted}\n- **[B]** rejected (duplicate of A): rationale B${scripted}\n- **Self-correction** (plan_error, issue "C"): oops\n  Concern: c Remedy: r\n- **Feedback to the reviewer:** be brief\n\n`), text);
+  assert.ok(text.endsWith(`### Implementer\n\n- **[A]** accepted: rationale A${scripted}\n- **[B]** rejected (duplicate of A): rationale B${scripted}\n- **Self-correction** (plan_error, issue "C"): oops\n  Concern: c Remedy: r\n- **Feedback to the reviewer:** be brief\n\n`), text);
 });
 
 test("renderDecision gives the record line and the conversation line of one decision event", () => {
@@ -49,7 +49,7 @@ test("renderFeedback and renderQuestions", () => {
 // Plan step 1.5: the lines said for a clarification turn, shared with the page's reducer (4.2).
 test("clarificationSays gives the lines of a continuing turn and of a proposed summary", () => {
   assert.deepEqual(clarificationSays({ kind: "continuing", message: "Hello" }), ["\nHello\n"]);
-  assert.deepEqual(clarificationSays({ kind: "summary_proposed", message: "Done.", summary: "# R" }), ["\nDone.\n", "Summary proposed by Claude Code:\n\n# R\n"]);
+  assert.deepEqual(clarificationSays({ kind: "summary_proposed", message: "Done.", summary: "# R" }), ["\nDone.\n", "Summary proposed by the implementer:\n\n# R\n"]);
 });
 
 // Plan step 1.6: the page shows the two halves of a round as two messages; conversation.md keeps the whole.
@@ -57,8 +57,8 @@ test("renderRound is the heading followed by renderReview and renderResponse", (
   const review = { issues: [issue("A"), issue("B")] };
   const response = respond([["A", "accepted"], ["B", "rejected"]], { reviewer_feedback: "thanks" });
   assert.equal(renderRound("Planning phase 1", 2, review, response), "## Planning phase 1, round 2\n\n" + renderReview(review) + renderResponse(response));
-  assert.match(renderReview(review), /^### Codex\n\n- \*\*\[A\]\*\*/);
-  assert.match(renderResponse(response), /^### Claude Code\n\n- \*\*\[A\]\*\* accepted/);
+  assert.match(renderReview(review), /^### Reviewer\n\n- \*\*\[A\]\*\*/);
+  assert.match(renderResponse(response), /^### Implementer\n\n- \*\*\[A\]\*\* accepted/);
 });
 
 test("the heading of a work review", () => {
@@ -144,8 +144,8 @@ test("pauseProse writes every kind of pause as prose, without the record's field
   }
   const shown = all.map(blocksMarkdown);
   assert.match(shown[0], /The plan omits the migration\./);
-  assert.match(shown[0], /Codex says: Still no migration\.\n\nS3 is unchanged\./);
-  assert.match(shown[0], /Codex raised it: The plan omits the migration\. — Claude Code rejected it: The migration is in S4\./);
+  assert.match(shown[0], /The reviewer says: Still no migration\.\n\nS3 is unchanged\./);
+  assert.match(shown[0], /the reviewer raised it: The plan omits the migration\. — the implementer rejected it: The migration is in S4\./);
   assert.match(shown[0], /you decided: Add it to S3\./);
   assert.match(shown[1], /accepted it in part: Only the index\./);
   // S9: the facts are blocks of plain pieces, the history a list, and no piece refers to an explanation.
@@ -403,14 +403,14 @@ test("renderRound shows Codex's statement per issue and Claude Code's per dispos
   const text = renderRound("Work review 1", 1, review, response);
   assert.ok(text.includes(prompts.reviewerEffectLine({ kind: "differs", difference: "README.md stays unwrapped" } as S.WorkEffectReply)), text);
   assert.ok(text.includes(prompts.reviewerEffectLine({ kind: "none" })), text);
-  assert.match(prompts.reviewerEffectLine({ kind: "none" }), /Codex: nothing in the work would differ/);
-  assert.match(prompts.reviewerEffectLine({ kind: "differs", difference: "x" }), /Codex: what would differ in the work: x/);
-  assert.match(prompts.plannerEffectLine({ kind: "none" }), /Claude Code: nothing in the work would differ/);
+  assert.match(prompts.reviewerEffectLine({ kind: "none" }), /Reviewer: nothing in the work would differ/);
+  assert.match(prompts.reviewerEffectLine({ kind: "differs", difference: "x" }), /Reviewer: what would differ in the work: x/);
+  assert.match(prompts.plannerEffectLine({ kind: "none" }), /Implementer: nothing in the work would differ/);
   assert.equal(text.split(prompts.plannerEffectLine({ kind: "none" })).length - 1, 1, "only the disposition not accepted");
   const listReview = Schema.decodeUnknownSync(S.Review)({ issues: [issue("Q-R1-1")] });
   const listResponse = Schema.decodeUnknownSync(S.QuestionListResponse)({ ...respond([["Q-R1-1", "rejected"]]), questions: [], correction_passages: [] });
   assert.equal(
     renderRound("Question review", 1, listReview, listResponse),
-    "## Question review, round 1\n\n### Codex\n\n- **[Q-R1-1]** (major, s) p\n  Evidence: e\n  Concern: scripted concern Remedy: scripted remedy\n\n### Claude Code\n\n- **[Q-R1-1]** rejected: rationale Q-R1-1\n  Concern: scripted concern Remedy: scripted remedy\n\n",
+    "## Question review, round 1\n\n### Reviewer\n\n- **[Q-R1-1]** (major, s) p\n  Evidence: e\n  Concern: scripted concern Remedy: scripted remedy\n\n### Implementer\n\n- **[Q-R1-1]** rejected: rationale Q-R1-1\n  Concern: scripted concern Remedy: scripted remedy\n\n",
   );
 });

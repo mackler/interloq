@@ -7,7 +7,7 @@
 // is set aside.
 import type { RunRoot } from "./artifacts.ts";
 import { endExecution } from "./plan.ts";
-import { PLAN_FILE_LABEL, parkedLineOpening, reviewConvergedMarkdown, SENT_BACK_PHRASE, STOPPED_UNREFINED_PHRASE } from "./prompts.ts";
+import { legacyReviewConvergedMarkdown, PLAN_FILE_LABEL, parkedLineOpening, reviewConvergedMarkdown, SENT_BACK_PHRASE, STOPPED_UNREFINED_PHRASE } from "./prompts.ts";
 import type { ParkedEnding } from "./runEnding.ts";
 import type { Baseline, RoundRecord } from "./records.ts";
 import { subjectHeading } from "./render.ts";
@@ -41,7 +41,7 @@ export type EarlierPlan =
 
 /** Whether some plan review of the run ended in agreement, as its records show. */
 export const planReviewConverged = (records: EarlierRunRecords): boolean =>
-  records.rounds.some(({ phase, record }) => record.kind === "no_response" && records.conversation.includes(reviewConvergedMarkdown(subjectHeading({ plan: phase }), record.round, PLAN_FILE_LABEL)));
+  records.rounds.some(({ phase, record }) => record.kind === "no_response" && [reviewConvergedMarkdown, legacyReviewConvergedMarkdown].some((block) => records.conversation.includes(block(subjectHeading({ plan: phase }), record.round, PLAN_FILE_LABEL))));
 
 /** The first run of the list (newest first) whose plan review ended in agreement and that has a plan. */
 export const latestQualifying = (runs: readonly EarlierRunRecords[]): (EarlierRunRecords & Readonly<{ plan: RecordedPlan }>) | null => {

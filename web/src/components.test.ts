@@ -5,6 +5,7 @@ import { runRootOf } from "../../src/artifacts.ts";
 import { type Component, createRawSnippet, flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as prompts from "../../src/prompts.ts";
+import { ROLE_DISPLAY } from "../../src/agents.ts";
 import { promptOf } from "../../src/userPrompts.ts";
 import { elementViewsOf, viewOf } from "../../src/analysisView.ts";
 import QuestionPane from "./components/QuestionPane.svelte";
@@ -92,7 +93,7 @@ const widget = (text: string, options: Widget["options"] = []): Widget => {
 // Issue #1: a message's time, shown in its header or, when grouped, given to assistive technology only.
 describe("Message", () => {
   const ISO = "2026-09-27T14:03:27.000Z";
-  const m = (showTime: boolean): Message => ({ key: "1-1", author: "codex", heading: "Plan review, round 1", body: "No issue.", format: "text", time: ISO, showTime, band: null });
+  const m = (showTime: boolean): Message => ({ key: "1-1", author: "reviewer", heading: "Plan review, round 1", body: "No issue.", format: "text", time: ISO, showTime, band: null });
 
   test("a shown time is in the header as <time datetime title>, visible", () => {
     const root = show(MessageView, { message: m(true) });
@@ -119,9 +120,10 @@ describe("Message", () => {
 
 // Issue #5: Claude's messages are headed "Claude" and carry no "[claude]" prefix.
 describe("Claude's messages", () => {
-  test("a message of Claude is headed Claude, not Claude Code", () => {
-    const root = show(MessageView, { message: { key: "1-1", author: "claude", heading: null, body: "x", format: "text", time: "2026-09-27T14:00:00.000Z", showTime: true, band: null } });
-    expect(one(root, "header").textContent).toMatch(/^Claude(?! Code)/);
+  // Issue #280: the message is headed by the role.
+  test("a message of the implementer is headed Implementer", () => {
+    const root = show(MessageView, { message: { key: "1-1", author: "implementer", heading: null, body: "x", format: "text", time: "2026-09-27T14:00:00.000Z", showTime: true, band: null } });
+    expect(one(root, "header").textContent?.startsWith(ROLE_DISPLAY.implementer.name)).toBe(true);
   });
 
   test("the dashboard shows Claude's prose from the reducer as Claude's latest message, without the prefix (issue #22)", () => {
@@ -135,7 +137,7 @@ describe("Claude's messages", () => {
     if (run === null) throw new Error("no run");
     const root = show(Dashboard, { run, answersOpen: false, onAnswers: () => undefined });
     const region = one(root, "[data-claude]");
-    expect(one(region, "header").textContent).toMatch(/^Claude(?! Code)/);
+    expect(one(region, "header").textContent).toMatch(new RegExp(`^${ROLE_DISPLAY.implementer.name}`));
     expect(one(region, ".markdown").textContent?.trim()).toBe("done");
     expect(region.textContent).not.toContain("[claude]");
   });
@@ -143,7 +145,7 @@ describe("Claude's messages", () => {
 
 // Issue #2: each author's article carries the class and data-author that its side rule in Message.svelte selects.
 test("every author's message carries its author as class and data-author", () => {
-  for (const author of ["claude", "codex"] as const) {
+  for (const author of ["implementer", "reviewer"] as const) {
     const root = show(MessageView, { message: { key: `1-${author}`, author, heading: null, body: "x", format: "text", time: "2026-09-27T14:00:00.000Z", showTime: true, band: null } });
     const article = one(root, "article");
     expect(article.classList.contains(author)).toBe(true);
@@ -1823,10 +1825,12 @@ describe("App and the draft", () => {
     expect(root.querySelector('section[aria-label^="Your Choice: "]')).not.toBe(null);
   });
 
-  test("the right panel is titled Claude and Codex (issue #5)", async () => {
+  // Issue #280: the right panel is titled by the roles, the implementer and the reviewer.
+  test("the right panel shows the role title", async () => {
     const { root, ws } = await openPage();
     ws.receive({ type: "replay", ui: [], runs: [{ id: 1, events: stamp([started]) }] });
-    expect(root.querySelector('section[aria-label="Claude and Codex"]')).not.toBe(null);
+    const roles = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
+    expect(root.querySelector('[data-panel="right"]')?.getAttribute("aria-label")).toBe(roles);
   });
 
   // Issue #22: the "You and Interloq" panel is a dashboard; its status line is the activity line, moved from the right column.
@@ -1943,6 +1947,17 @@ describe("App and the draft", () => {
     };
     const separators = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[role=separator][data-column-resize]")];
     const railSeparator = (root: HTMLElement) => one(root, '[data-column-resize="rail"]');
+
+    test("in the wide layout the panels' separator names the separator's role title", async () => {
+      await atWidth(1280, async () => {
+        const { root, ws } = await openPage();
+        ws.receive({ type: "replay", ui: [], runs: [{ id: 1, events: stamp([started]) }] });
+        const roles = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
+        const panels = one(root, '[data-column-resize="panels"]');
+        expect(panels.getAttribute("aria-label")).toBe(`Width of “You and Interloq” beside “${roles}”`);
+        expect(panels.getAttribute("aria-valuetext")).toBe(`You and Interloq 50 %, ${roles} 50 %`);
+      });
+    });
 
     test("in the wide layout a run has the rail's and the panels' separators, at today's widths", async () => {
       await atWidth(1280, async () => {
@@ -3553,7 +3568,7 @@ test("the seam of the phase names: the rail and the bands show phaseName's names
   const names = phases.map((p) => phaseName(p, countOfKind(phases, p.kind)));
   const rail = showRail({ busy: false, timeline: runOf(state, "refinement")?.timeline ?? [] });
   expect([...rail.querySelectorAll("[data-label]")].map((e) => e.textContent?.trim())).toEqual(names);
-  const panel = show(ChatPanel, { title: "Claude and Codex", messages: runOf(state, "refinement")?.right ?? [], empty: "none" });
+  const panel = show(ChatPanel, { title: prompts.ROLES_PANEL_TITLE, messages: runOf(state, "refinement")?.right ?? [], empty: "none" });
   expect([...panel.querySelectorAll(".phase-label")].map((e) => e.textContent?.trim())).toEqual(names.map((n) => prompts.phaseBandLabel(n, clockTime(time))));
 });
 

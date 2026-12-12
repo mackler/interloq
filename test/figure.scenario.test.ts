@@ -124,7 +124,7 @@ test("the agreed question list and the terms link pictures whose files exist", a
   await runRefinement(layer);
   const text = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
   const section = (heading: string) => text.slice(text.indexOf(heading), text.indexOf("\n## ", text.indexOf(heading) + 1));
-  for (const heading of ["## Agreed question list", "## Explanations of terms proposed by Claude Code"]) {
+  for (const heading of ["## Agreed question list", "## Explanations of terms proposed by the implementer"]) {
     const links = [...section(heading).matchAll(/\]\((figures\/[0-9a-f]{64}\.svg)\)/gu)].map((m) => m[1]!);
     assert.equal(links.length, 2, heading);
     for (const link of links) assert.ok(fs.existsSync(path.join(probe.dir, link)), `${heading}: ${link}`);

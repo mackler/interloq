@@ -13,7 +13,7 @@ import { type ClaudeFailure, classifyClaude, errorCode, networkCodeOf, type Proc
 import { withTransportRetry } from "./retry.ts";
 import { costWarningOf } from "./usage.ts";
 import type { ExecCallOutcome, ReviewerEffort } from "./schema.ts";
-import type { ClaudeAgent } from "./agents.ts";
+import { type ClaudeAgent, ROLE_DISPLAY, roleName } from "./agents.ts";
 import { failureLineOf, secretsOf } from "./callFailureRecord.ts";
 import { askOffering, byLine, numberedOptions, permissionDraft, programContext, type QuestionDraft } from "./offer.ts";
 import { plainPieces } from "./pieces.ts";
@@ -53,10 +53,10 @@ export const callFailure = (message: string, failure: ClaudeFailure | null, agen
     case "limited":
       return limitRefusedBy(agent, message, kind);
     case "contextTooLong":
-      return new ClaudeSessionTooLong({ message });
+      return new ClaudeSessionTooLong({ message, agent });
     case "permanent":
     case "processEnded": // never: the ending was removed above
-      return new ClaudeCallFailed({ message });
+      return new ClaudeCallFailed({ message, agent });
   }
 };
 
@@ -83,7 +83,7 @@ export const toSdkAnswers = (questions: readonly { readonly question: string }[]
 /** The decoded questions of an AskUserQuestion input, or a typed failure of the call (finding 17). */
 const questionsOf = (input: unknown): Effect.Effect<readonly Question[], ClaudeCallFailed> => {
   const decoded = decodeQuestions(input);
-  return Result.isSuccess(decoded) ? Effect.succeed(decoded.success) : Effect.fail(new ClaudeCallFailed({ message: `AskUserQuestion input not understood: ${decoded.failure}` }));
+  return Result.isSuccess(decoded) ? Effect.succeed(decoded.success) : Effect.fail(new ClaudeCallFailed({ message: `AskUserQuestion input not understood: ${decoded.failure}`, agent: "claude" }));
 };
 const deny = (message: string): PermissionResult => ({ behavior: "deny", message });
 const READ_ONLY_REASON = "This response may not use any tool: answer the review from the prompt with the final structured output only, and do not modify any file.";
@@ -214,7 +214,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
   const sdkAnswers = (questions: readonly Question[], answers: ReadonlyMap<number, string>): Effect.Effect<Record<string, string>, CallbackError> =>
     Effect.gen(function* () {
       const edge = toSdkAnswers(questions, answers);
-      if (edge.duplicates.length > 0) yield* store.converse(`**Duplicate question text:** ${edge.duplicates.join("; ")} — the answer to the later question is the one Claude Code receives.\n\n`);
+      if (edge.duplicates.length > 0) yield* store.converse(`**Duplicate question text:** ${edge.duplicates.join("; ")} — the answer to the later question is the one ${ROLE_DISPLAY.implementer.phrase} receives.\n\n`);
       return edge.answers;
     });
 
@@ -453,7 +453,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
               if (block.type === "tool_use" && block.name !== "StructuredOutput") {
                 const target = toolTarget(block.input);
                 yield* ui.notify({ _tag: "ToolUsed", agent, tool: block.name, target, callId });
-                if (show === "tools") yield* ui.say(`  [claude: ${block.name} ${target}]`);
+                if (show === "tools") yield* ui.say(`  [${roleName(agent)}: ${block.name} ${target}]`);
               }
             }
           } else if (message.type === "rate_limit_event") {
@@ -469,7 +469,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
             // Issue #122: a request whose cost is more than the amount set is warned about, as the records attribute it.
             const cost = costWarningOf((yield* store.usageLines()).calls, id, config.costWarningUsd);
             if (cost !== null) {
-              const line = prompts.costWarningLine(id, cost, config.costWarningUsd);
+              const line = prompts.costWarningLine(agent, id, cost, config.costWarningUsd);
               yield* ui.say(line);
               yield* store.converse(`${line}\n\n`);
             }
@@ -660,7 +660,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
             const kind = classified === null ? null : classified.kind;
             if (kind === "contextTooLong") {
               // Issue #122: a session's first request refused as too long halts the run, whatever was recorded before it.
-              if (!continued || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: outcome.error ?? "" }));
+              if (!continued || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: outcome.error ?? "", agent }));
               // Issue #285: a continued one is made again in a new session, given what the renewal gives.
               yield* replaced(session, outcome.error ?? "");
               const renewed = renewal(text);

@@ -53,6 +53,6 @@ test("(b) the replacement refused again, as a first request, halts with 1", asyn
     execScripts: [{}, { sessionTooLong: TOO_LONG }, { sessionTooLong: TOO_LONG }],
   });
   assert.equal(code, 1);
-  assert.ok(probe.ui.said.some((l) => l.includes(`HALTED: ${prompts.sessionTooLongText(TOO_LONG)}`)));
-  assert.ok(read(probe.dir, "conversation.md").includes(prompts.haltRecord(prompts.sessionTooLongText(TOO_LONG))));
+  assert.ok(probe.ui.said.some((l) => l.includes(`HALTED: ${prompts.sessionTooLongText("claude", TOO_LONG)}`)));
+  assert.ok(read(probe.dir, "conversation.md").includes(prompts.haltRecord(prompts.sessionTooLongText("claude", TOO_LONG))));
 });

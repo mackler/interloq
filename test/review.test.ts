@@ -177,7 +177,7 @@ test("(k) Stop at the exhaustion pause halts with AgentUnreachable, and the chec
     answers: [{ beside: prompts.TRANSPORT_ANSWERS.stop }],
     config: quick,
   });
-  await runFails(layer, "AgentUnreachable", /Codex could not be reached after 2 attempts/);
+  await runFails(layer, "AgentUnreachable", /Reviewer \(Codex\) could not be reached after 2 attempts/);
   assert.equal(probe.ui.asked[0], prompts.transportPrompt);
   const { readCheckpoint } = await import("../src/records.ts");
   const checkpoint = await Effect.runPromise(readCheckpoint(probe.dir).pipe(Effect.provide(platformLayer)));

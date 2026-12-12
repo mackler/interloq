@@ -58,17 +58,16 @@ describe("the dashboard", () => {
     expect(before.target.querySelector("h2")?.textContent).toBe("You and Interloq");
   });
 
-  test("the model lines are shown once named", () => {
+  test("the model lines are shown once named (model line)", () => {
     expect(mountDashboard(runWith({})).target.querySelector("[data-models]")).toBe(null);
-    const { target } = mountDashboard(runWith({ models: { claude: "Claude Code model: x", codex: "Codex model: y", claudeReviewer: null } }));
-    expect(target.querySelector("[data-models]")?.textContent).toMatch(/Claude Code model: x.*Codex model: y/s);
-    expect(target.querySelector("[data-models]")?.textContent).not.toMatch(/reviewer/);
+    const { target } = mountDashboard(runWith({ models: { claude: prompts.modelLine({ agent: "claude", name: "x" }), codex: prompts.modelLine({ agent: "codex", name: "y" }), claudeReviewer: null } }));
+    expect(target.querySelector("[data-models]")?.textContent).toMatch(/Implementer: Claude Code, x.*Reviewer: Codex, y/s);
   });
 
   // Issue #276: the Claude Code reviewer's model line, once named.
   test("the Claude Code reviewer's model line is shown once named", () => {
-    const { target } = mountDashboard(runWith({ models: { claude: "Claude Code model: x", codex: null, claudeReviewer: "Claude Code reviewer model: z" } }));
-    expect(target.querySelector("[data-models]")?.textContent).toMatch(/Claude Code model: x.*Claude Code reviewer model: z/s);
+    const { target } = mountDashboard(runWith({ models: { claude: prompts.modelLine({ agent: "claude", name: "x" }), codex: null, claudeReviewer: prompts.modelLine({ agent: "claudeReviewer", name: "z" }) } }));
+    expect(target.querySelector("[data-models]")?.textContent).toMatch(/Implementer: Claude Code, x.*Reviewer: Claude Code, z/s);
   });
 
   test("the status's text, Idle's text, and the countdown of each wait", () => {
@@ -81,11 +80,11 @@ describe("the dashboard", () => {
     expect(limit.target.querySelector("[data-limit-wait]")).not.toBe(null);
   });
 
-  test("Claude Code's latest message is rendered Markdown with its heading", () => {
+  test("the implementer's latest message is rendered Markdown with its heading", () => {
     const { target } = mountDashboard(runWith({ claude: { heading: "Clarification", body: "**bold**", running: [] } }));
     const region = target.querySelector("[data-claude]");
     expect(region?.querySelector("strong")?.textContent).toBe("bold");
-    expect(region?.textContent).toMatch(/Claude/);
+    expect(region?.textContent).toMatch(new RegExp(`^${prompts.DASHBOARD_IMPLEMENTER_LABEL}`));
     expect(region?.textContent).toMatch(/Clarification/);
     expect(mountDashboard(runWith({})).target.querySelector("[data-claude]")).toBe(null);
   });
@@ -272,7 +271,7 @@ describe("issue #264: overlapping waits on the dashboard", () => {
     );
     const { target } = mountWith(run);
     const a = A as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
-    expect(target.querySelector("[data-status]")?.textContent).toBe(`Codex — ${prompts.usageLimitActivity(a.limitType, a.basis, a.untilMs)}`);
+    expect(target.querySelector("[data-status]")?.textContent).toBe(`Reviewer — ${prompts.usageLimitActivity(a.limitType, a.basis, a.untilMs)}`);
   });
 
   // W3-R1-1 (S51): a wait of the run's third refusal shows the run's aggregate line in the status line.

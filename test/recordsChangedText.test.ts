@@ -29,7 +29,7 @@ test("the halt of a temporary file of Interloq's own write says so", () => {
 
 test("the halt of a record alone is unchanged", () => {
   const text = describe(new RecordsChanged({ changes: [{ kind: "added", path: "plan.md" }] }));
-  assert.equal(text, "a record under plan-review/ changed during a read-only response of Claude Code (a work response may not change any file). Either Claude Code changed it, or another process did.\n  added: plan.md");
+  assert.equal(text, "a record under plan-review/ changed during a read-only response of the implementer (a work response may not change any file). Either the implementer changed it, or another process did.\n  added: plan.md");
   assert.ok(!text.includes("a defect of Interloq"));
 });
 

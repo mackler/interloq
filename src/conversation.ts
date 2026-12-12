@@ -3,6 +3,7 @@
 // gaps of the requirements review, goes turn by turn. Separate from src/gatherRequirements.ts (the question phase) so that
 // src/subjects.ts can use it without an import cycle (finding 28).
 
+import { ROLE_DISPLAY } from "./agents.ts";
 import { Effect, Ref, Result } from "effect";
 import type { RunError } from "./errors.ts";
 import { type AgreedAnswer, skippedQuestions } from "./premises.ts";
@@ -149,7 +150,7 @@ export const followUpClarification = (opening: string, agreed: readonly string[]
       const [messageLine] = clarificationSays(turn);
       yield* ui.notify({ _tag: "ClarificationTurn", heading, message: turn.message, summary: turn.kind === "summary_proposed" ? turn.summary : null, ...clarificationCount(agreed, turn.asked, turn.answered, []) });
       yield* ui.say(messageLine);
-      yield* store.converse(`**Claude Code:** ${turn.message}\n\n`);
+      yield* store.converse(`**${ROLE_DISPLAY.implementer.name}:** ${turn.message}\n\n`);
 
       if (turn.kind === "summary_proposed") return yield* writeSummary(turn.summary);
 

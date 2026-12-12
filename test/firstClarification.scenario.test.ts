@@ -73,7 +73,7 @@ test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before
   l.bind(s.ui);
   succeeded(await s.run());
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1", "Q2", "F1", "Q3"]);
-  assert.match(s.conversation(), /\*\*Claude Code:\*\* Noted\./);
+  assert.match(s.conversation(), /\*\*Implementer:\*\* Noted\./);
 });
 
 test("3: a follow-up in the closing reply is asked after the last agreed question, then the summary", timeout, async () => {

@@ -504,7 +504,7 @@ export class ScriptedPlanner implements PlannerShape {
   }
   /** Issue #285: the refusal of a request as too long, as the adapter maps it: PlannerSessionTooLong on a continued session. */
   private tooLong(message: string, prompt: string): ClaudeSessionTooLong | PlannerSessionTooLong {
-    return this.continuedNow() ? new PlannerSessionTooLong({ session: this.session, message, sent: prompt }) : new ClaudeSessionTooLong({ message });
+    return this.continuedNow() ? new PlannerSessionTooLong({ session: this.session, message, sent: prompt }) : new ClaudeSessionTooLong({ message, agent: "claude" });
   }
   /** How often a fresh session was started (a decision loop, a context call, an execution phase); the views share this script. */
   freshSessions = 0;
@@ -578,7 +578,7 @@ export class ScriptedPlanner implements PlannerShape {
         const step = this.contexts.shift();
         if (step?.editRecord !== undefined) fs.writeFileSync(path.join(this.state.records(), step.editRecord.file), step.editRecord.content ?? "");
         if (step?.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
-        if (step?.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong }));
+        if (step?.sessionTooLong !== undefined) return Effect.fail(new ClaudeSessionTooLong({ message: step.sessionTooLong, agent: "claude" }));
         if (step?.touchProject) fs.appendFileSync(path.join(this.state.project, "a.txt"), "changed\n");
         return Effect.succeed({ output: step === undefined ? scriptedContextReply(prompt) : typeof step.output === "function" ? (step.output as (p: string) => unknown)(prompt) : step.output, costUsd: 0.01, inputTokens: null });
       });
@@ -616,7 +616,7 @@ export class ScriptedPlanner implements PlannerShape {
       }
       if (step.usage) this.recordUsage();
       if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
-      if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
+      if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed, agent: "claude" }));
       if (step.defect !== undefined) return Effect.die(new Error(step.defect));
       const refused = this.refusal(step, prompt);
       if (refused !== null) return Effect.fail(refused);
@@ -642,7 +642,7 @@ export class ScriptedPlanner implements PlannerShape {
   private outcome(step: PlanningStep, schema: Schema.Top, prompt: string): Effect.Effect<{ output: unknown; costUsd: number | null; inputTokens: number | null }, TransportFault | UsageLimited | ClaudeCallFailed | ClaudeSessionTooLong | PlannerSessionTooLong> {
     step.onCall?.();
     if (step.fault !== undefined) return Effect.fail(new TransportFault({ agent: "claude", message: step.fault, status: null, networkCode: step.faultCode ?? null }));
-    if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed }));
+    if (step.callFailed !== undefined) return Effect.fail(new ClaudeCallFailed({ message: step.callFailed, agent: "claude" }));
     const refused = this.refusal(step, prompt);
     if (refused !== null) return Effect.fail(refused);
     if (step.failure !== undefined) return Effect.fail(callFailure(step.failure.message, step.failure.facts));
@@ -719,7 +719,7 @@ export class ScriptedPlanner implements PlannerShape {
       if (script.hang) return yield* Effect.never;
       if (script.unreachable) return yield* Effect.fail(new AgentUnreachable({ agent: "claude", attempts: 4, lastFault: "read ECONNRESET" }));
       if (script.sessionTooLong !== undefined) {
-        if (!self.continuedNow() || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: script.sessionTooLong }));
+        if (!self.continuedNow() || renewal === null) return yield* Effect.fail(new ClaudeSessionTooLong({ message: script.sessionTooLong, agent: "claude" }));
         const line = sessionReplacedLine(self.session, script.sessionTooLong);
         yield* self.renew;
         if (ui !== null) yield* ui.say(line);
@@ -818,9 +818,9 @@ export class ScriptedReviewer implements ReviewerShape {
         }).pipe(
           Effect.flatMap((reply): ReturnType<ReviewSession["review"]> =>
             reply.sessionTooLong && agent === "claudeReviewer"
-              ? Effect.fail(reply.thread === null ? new ClaudeSessionTooLong({ message: "Prompt is too long" }) : new ReviewSessionTooLong({ session: sessionId, message: "Prompt is too long" }))
+              ? Effect.fail(reply.thread === null ? new ClaudeSessionTooLong({ message: "Prompt is too long", agent: "claudeReviewer" }) : new ReviewSessionTooLong({ session: sessionId, message: "Prompt is too long" }))
               : reply.failure !== null
-                ? Effect.fail(agent === "codex" ? turnFailure(reply.failure, null, reply.failureReset ?? { kind: "unknown" }, reply.thread, SCRIPTED_CODEX_ZONE) : new ClaudeCallFailed({ message: codexFailureMessage(reply.failure) }))
+                ? Effect.fail(agent === "codex" ? turnFailure(reply.failure, null, reply.failureReset ?? { kind: "unknown" }, reply.thread, SCRIPTED_CODEX_ZONE) : new ClaudeCallFailed({ message: codexFailureMessage(reply.failure), agent: "claudeReviewer" }))
                 : reply.fault === null
                   ? (agent === "claudeReviewer" && this.record !== null ? this.record(agent, sessionId) : Effect.void).pipe(Effect.as({ text: reply.text, inputTokens: reply.inputTokens }))
                   : Effect.fail(new TransportFault({ agent, message: reply.fault, status: null, networkCode: reply.faultCode })),

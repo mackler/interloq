@@ -5,6 +5,9 @@ import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitWaitBasis, type TimeZoneName } from "../src/limitReset.ts";
+import { roleAndAgent, roleName, theRoleAndAgent } from "../src/agents.ts";
+/** Issue #280: a Claude Code line with the agent swapped for Codex, its role and its agent. */
+const swapped = (line: string): string => line.replaceAll(roleAndAgent("claude"), roleAndAgent("codex")).replaceAll(theRoleAndAgent("claude"), theRoleAndAgent("codex"));
 import * as prompts from "../src/prompts.ts";
 import { decodeServer } from "../src/protocol.ts";
 import { emptyRun, foldEvent, statusText } from "../web/src/state.ts";
@@ -37,32 +40,32 @@ test("every Codex wait line names Codex and the limit, and none names Claude", (
   }
 });
 
-test("the page's activity line for a Codex wait begins with Codex and names its limit", () => {
+test("the page's activity line for a Codex wait begins with the reviewer and names its limit (role names)", () => {
   for (const limitType of CODEX_TYPES) {
     const run = foldEvent(emptyRun(1), { time: "2026-11-03T19:13:00.000Z", event: { _tag: "Notified", event: { _tag: "UsageLimitWaiting", agent: "codex", purpose: "review", limitType, basis: { kind: "noKnownEnd", attempt: 1, passed: null }, fromMs: UNTIL - 300_000, untilMs: UNTIL, wait: 1, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null } } });
     const text = statusText(run.dashboard.status);
-    assert.ok(text.startsWith("Codex"), text);
+    assert.ok(text.startsWith(roleName("codex")), text);
     assert.ok(text.includes(prompts.limitName(limitType)), text);
   }
 });
 
 test("the refusal line names its agent and the message", () => {
-  assert.equal(prompts.limitRefusalLine("codex", "M"), "Codex refused the request: M");
-  assert.equal(prompts.limitRefusalLine("claude", "M"), "Claude Code refused the request: M");
+  assert.equal(prompts.limitRefusalLine("codex", "M"), "Reviewer (Codex) refused the request: M");
+  assert.equal(prompts.limitRefusalLine("claude", "M"), "Implementer (Claude Code) refused the request: M");
 });
 
-test("Claude Code's wait lines are unchanged", () => {
-  assert.equal(prompts.usageLimitTryingAgainLine("claude", "five_hour"), "Claude Code: trying again after the wait for the usage limit");
-  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Claude Code: the usage limit has lifted after 2:31:00; continuing");
-  assert.equal(prompts.usageLimitLiftedLine("claude", null, 9_060_000), "Claude Code: the usage limit has lifted after 2:31:00; continuing");
-  assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType: "seven_day" }), "You ended the wait for Claude Code's usage limit; Interloq is trying the request again now");
+test("Claude Code's wait lines name the implementer (role names)", () => {
+  assert.equal(prompts.usageLimitTryingAgainLine("claude", "five_hour"), "Implementer (Claude Code): trying again after the wait for the usage limit");
+  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
+  assert.equal(prompts.usageLimitLiftedLine("claude", null, 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
+  assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType: "seven_day" }), "You ended the wait for the usage limit of the implementer (Claude Code); Interloq is trying the request again now");
 });
 
 test("property: a Codex line is Claude Code's with the agent's name replaced, for every limit type and message", () => {
   const types = fc.constantFrom<string | null>(null, "five_hour", "seven_day", "overage", ...CODEX_TYPES);
   fc.assert(
     fc.property(types, fc.string().filter((m) => !m.includes("Claude Code") && !m.includes("Codex")), fc.nat({ max: 10_000_000 }), (limitType, message, waitedMs) => {
-      const same = (claude: string, codex: string) => assert.equal(claude.replaceAll("Claude Code", "Codex"), codex);
+      const same = (claude: string, codex: string) => assert.equal(swapped(claude), codex);
       // A Claude Code limit is never of a Codex type, so only the type's name in a Codex line differs from the noun
       // "usage limit" Claude Code's lines keep; both are given the same type here, as the seam test does.
       same(prompts.limitRefusalLine("claude", message), prompts.limitRefusalLine("codex", message));
@@ -91,21 +94,21 @@ const NO_END: LimitWaitBasis = { kind: "noKnownEnd", attempt: 2, passed: null };
 
 test("a reset read in an assumed zone names the zone and why; an instant's names none", () => {
   const zoned = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: UTC_ZONE }, UNTIL, "M");
-  assert.equal(zoned, "Codex: usage limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times");
+  assert.equal(zoned, "Reviewer (Codex): usage limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues; the reviewer (Codex) stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times");
   const past = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: UTC_ZONE }, UNTIL, "M");
-  assert.ok(past.endsWith("; Codex stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times"), past);
+  assert.ok(past.endsWith("; the reviewer (Codex) stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times"), past);
   const plain = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL, "M");
-  assert.equal(plain, "Claude Code: five-hour session limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues");
+  assert.equal(plain, "Implementer (Claude Code): five-hour session limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues");
 });
 
 test("a wait with no known end quotes the refusal, saying its message did not match a form Interloq reads", () => {
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "Quota exceeded."),
-    'Codex: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "Quota exceeded.". Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request',
+    'Reviewer (Codex): quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "Quota exceeded.". Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request',
   );
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, null),
-    "Codex: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
+    "Reviewer (Codex): quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
   );
   const quoting = prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "no stated end");
   assert.ok(quoting.includes('"no stated end"'), quoting);
@@ -132,10 +135,10 @@ test("the aggregate line of a run of refusals names the agent, the limit, the co
   const latest = first + 600_000;
   assert.equal(
     prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, 3, first, latest, latest + 300_000),
-    "Codex: usage limit; the request was refused 3 times, from 2026-11-10 01:10 UTC to 2026-11-10 01:20 UTC, the latest try at 2026-11-10 01:20 UTC; next try at 2026-11-10 01:25 UTC",
+    "Reviewer (Codex): usage limit; the request was refused 3 times, from 2026-11-10 01:10 UTC to 2026-11-10 01:20 UTC, the latest try at 2026-11-10 01:20 UTC; next try at 2026-11-10 01:25 UTC",
   );
   assert.equal(
-    prompts.limitRefusalsLine("claude", "five_hour", 2, first, latest, latest + 300_000).replaceAll("Claude Code", "Codex"),
+    prompts.limitRefusalsLine("claude", "five_hour", 2, first, latest, latest + 300_000).replace(roleAndAgent("claude"), roleAndAgent("codex")),
     prompts.limitRefusalsLine("codex", "five_hour", 2, first, latest, latest + 300_000),
   );
 });
@@ -155,12 +158,12 @@ test("a wait whose stated time has passed names that time and never says the mes
   );
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: UTC_ZONE } }, UNTIL, "M"),
-    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, read in UTC, the local time zone of the container the Codex CLI runs in, where it writes its times, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
+    "Reviewer (Codex): usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, read in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
   );
   // W3-R2-S18-1: with no zone assumed, the line carries no zone clause.
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL, "M"),
-    "Codex: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until Codex accepts a request",
+    "Reviewer (Codex): usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
   );
   assert.equal(
     prompts.usageLimitActivity(CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL),

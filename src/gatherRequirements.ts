@@ -1,5 +1,6 @@
 // Gather Requirements: the question list, its review, the terms, the clarification (src/conversation.ts), and the review of its result.
 
+import { ROLE_DISPLAY } from "./agents.ts";
 import { saveOptionFigures } from "./offer.ts";
 import { Effect } from "effect";
 import type { RunError } from "./errors.ts";
@@ -28,7 +29,7 @@ const explainTerms = (task: string, agreed: QuestionsFile["questions"], reviewed
       const written = yield* planningCall(prompts.termsPrompt(store.root, task), S.TermsWrite, "planning", "records", termsValidation<S.TermsWrite>(agreed));
       yield* saveTerms(written.output.entries);
       yield* saveOptionFigures(written.output.entries.flatMap((e) => e.proposed_answers), "the terms");
-      yield* store.converse(`## Explanations of terms proposed by Claude Code\n\n${yield* Effect.fromResult(renderTerms(written.output.entries, "link"))}\n`);
+      yield* store.converse(`## Explanations of terms proposed by ${ROLE_DISPLAY.implementer.phrase}\n\n${yield* Effect.fromResult(renderTerms(written.output.entries, "link"))}\n`);
       // Issue #86: reviewed terms are shown by their loop before its first review; unchecked ones when written.
       yield* reviewed ? reviewLoop(termsSubject(agreed)) : showDocument(termsSubject(agreed));
     }).pipe(Effect.provideService(Planner, planner));
@@ -59,7 +60,7 @@ export const prepareQuestionList = (task: string, terms: TermsMode): Effect.Effe
     const generated = yield* planningCall(prompts.questionListPrompt(task), S.QuestionList, "planning", "records", questionListValidation());
     yield* writeQuestions(task, generated.output);
     yield* saveOptionFigures(generated.output.questions.flatMap((q) => q.proposed_answers), "the question list");
-    yield* store.converse(`## Question list proposed by Claude Code\n\n${renderQuestions(generated.output, "link")}\n`);
+    yield* store.converse(`## Question list proposed by ${ROLE_DISPLAY.implementer.phrase}\n\n${renderQuestions(generated.output, "link")}\n`);
 
     const reviewed = yield* reviewLoop(questionSubject(task));
     // Issue #166 (requirements Q2): once the review ended with no counted issue, Codex reads each question's last

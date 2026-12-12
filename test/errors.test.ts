@@ -61,9 +61,9 @@ test("DecisionFormatUnreadable names the file, round-trips through decodeRunErro
 
 // Issue #122: a session too long for Claude Code to accept is a halt of its own, naming its cause.
 test("ClaudeSessionTooLong names the cause, round-trips through decodeRunError and is rendered by haltMessage", () => {
-  const error = new ClaudeSessionTooLong({ message: "Prompt is too long" });
-  assert.equal(haltMessage(error), `HALTED: ${sessionTooLongText("Prompt is too long")}`);
-  assert.match(sessionTooLongText("Prompt is too long"), /session/);
+  const error = new ClaudeSessionTooLong({ message: "Prompt is too long", agent: "claude" });
+  assert.equal(haltMessage(error), `HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`);
+  assert.match(sessionTooLongText("claude", "Prompt is too long"), /session/);
   assert.equal(decodeRunError({ _tag: "ClaudeSessionTooLong", message: "Prompt is too long" })?._tag, "ClaudeSessionTooLong");
 });
 

@@ -80,7 +80,7 @@ void noQuestions;
 
 test("Begin: round 1 starts with the Codex review and the initial observation is recorded", () => {
   const t = start();
-  assert.match(says(t), /^\nPlanning phase 1, cycle 1: Codex review \.\.\.$/m);
+  assert.match(says(t), /^\nPlanning phase 1, cycle 1: the reviewer review \.\.\.$/m);
   assert.doesNotMatch(says(t), /limit|round/);
   assert.deepEqual(last(t), { kind: "CallReviewer", round: 1, unexplained: null, exempt: [], parts: "all", withoutReview: [] });
   assert.deepEqual(t.state.observations, [{ round: 0, stage: "start", hash: "h0" }]);
@@ -114,7 +114,7 @@ test("a counted review saves the review, reports the count, and opens each rerai
   assert.deepEqual(d.asks, { kind: "pause", facts: { pause: "reraised", id: "A", history: [entry("A", "rejected")], issue: issue("A"), planner: null, taskDispute: false, effects: null } });
   // W1-R1-3 of issue #38: Codex's option states its concern and remedy.
   assert.deepEqual(d.options, [{ label: prompts.REVIEWER_POSITION, description: `p e ${prompts.positionLine(issue("A").concern, issue("A").remedy)}` }, { label: prompts.PLANNER_POSITION, description: "r" }]);
-  assert.equal(subjectOf(t.state.setup.heading, d.asks), "issue A, raised again after Claude Code did not accept it in full");
+  assert.equal(subjectOf(t.state.setup.heading, d.asks), "issue A, raised again after the implementer did not accept it in full");
   assert.deepEqual(last(t), { kind: "CallPlanner", round: 1, investigating: [] });
 });
 
@@ -157,7 +157,7 @@ test("the disputed pauses are opened beside the review in the decided order; the
   const t = run(afterReview([...log, entry("A", "clarification_requested")], [issue("A"), issue("B"), issue("N")]), { kind: "ResponseDecoded", response: resp, costUsd: null });
   const subjects = besides(t, "dispute").map((b) => (b.question.kind === "dispute" ? subjectOf(t.state.setup.heading, b.question.dispute.asks) : ""));
   assert.deepEqual(subjects.map((s) => s.split(",")[0].split(" against")[0]), ["issue A", "the accepted correction for C", "issue B", "issue N"]);
-  assert.equal(askedSubject(last(t), t.state), "question from Claude Code: Which?");
+  assert.equal(askedSubject(last(t), t.state), "question from the implementer: Which?");
   const step = advance(t.state, { kind: "DecisionGiven", text: "answer" });
   assert.deepEqual(last(step), { kind: "ApplyDecisions" });
   const applied = advance(step.state, { kind: "DecisionsApplied" });
@@ -260,7 +260,7 @@ test("idle rounds: a question beside the review after maxIdleRounds; an answer a
   // W1-R1-3 of issue #38: each entry names both agents' positions.
   const scripted = (agent: (c: string, r: string) => string) => agent(issue("A").concern, issue("A").remedy);
   const prose = blocksMarkdown(pauseProse(q.question.facts));
-  assert.ok(prose.endsWith(`accepted no issue in the last cycle.\n\nThe issues of the last cycle that led to no change:\n\n- In cycle 1, Codex raised it: p — Claude Code rejected it: rationale A ${scripted(prompts.reviewerPositionLine)} ${scripted(prompts.plannerPositionLine)}`), prose);
+  assert.ok(prose.endsWith(`accepted no issue in the last cycle.\n\nThe issues of the last cycle that led to no change:\n\n- In cycle 1, the reviewer raised it: p — the implementer rejected it: rationale A ${scripted(prompts.reviewerPositionLine)} ${scripted(prompts.plannerPositionLine)}`), prose);
   assert.equal(subjectOf(idle.state.setup.heading, { kind: "pause", facts: q.question.facts }), "the issues of the last 1 cycles that produced no amendment");
   assert.equal(idle.state.idle, 0);
   const decided = answering(idle, { key: q.key, text: "apply" });
@@ -673,7 +673,7 @@ test("issue #112: the four disputed pauses after a response are not asked when t
   assert.deepEqual(t.state.log.slice(log.length).filter((e) => e.source === "review").map((e) => [e.id, e.action]), [["A", "clarification_requested"], ["B", "rejected"], ["N", "rejected"]]);
   const withQuestion = { ...resp, questions_for_user: [questionOf({ context: "c", question: "Which?", terms: [], options: [] })] };
   const asked = advance(reviewed.state, { kind: "ResponseDecoded", response: withQuestion, costUsd: null });
-  assert.equal(askedSubject(last(asked), asked.state), "question from Claude Code: Which?");
+  assert.equal(askedSubject(last(asked), asked.state), "question from the implementer: Which?");
 });
 
 // Issue #156 (decisions Q1, Q2): in the subjects whose disputes the agents settle, a disputed pause whose latest answer

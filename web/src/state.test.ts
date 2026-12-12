@@ -99,7 +99,7 @@ describe("the status line (issue #22)", () => {
   });
 
   test("a tool use replaces Interloq's line, and Interloq's next line replaces the activity", () => {
-    for (const s of both([started, said("first"), call, tool])) expect(runOf(s, "implementation")?.dashboard.status).toEqual({ _tag: "Activity", text: "Codex — review — command: git diff" });
+    for (const s of both([started, said("first"), call, tool])) expect(runOf(s, "implementation")?.dashboard.status).toEqual({ _tag: "Activity", text: "Reviewer — review — command: git diff" });
     for (const s of both([started, call, tool, said("next")])) expect(statusOf(s)).toBe("next");
   });
 
@@ -114,9 +114,9 @@ describe("the status line (issue #22)", () => {
 
   test("a retry's and a usage limit's wait give the status the activity line's text", () => {
     const retrying = notified({ _tag: "TransportRetrying", wait: 1, agent: "codex", purpose: "review", attempt: 1, of: 3, delaySeconds: 5, fault: "stream disconnected", fromMs: 0, untilMs: 5000 });
-    for (const s of both([started, call, retrying])) expect(statusOf(s)).toBe("Codex — connection lost, retry 1 of 3 (stream disconnected)");
+    for (const s of both([started, call, retrying])) expect(statusOf(s)).toBe("Reviewer — connection lost, retry 1 of 3 (stream disconnected)");
     const waiting = notified({ _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
-    for (const s of both([started, waiting])) expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, 60_000)}`);
+    for (const s of both([started, waiting])) expect(statusOf(s)).toBe(`Implementer — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, 60_000)}`);
   });
 
   test("property: the status follows the last line or activity, and the replay folds as the live page does", () => {
@@ -143,9 +143,9 @@ describe("the status line (issue #22)", () => {
       const model = steps.reduce<{ tag: "Idle" | "Activity" | "Interloq"; text: string; calls: number }>((m, st) => {
         switch (st._tag) {
           case "say": return st.text.trim() === "" ? m : { ...m, tag: "Interloq", text: st.text.replace(/^[\r\n]+|[\r\n]+$/g, "") };
-          case "tool": return { ...m, tag: "Activity", text: `${m.calls > 0 ? "Codex — review" : "Codex"} — Read: ${st.target}` };
-          case "start": return { tag: "Activity", text: "Codex — review", calls: m.calls + 1 };
-          case "end": return m.calls === 0 ? m : { tag: "Activity", text: m.calls > 1 ? "Codex — review" : "Codex — review — done", calls: m.calls - 1 };
+          case "tool": return { ...m, tag: "Activity", text: `${m.calls > 0 ? "Reviewer — review" : "Reviewer"} — Read: ${st.target}` };
+          case "start": return { tag: "Activity", text: "Reviewer — review", calls: m.calls + 1 };
+          case "end": return m.calls === 0 ? m : { tag: "Activity", text: m.calls > 1 ? "Reviewer — review" : "Reviewer — review — done", calls: m.calls - 1 };
           case "phaseEnd": return { ...(m.tag === "Activity" ? { tag: "Idle" as const, text: "" } : m), calls: 0 };
         }
       }, { tag: "Idle", text: "", calls: 0 });
@@ -228,11 +228,11 @@ describe("ordering and the panels", () => {
     expect(claudeOf(fold(live([started, claudeSaid, notified({ _tag: "PlanWritten", phase: 1, revised: false })])))).toEqual({ heading: prompts.planWrittenHeading("Planning"), body: prompts.planWrittenBody(false, "Planning", prompts.documentLabel({ plan: 1 })), running: [] });
   });
 
-  test("reviews and responses go to the right panel as Codex and Claude Code messages", () => {
+  test("reviews and responses go to the right panel as the reviewer's and the implementer's messages", () => {
     const review = { issues: [{ id: "A", severity: "major" as const, location: "l", problem: "p", evidence: "e", concern: "c", remedy: "r" }] };
     const response = { dispositions: [{ id: "A", action: "accepted" as const, rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null }], self_corrections: [], reviewer_feedback: "", questions_for_user: [] };
     const s = fold(live([started, notified({ _tag: "ReviewReceived", subject: { plan: 1 }, round: 2, review, counted: 1 }), notified({ _tag: "ResponseReceived", subject: { plan: 1 }, round: 2, response })]));
-    expect(runOf(s, "implementation")?.right.map((m) => [m.author, m.heading])).toEqual([["codex", "Planning phase 1, cycle 2"], ["claude", "Planning phase 1, cycle 2"]]);
+    expect(runOf(s, "implementation")?.right.map((m) => [m.author, m.heading])).toEqual([["reviewer", "Planning phase 1, cycle 2"], ["implementer", "Planning phase 1, cycle 2"]]);
     expect(runOf(s, "implementation")?.right[0].body).toMatch(/\*\*\[A\]\*\*/);
     // The author is the message's; the body does not repeat it (aesthetic and minimalist design).
     expect(runOf(s, "implementation")?.right.map((m) => m.body)).not.toContainEqual(expect.stringMatching(/^### /));
@@ -270,11 +270,11 @@ describe("Claude Code's latest message and the answers on the dashboard (issue #
     for (const s of both([started, withRunning, notified({ _tag: "PlanWritten", phase: 1, revised: false })])) expect(claudeOf(s)?.running).toEqual([]);
   });
 
-  test("the activity line and the page's prompts say Claude", () => {
+  test("the activity line names the implementer (issue #280)", () => {
     const s = fold(live([started, notified({ _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId: "claude-1" })]));
-    expect(statusOf(s)).toBe("Claude — planning");
+    expect(statusOf(s)).toBe("Implementer — planning");
     const tool = fold(live([started, notified({ _tag: "ToolUsed", agent: "claude", tool: "Read", target: "x", callId: "claude-1" })]));
-    expect(statusOf(tool)).toBe("Claude — Read: x");
+    expect(statusOf(tool)).toBe("Implementer — Read: x");
   });
 
   test("a presented question is held with its options by the pending prompt, live and after a replay (S5, S26)", () => {
@@ -381,7 +381,7 @@ test("every prompt is shown in the page's words, without the hint's key conventi
 describe("activity and timeline", () => {
   test("the activity line shows the last agent event and is cleared at the end of a phase", () => {
     const s1 = fold(live([started, notified({ _tag: "AgentCallStarted", agent: "codex", purpose: "review", callId: "codex-1" }), notified({ _tag: "ToolUsed", agent: "codex", tool: "command", target: "git diff", callId: "codex-1" })]));
-    expect(statusOf(s1)).toBe("Codex — review — command: git diff");
+    expect(statusOf(s1)).toBe("Reviewer — review — command: git diff");
     expect(runOf(s1, "implementation")?.busy).toBe(true);
     const s2 = fold([{ type: "event", run: 1, seq: 3, time: at(3), event: notified({ _tag: "PhaseEnded", phase: { kind: "planning", n: 1 }, result: "converged" }) }], s1);
     expect(statusOf(s2)).toBe("");
@@ -389,10 +389,10 @@ describe("activity and timeline", () => {
 
   test("the activity line names a call's purpose in the user's words: clarification and implementation (issues #14, #21)", () => {
     const of = (purpose: string) => statusOf(fold(live([started, notified({ _tag: "AgentCallStarted", agent: "claude", purpose, callId: "claude-1" })])));
-    expect(of("clarification")).toBe("Claude — clarification");
-    expect(of("execution")).toBe("Claude — implementation");
-    expect(of("planning")).toBe("Claude — planning");
-    expect(of("review")).toBe("Claude — review");
+    expect(of("clarification")).toBe("Implementer — clarification");
+    expect(of("execution")).toBe("Implementer — implementation");
+    expect(of("planning")).toBe("Implementer — planning");
+    expect(of("review")).toBe("Implementer — review");
   });
 
   test("the question phase stays active through its review loops until PhaseEnded; each loop has its own group; replay agrees", () => {
@@ -1146,8 +1146,8 @@ describe("a replay of a question phase", () => {
     const s = fold(messages);
     const right = runOf(s, "implementation")?.right.map((m) => `${m.author}:${m.body}`) ?? [];
     expect(right.length).toBe(2);
-    expect(right[0]).toMatch(/^codex:.*The list does not ask for the database\./s);
-    expect(right[1]).toMatch(/^claude:.*\[Q-R1-1\]\*\* accepted: Added the database question\./s);
+    expect(right[0]).toMatch(/^reviewer:.*The list does not ask for the database\./s);
+    expect(right[1]).toMatch(/^implementer:.*\[Q-R1-1\]\*\* accepted: Added the database question\./s);
     expect(runOf(s, "implementation")?.dashboard.clarificationHelp).toBe(prompts.clarificationHelp("Clarification"));
     expect(claudeOf(s)).toEqual({ heading: "Clarification", body: "Which database should the service use?\n1. PostgreSQL\n2. SQLite", running: [] });
     expect(runOf(s, "implementation")?.dashboard.models).toEqual({ claude: null, codex: prompts.modelLine({ agent: "codex", name: null }), claudeReviewer: null });
@@ -1180,7 +1180,7 @@ describe("the time of a message", () => {
 
   test("another author shows the time, however close", () => {
     const s = fold(live([started, review, response, review], 1, [0, 0, 1, 2]));
-    expect(runOf(s, "implementation")?.right.map((m) => m.author)).toEqual(["codex", "claude", "codex"]);
+    expect(runOf(s, "implementation")?.right.map((m) => m.author)).toEqual(["reviewer", "implementer", "reviewer"]);
     expect(shown(s)).toEqual([true, true, true]);
   });
 
@@ -1215,21 +1215,21 @@ describe("the time of a message", () => {
   });
 
   test("showsTime: no message before, another author, more than 120 s since the last time shown, or a time that cannot be read", () => {
-    const m = { key: "1-1", author: "codex" as const, heading: null, body: "a", format: "markdown" as const, time: at(0), showTime: true, band: null };
-    const next = (author: "codex" | "claude", time: string, band: Band | null = null) => ({ author, band, time });
-    expect(showsTime(undefined, null, next("codex", at(0)))).toBe(true);
-    expect(showsTime(m, at(0), next("claude", at(1)))).toBe(true);
-    expect(showsTime(m, at(0), next("codex", at(120)))).toBe(false);
-    expect(showsTime(m, at(0), next("codex", at(121)))).toBe(true);
+    const m = { key: "1-1", author: "reviewer" as const, heading: null, body: "a", format: "markdown" as const, time: at(0), showTime: true, band: null };
+    const next = (author: "reviewer" | "implementer", time: string, band: Band | null = null) => ({ author, band, time });
+    expect(showsTime(undefined, null, next("reviewer", at(0)))).toBe(true);
+    expect(showsTime(m, at(0), next("implementer", at(1)))).toBe(true);
+    expect(showsTime(m, at(0), next("reviewer", at(120)))).toBe(false);
+    expect(showsTime(m, at(0), next("reviewer", at(121)))).toBe(true);
     // Measured from the last time shown, not from the message just before (issue #15).
-    expect(showsTime({ ...m, time: at(100) }, at(0), next("codex", at(121)))).toBe(true);
-    expect(showsTime(m, at(0), next("codex", "not a time"))).toBe(true);
-    expect(showsTime(m, "not a time", next("codex", at(1)))).toBe(true);
+    expect(showsTime({ ...m, time: at(100) }, at(0), next("reviewer", at(121)))).toBe(true);
+    expect(showsTime(m, at(0), next("reviewer", "not a time"))).toBe(true);
+    expect(showsTime(m, "not a time", next("reviewer", at(1)))).toBe(true);
     // The first message of a band: measured from the band's label, whoever wrote it (G-R1-1).
     const band: Band = { key: "planning-1", kind: "planning", name: "Planning 1", began: at(100) };
-    expect(showsTime(m, at(0), next("claude", at(130), band))).toBe(false);
-    expect(showsTime(undefined, null, next("claude", at(221), band))).toBe(true);
-    expect(showsTime({ ...m, band, time: at(130), showTime: false }, at(100), next("codex", at(200), band))).toBe(false);
+    expect(showsTime(m, at(0), next("implementer", at(130), band))).toBe(false);
+    expect(showsTime(undefined, null, next("implementer", at(221), band))).toBe(true);
+    expect(showsTime({ ...m, band, time: at(130), showTime: false }, at(100), next("reviewer", at(200), band))).toBe(false);
   });
 });
 
@@ -1394,7 +1394,7 @@ test("a decision's ResponseReceived is one Claude message in the right panel, li
   const events: RunEvent[] = [started, phase, notified({ _tag: "ResponseReceived", subject: { decision: 1 }, round: 1, response })];
   const before = fold(live([started, phase]));
   for (const s of [fold(live(events)), replayed(events)]) {
-    expect(runOf(s, "implementation")?.right.map((m) => m.author)).toEqual(["claude"]);
+    expect(runOf(s, "implementation")?.right.map((m) => m.author)).toEqual(["implementer"]);
     expect(runOf(s, "implementation")?.right[0].body).toMatch(/D1-R1-1/);
     expect(runOf(s, "implementation")?.timeline).toEqual(runOf(before, "implementation")?.timeline);
   }
@@ -1573,7 +1573,7 @@ describe("the whole run in the timeline", () => {
       expect(runOf(s, "implementation")?.busy).toBe(true);
       expect(runOf(s, "implementation")?.calls.some((c) => c.purpose === "execution")).toBe(true);
     }
-    expect(statusOf(nested)).toBe("Codex — review");
+    expect(statusOf(nested)).toBe("Reviewer — review");
     expect(statusOf(resumed)).toBe(statusOf(executing));
     expect(runOf(resumed, "implementation")?.calls.at(-1)?.startedAt).toBe(runOf(executing, "implementation")?.calls.at(-1)?.startedAt);
     const ended = fold(live([...prefix, end("claude")]));
@@ -1619,19 +1619,19 @@ describe("transport retries on the activity line", () => {
   const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
 
   test("a retry shows the agent, the attempt of the retries and the fault, and the retried call keeps it", () => {
-    for (const s of both([started, notified(call), notified(failed), notified(retrying)])) expect(statusOf(s)).toBe("Codex — connection lost, retry 2 of 3 (stream disconnected)");
-    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call)])) expect(statusOf(s)).toBe("Codex — review — connection lost, retry 2 of 3 (stream disconnected)");
+    for (const s of both([started, notified(call), notified(failed), notified(retrying)])) expect(statusOf(s)).toBe("Reviewer — connection lost, retry 2 of 3 (stream disconnected)");
+    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call)])) expect(statusOf(s)).toBe("Reviewer — review — connection lost, retry 2 of 3 (stream disconnected)");
   });
 
   test("the retry clears when the call recovers or a call ends well", () => {
-    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call), notified({ _tag: "TransportRecovered", agent: "codex" })])) expect(statusOf(s)).toBe("Codex — review");
-    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call), notified({ _tag: "AgentCallEnded", agent: "codex", ok: true, callId: "codex-1" }), notified(call)])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call), notified({ _tag: "TransportRecovered", agent: "codex" })])) expect(statusOf(s)).toBe("Reviewer — review");
+    for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call), notified({ _tag: "AgentCallEnded", agent: "codex", ok: true, callId: "codex-1" }), notified(call)])) expect(statusOf(s)).toBe("Reviewer — review");
   });
 
   test("the SDK's own reconnection during a call is shown on the activity line", () => {
     const reconnecting: UiEvent = { _tag: "AgentReconnecting", agent: "claude", by: "sdk", attempt: 2, of: 10, delayMs: 1500, detail: "status 503, server_error", callId: "claude-1" };
     for (const s of both([started, notified({ _tag: "AgentCallStarted", agent: "claude", purpose: "planning", callId: "claude-1" }), notified(reconnecting)])) {
-      expect(statusOf(s)).toBe("Claude — planning — reconnecting 2 of 10 (status 503, server_error)");
+      expect(statusOf(s)).toBe("Implementer — planning — reconnecting 2 of 10 (status 503, server_error)");
     }
   });
 
@@ -1651,9 +1651,9 @@ describe("transport retries on the activity line", () => {
 
   test("a tool event of the latest call is labeled by it, and one of no running call by its agent alone", () => {
     const command: UiEvent = { _tag: "ToolUsed", agent: "codex", tool: "command", target: "git diff", callId: "codex-1" };
-    expect(labelOf([started, notified(clarification), notified(review), notified(command)])).toBe("Codex — review — command: git diff");
+    expect(labelOf([started, notified(clarification), notified(review), notified(command)])).toBe("Reviewer — review — command: git diff");
     const stray: UiEvent = { _tag: "ToolUsed", agent: "claude", tool: "Read", target: "x", callId: "claude-9" };
-    expect(labelOf([started, notified(clarification), notified(review), notified(stray)])).toBe("Claude — Read: x");
+    expect(labelOf([started, notified(clarification), notified(review), notified(stray)])).toBe("Implementer — Read: x");
   });
 
   test("a reconnection of an earlier call that still runs is labeled by that call", () => {
@@ -1675,13 +1675,13 @@ describe("the retry state after the retries are exhausted", () => {
 
   test("a Claude call of Help me decide after the exhausted Codex retries shows no retry text", () => {
     for (const s of both([started, notified(codexCall), notified(codexFailed), notified(retrying), notified(codexCall), notified(codexFailed), notified(claudeCall)])) {
-      expect(statusOf(s)).toBe("Claude — planning");
+      expect(statusOf(s)).toBe("Implementer — planning");
     }
   });
 
   test("a retried call that fails again: the next call of the same agent shows no retry text either", () => {
     for (const s of both([started, notified(codexCall), notified(codexFailed), notified(retrying), notified(codexCall), notified(codexFailed), notified(codexCall)])) {
-      expect(statusOf(s)).toBe("Codex — review");
+      expect(statusOf(s)).toBe("Reviewer — review");
     }
   });
 });
@@ -2015,7 +2015,7 @@ describe("a wait for a usage limit", () => {
   test("the wait sets limitWait, and the activity line names the limit and the instant it lifts", () => {
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor)])) {
       expect(shownLimitWait(runOf(s, "implementation")!)).toEqual({ agent: "claude", purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, waitId: 1, refusalUrl: null, refusals: 1, firstRefusalMs: FROM, latestRefusalMs: FROM });
-      expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`);
+      expect(statusOf(s)).toBe(`Implementer — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`);
       expect(statusOf(s)).toContain("five-hour session limit");
       expect(statusOf(s)).toContain("08:03 UTC");
     }
@@ -2025,7 +2025,7 @@ describe("a wait for a usage limit", () => {
   test("the activity line of each basis is usageLimitActivity for it", () => {
     for (const basis of [{ kind: "reset", assumedZone: null }, { kind: "pastReset", namedMs: FROM - 60_000, assumedZone: null }, { kind: "noKnownEnd", attempt: 2, passed: null }] as const) {
       const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "planning", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
-      for (const s of both([started, notified(call), notified(failed), notified(event)])) expect(statusOf(s)).toBe(`Claude — ${prompts.usageLimitActivity(event.limitType, event.basis, event.untilMs)}`);
+      for (const s of both([started, notified(call), notified(failed), notified(event)])) expect(statusOf(s)).toBe(`Implementer — ${prompts.usageLimitActivity(event.limitType, event.basis, event.untilMs)}`);
     }
   });
 
@@ -2034,7 +2034,7 @@ describe("a wait for a usage limit", () => {
     const basis = { kind: "noKnownEnd", attempt: 2, passed: { namedMs: FROM - 60_000, assumedZone: null } } as const;
     const event: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "codex", purpose: "review", limitType: null, basis, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
     for (const s of both([started, notified(event)])) {
-      expect(statusOf(s)).toBe(`Codex — ${prompts.usageLimitActivity(null, basis, UNTIL)}`);
+      expect(statusOf(s)).toBe(`Reviewer — ${prompts.usageLimitActivity(null, basis, UNTIL)}`);
       expect(statusOf(s)).toContain("has passed");
       expect(statusOf(s)).not.toContain("no time read");
     }
@@ -2045,7 +2045,7 @@ describe("a wait for a usage limit", () => {
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified({ _tag: "UsageLimitWaitEnded", wait: 1 })])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted)])) expect(runOf(s, "implementation")?.limitWaits.length).toBe(1);
     for (const s of both([started, notified(call), notified(failed), notified(waitingFor), endedEvent(INTERRUPTED)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
-    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified({ _tag: "UsageLimitWaitEnded", wait: 1 }), notified(call)])) expect(statusOf(s)).toBe("Claude — planning");
+    for (const s of both([started, notified(call), notified(failed), notified(waitingFor), notified(lifted), notified({ _tag: "UsageLimitWaitEnded", wait: 1 }), notified(call)])) expect(statusOf(s)).toBe("Implementer — planning");
   });
 
   // Issue #139: the pause a run's tab shows, its end known only for a stated reset.
@@ -2334,7 +2334,7 @@ describe("the countdown of a retry's wait", () => {
     for (const s of both([started, notified(call), notified(failed), notified(retrying)])) expect(runOf(s, "implementation")?.retry?.wait).toEqual({ fromMs: 1000, untilMs: 6000, waitId: 1 });
     for (const s of both([started, notified(call), notified(failed), notified(retrying), notified(call)])) {
       expect(runOf(s, "implementation")?.retry?.wait).toBe(null);
-      expect(statusOf(s)).toBe("Codex — review — connection lost, retry 1 of 3 (stream disconnected)");
+      expect(statusOf(s)).toBe("Reviewer — review — connection lost, retry 1 of 3 (stream disconnected)");
     }
     for (const s of both([started, notified(call), notified(failed), notified(retrying), notified({ _tag: "TransportRecovered", agent: "codex" })])) expect(runOf(s, "implementation")?.retry).toBe(null);
   });
@@ -2347,7 +2347,7 @@ describe("the countdown of a retry's wait", () => {
     }
     for (const s of both([started, notified(call), notified(trackerRetrying), notified({ _tag: "TrackerRecovered", tracker: "GitHub" })])) {
       expect(runOf(s, "implementation")?.retry).toBe(null);
-      expect(statusOf(s)).toBe("Codex — review");
+      expect(statusOf(s)).toBe("Reviewer — review");
     }
   });
   // Issue #219: a tracker's rate-limit wait is counted down as a repeat is, its wait endable, cleared by its end and by the recovery.
@@ -2622,10 +2622,10 @@ describe("calls that overlap", () => {
   test("two overlapping calls ending in either order each leave the other running and named", () => {
     const first = runAfter([start("claude-1", "clarification"), start("claude-2", "planning"), end("claude-1")]);
     expect(first?.calls.map((c) => c.purpose)).toEqual(["planning"]);
-    expect(statusOf(first)).toBe(`Claude — ${prompts.purposeLabel("planning")}`);
+    expect(statusOf(first)).toBe(`Implementer — ${prompts.purposeLabel("planning")}`);
     const second = runAfter([start("claude-1", "clarification"), start("claude-2", "planning"), end("claude-2")]);
     expect(second?.calls.map((c) => c.purpose)).toEqual(["clarification"]);
-    expect(statusOf(second)).toBe(`Claude — ${prompts.purposeLabel("clarification")}`);
+    expect(statusOf(second)).toBe(`Implementer — ${prompts.purposeLabel("clarification")}`);
   });
   test("a nested call's end restores the outer one, and an end of no running call changes nothing", () => {
     expect(runAfter([start("claude-1", "execution"), start("claude-2", "decision"), end("claude-2")])?.calls.map((c) => c.purpose)).toEqual(["execution"]);
@@ -2655,8 +2655,8 @@ describe("a wait outlives calls other than the one it waits for", () => {
   const termsEnded: UiEvent = { _tag: "AgentCallEnded", agent: "claude", ok: true, callId: "claude-2" };
   const limited: UiEvent = { _tag: "UsageLimitWaiting", wait: 1, agent: "claude", purpose: "clarification", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: FROM, untilMs: UNTIL, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null };
   const retrying: UiEvent = { _tag: "TransportRetrying", wait: 1, agent: "claude", purpose: "clarification", attempt: 1, of: 3, delaySeconds: 5, fault: "socket hang up", fromMs: FROM, untilMs: FROM + 5000 };
-  const limitText = `Claude — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`;
-  const retryText = "Claude — connection lost, retry 1 of 3 (socket hang up)";
+  const limitText = `Implementer — ${prompts.usageLimitActivity("five_hour", { kind: "reset", assumedZone: null }, UNTIL)}`;
+  const retryText = "Implementer — connection lost, retry 1 of 3 (socket hang up)";
   const before = [started, notified(clarificationCall), notified(clarificationFailed)];
   const both = (events: readonly RunEvent[]) => [fold(live(events)), replayed(events)];
 
@@ -2673,7 +2673,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
       expect(runOf(s, "implementation")?.retry?.wait).toEqual({ fromMs: FROM, untilMs: FROM + 5000, waitId: 1 });
       expect(statusOf(s)).toBe(retryText);
     }
-    for (const s of both([...before, notified(retrying), notified(reviewCall)])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([...before, notified(retrying), notified(reviewCall)])) expect(statusOf(s)).toBe("Reviewer — review");
   });
 
   test("a Claude call of another purpose leaves the waits too", () => {
@@ -2692,7 +2692,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
     for (const s of both([...before, notified(limited), notified(reviewCall), notified(reviewEnded), notified({ _tag: "UsageLimitWaitEnded", wait: 1 }), notified(clarificationAgain)])) expect(runOf(s, "implementation")?.limitWaits).toEqual([]);
     for (const s of both([...before, notified(retrying), notified(reviewCall), notified(reviewEnded), notified(clarificationAgain)])) {
       expect(runOf(s, "implementation")?.retry?.wait).toBe(null);
-      expect(statusOf(s)).toBe("Claude — clarification — connection lost, retry 1 of 3 (socket hang up)");
+      expect(statusOf(s)).toBe("Implementer — clarification — connection lost, retry 1 of 3 (socket hang up)");
     }
     for (const s of both([...before, notified(retrying), notified(clarificationAgain), notified(clarificationAgainEnded)])) expect(runOf(s, "implementation")?.retry).toBe(null);
   });
@@ -2705,7 +2705,7 @@ describe("a wait outlives calls other than the one it waits for", () => {
   // Issue #201: a try for an unreachable network shows what is waited for and counts down to the next try; it is no
   // pending prompt, so the tab carries no waiting mark.
   const networkWait: UiEvent = { _tag: "NetworkRetrying", wait: 1, agent: "claude", purpose: "clarification", what: "a clarification turn", attempt: 2, code: "EAI_AGAIN", delaySeconds: 60, fault: "API Error (EAI_AGAIN)", fromMs: FROM, untilMs: FROM + 60_000 };
-  const networkText = `Claude — ${prompts.networkRetryActivity("EAI_AGAIN", 2)}`;
+  const networkText = `Implementer — ${prompts.networkRetryActivity("EAI_AGAIN", 2)}`;
 
   test("a network try sets the retry with its wait and the status, and is no pending prompt", () => {
     for (const s of both([...before, notified(networkWait)])) {
@@ -4113,7 +4113,7 @@ describe("issue #264: overlapping waits for a usage limit", () => {
   // concern, whatever Interloq says meanwhile; a running call's label and its tool activity stand while it runs.
   const activityOf = (w: UiEvent) => {
     const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
-    return `Codex — ${prompts.usageLimitActivity(e.limitType, e.basis, e.untilMs)}`;
+    return `Reviewer — ${prompts.usageLimitActivity(e.limitType, e.basis, e.untilMs)}`;
   };
   const waitLineOf = (w: UiEvent) => {
     const e = w as Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
@@ -4134,7 +4134,7 @@ describe("issue #264: overlapping waits for a usage limit", () => {
     for (const s of both([...announced, ...naturalEnd(2)])) expect(statusOf(s)).toBe(activityOf(A));
     for (const s of both([...announced, ...earlyEnd(2)])) expect(statusOf(s)).toBe(activityOf(A));
     for (const s of both([...announced, aggregate])) expect(statusOf(s)).toBe(activityOf(A));
-    for (const s of both([...announced, stepCall])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([...announced, stepCall])) expect(statusOf(s)).toBe("Reviewer — review");
     for (const s of both([...announced, stepCall, stepEnded])) expect(statusOf(s)).toBe(activityOf(A));
     for (const s of both([...announced, ...naturalEnd(2), ...naturalEnd(1)])) expect(statusOf(s)).not.toBe(activityOf(A));
   });
@@ -4192,7 +4192,7 @@ describe("issue #264: overlapping waits for a usage limit", () => {
     const longR = repeated(21, 3, FROM + 2 * STEP, FROM + 2 * 86_400_000, RESET);
     const base = [started, notified(longR), said(aggregateOf(longR))];
     for (const s of both([...base, notified(B), waitLineOf(B), ...naturalEnd(2)])) expect(statusOf(s)).toBe(aggregateOf(longR));
-    for (const s of both([...base, notified(B), waitLineOf(B), stepCall])) expect(statusOf(s)).toBe("Codex — review");
+    for (const s of both([...base, notified(B), waitLineOf(B), stepCall])) expect(statusOf(s)).toBe("Reviewer — review");
     for (const s of both([...base, notified(R2), said(aggregateOf(R2)), ...naturalEnd(21)])) expect(statusOf(s)).toBe(aggregateOf(R2));
     for (const s of both([...base, notified(R2), said(aggregateOf(R2)), ...earlyEnd(21)])) expect(statusOf(s)).toBe(aggregateOf(R2));
     for (const s of both([...base, endedEvent(INTERRUPTED)])) expect(statusOf(s)).not.toBe(aggregateOf(longR));

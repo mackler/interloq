@@ -8,10 +8,10 @@ test("the fallback's line names the heading, the cycle, Codex's message, the mod
   fc.assert(
     fc.property(fc.string({ minLength: 1 }), fc.integer({ min: 1, max: 99 }), fc.string({ minLength: 1 }).filter((t) => t.trim() !== ""), fc.string({ minLength: 1 }), fc.constantFrom("check" as const, "review" as const), (heading, round, declined, model, pass) => {
       const line = prompts.fallbackReviewerLine(heading, round, declined, model, pass);
-      for (const part of [heading, `cycle ${round}`, declined.trim(), model, `rest of this ${pass}`, "starts with Codex again"]) assert.ok(line.includes(part), part);
+      for (const part of [heading, `cycle ${round}`, declined.trim(), model, `rest of this ${pass}`, "starts with the reviewer (Codex) again"]) assert.ok(line.includes(part), part);
     }),
   );
-  assert.match(prompts.fallbackReviewerLine("Code review 1", 2, "", "m", "review"), /Codex declined \(a limit\)/);
+  assert.match(prompts.fallbackReviewerLine("Code review 1", 2, "", "m", "review"), /the reviewer \(Codex\) declined \(a limit\)/);
 });
 
 test("the too-long line names the session, the cause and the round going on in a new session", () => {

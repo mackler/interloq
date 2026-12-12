@@ -66,7 +66,7 @@ const assertTail = (probe: WiringProbe, mode: RunMode = "implementation"): void 
 test("a finished run prints the plan path and exits 0", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] });
   assert.equal(await runProgram(probe, wiring), 0);
-  assert.match(said(probe), /Claude Code reports that the task is finished after 1 implementation phase\(s\)\./);
+  assert.match(said(probe), /The implementer reports that the task is finished after 1 implementation phase\(s\)\./);
   assert.match(said(probe), new RegExp(`Plan: ${path.join(probe.dir, "plan.md")}\\nConversation record: ${probe.dir}/conversation.md`));
   assert.ok(said(probe).includes(sessionLine(probe, "test-session")));
   assertTail(probe);
@@ -76,7 +76,7 @@ test("a halt prints HALTED and the reason, the session id and the usage, and exi
   // Issue #6 (F1): a plan write without the plan, twice, halts after the repair turn.
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions }, { output: noQuestions }] });
   assert.equal(await runProgram(probe, wiring), 1);
-  assert.match(said(probe), /HALTED: the reply of Claude Code does not match its schema: [^]*\nState is preserved in .*plan-review\/runs\/[^/\s]+\./);
+  assert.match(said(probe), /HALTED: the reply of the implementer \(Claude Code\) does not match its schema: [^]*\nState is preserved in .*plan-review\/runs\/[^/\s]+\./);
   assertTail(probe);
   assertHaltRecorded(probe);
 });
@@ -85,10 +85,10 @@ test("the project directory of the start is used, and the config of that project
   const repo = tempRepo();
   const { wiring, probe } = testWiring(repo, { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], config: { maxRounds: 3 } });
   assert.equal(await runProgram(probe, wiring), 0);
-  assert.match(said(probe), /Planning phase 1, cycle 1: Codex review \.\.\./);
+  assert.match(said(probe), /Planning phase 1, cycle 1: the reviewer review \.\.\./);
   // Issue #6: one iteration, so the phases carry no number.
   assert.match(said(probe), /\nPlanning: requesting the initial plan/);
-  assert.match(said(probe), /\nImplementation: Claude Code implements the plan/);
+  assert.match(said(probe), /\nImplementation: the implementer implements the plan/);
   assert.match(said(probe), /\nImplementation ended with status: finished/);
   assert.ok(said(probe).includes(workReviewBeganLine(phaseName({ kind: "work", n: 1 }, 1))));
   assert.match(said(probe), /finished after 1 implementation phase\(s\)\./);
@@ -304,8 +304,8 @@ test("interrupt one minute into a weekly usage-limit wait: the summary printed r
   const exit = await Effect.runPromise(Fiber.await(fiber));
   assertInterrupted(probe, exit);
   const text = said(probe);
-  assert.ok(text.indexOf("INTERRUPTED by the user.") < text.indexOf("Waited for Claude Code's usage limits"), "the summary is not after the interruption");
-  assert.match(text, /Waited for Claude Code's usage limits: 1 time, 1:00 in all \(the last interrupted\)\./);
+  assert.ok(text.indexOf("INTERRUPTED by the user.") < text.indexOf("Waited for the agents' usage limits"), "the summary is not after the interruption");
+  assert.match(text, /Waited for the agents' usage limits: 1 time, 1:00 in all \(the last interrupted\)\./);
 });
 
 // Issue #122: every phase of an implementation run has a session of its own, so its end names no main session; the
@@ -321,7 +321,7 @@ test("issue #122: a run of two iterations ends with the implementation's session
   const lines = probe.ui.said.flatMap((text) => text.split("\n"));
   assert.equal(lines.at(-2), sessionLine(probe, null, "implementation"));
   assert.doesNotMatch(lines.at(-2) ?? "", /main session/);
-  assert.match(lines.at(-1) ?? "", /Claude Code: 4 calls in 4 sessions/);
+  assert.match(lines.at(-1) ?? "", /Implementer \(Claude Code\): 4 calls in 4 sessions/);
 });
 
 test("issue #122: a refinement run ends naming its one session", async () => {
@@ -409,7 +409,7 @@ test("a project without a configured tracker halts the run with 1 before any age
 test("a plan write refused because the session is too long halts with 1, naming the session as the cause", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ sessionTooLong: "Prompt is too long" }] });
   assert.equal(await runProgram(probe, wiring), 1);
-  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("Prompt is too long")}`), said(probe));
+  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`), said(probe));
   assert.doesNotMatch(said(probe), /Claude Code planning call failed/);
   assertTail(probe);
   assertHaltRecorded(probe);
@@ -418,7 +418,7 @@ test("a plan write refused because the session is too long halts with 1, naming 
 test("an execution refused because the session is too long halts with 1, with no work review and no question", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }], execScripts: [{ sessionTooLong: "Prompt is too long" }] });
   assert.equal(await runProgram(probe, wiring), 1);
-  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("Prompt is too long")}`), said(probe));
+  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`), said(probe));
   assert.equal(fs.existsSync(path.join(probe.dir, "work-review-1")), false);
   assert.deepEqual(probe.ui.asked, []);
   assertHaltRecorded(probe);
@@ -461,7 +461,7 @@ test("issue #193: a halt whose record cannot be written still ends with 1 and sa
   });
   records = () => probe.dir;
   assert.equal(await runProgram(probe, wiring), 1);
-  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("Prompt is too long")}`), said(probe));
+  assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`), said(probe));
   assertTail(probe);
 });
 

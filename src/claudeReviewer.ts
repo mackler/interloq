@@ -17,8 +17,8 @@ import { Decider, type DeciderShape, type PlannerShape, REVIEW_PURPOSE, type Rev
 const decidesNothing: DeciderShape = {
   at: () => decidesNothing,
   withTask: () => decidesNothing,
-  decide: () => Effect.fail(new ClaudeCallFailed({ message: prompts.REVIEWER_DECIDES_NOTHING })),
-  explain: () => Effect.fail(new ClaudeCallFailed({ message: prompts.REVIEWER_DECIDES_NOTHING })),
+  decide: () => Effect.fail(new ClaudeCallFailed({ message: prompts.REVIEWER_DECIDES_NOTHING, agent: "claudeReviewer" })),
+  explain: () => Effect.fail(new ClaudeCallFailed({ message: prompts.REVIEWER_DECIDES_NOTHING, agent: "claudeReviewer" })),
 };
 
 /** One session over a fresh planner: the role sentence before every prompt; a refusal as too long after its first turn is ReviewSessionTooLong. */
@@ -44,11 +44,11 @@ const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Eff
                     return yield* Effect.fail(e);
                   case "ClaudeSessionTooLong":
                   case "PlannerSessionTooLong":
-                    if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(new ClaudeSessionTooLong({ message: e.message }));
+                    if ((yield* Ref.get(answered)) === 0) return yield* Effect.fail(new ClaudeSessionTooLong({ message: e.message, agent: "claudeReviewer" }));
                     return yield* Effect.fail(new ReviewSessionTooLong({ session: e._tag === "PlannerSessionTooLong" ? e.session : ((yield* planner.sessionId) ?? ""), message: e.message }));
                   default:
                     // Any other failure of Interloq's own during the call (a record's failures are handled above): the turn failed.
-                    return yield* Effect.fail(new ClaudeCallFailed({ message: describe(e) }));
+                    return yield* Effect.fail(new ClaudeCallFailed({ message: describe(e), agent: "claudeReviewer" }));
                 }
               }),
             ),

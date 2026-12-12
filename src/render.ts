@@ -121,12 +121,12 @@ const answerFigures = (entry: TermsEntry, figures: FigureRendering): string =>
 
 /** The lines said for a clarification turn, in order; the page shows the turn once and absorbs these lines (plan 4.2). */
 export const clarificationSays = (turn: TurnText): readonly string[] =>
-  turn.kind === "summary_proposed" ? [`\n${turn.message}\n`, `Summary proposed by Claude Code:\n\n${turn.summary}\n`] : [`\n${turn.message}\n`];
+  turn.kind === "summary_proposed" ? [`\n${turn.message}\n`, `${words.SUMMARY_PROPOSED_HEADING}\n\n${turn.summary}\n`] : [`\n${turn.message}\n`];
 
 
 /** Codex's half of a round (the page shows it as Codex's message). */
 export const renderReview = (review: Review): string =>
-  `### Codex\n\n${review.issues.map((i) => `- **[${i.id}]** (${i.severity}, ${i.location}) ${i.problem}\n  Evidence: ${i.evidence}${positionText(i)}${isEffectIssue(i) ? `\n  ${words.reviewerEffectLine(i[WORK_EFFECT_FIELD])}` : ""}`).join("\n")}\n\n`;
+  `### ${words.REVIEWER_NAME}\n\n${review.issues.map((i) => `- **[${i.id}]** (${i.severity}, ${i.location}) ${i.problem}\n  Evidence: ${i.evidence}${positionText(i)}${isEffectIssue(i) ? `\n  ${words.reviewerEffectLine(i[WORK_EFFECT_FIELD])}` : ""}`).join("\n")}\n\n`;
 /** Issue #38: a position and a resolution in conversation.md, where the reply gives them. */
 const positionText = (p: Readonly<{ concern: string; remedy: string }>): string => (p.concern.trim() === "" && p.remedy.trim() === "" ? "" : `\n  ${words.positionLine(p.concern, p.remedy)}`);
 const resolutionText = (r: Readonly<{ text: string; changes: readonly string[] }> | null): string =>
@@ -142,7 +142,7 @@ export const renderResponse = (response: PlannerResponse): string => {
   });
   const self = response.self_corrections.map((s) => `- **Self-correction** (${s.new_action}, issue "${s.id}"): ${s.explanation}${positionText(s)}${resolutionText(s.resolution)}`);
   const feedback = response.reviewer_feedback !== "" ? [`- **Feedback to the reviewer:** ${response.reviewer_feedback}`] : [];
-  return `### Claude Code\n\n${[...answers, ...self, ...feedback].join("\n")}\n\n`;
+  return `### ${words.IMPLEMENTER_NAME}\n\n${[...answers, ...self, ...feedback].join("\n")}\n\n`;
 };
 
 /** The heading of a round of clarification in conversation.md, a record, apart from the user-facing names (issues #21 and #24). */

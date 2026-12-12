@@ -557,7 +557,7 @@ test("an agreed question gives the analysis its reviewed context, reason and ter
   const { decisionDraft } = await import("../src/review.ts");
   const facts = { pause: "reraised" as const, id: "P1-R1-1", history: [], issue: { id: "P1-R1-1", severity: "major" as const, location: "S1", problem: "The migration is missing.", evidence: "S1 never migrates.", concern: "c", remedy: "r" }, planner: null, taskDispute: false, effects: null };
   const pause = await decideOn({ ...decisionDraft("Planning phase 1", { kind: "pause", facts }, question.options, null, "review"), explain: undefined });
-  assert.ok(pause.prompt.includes("Codex says: The migration is missing."), pause.prompt.slice(-1500));
+  assert.ok(pause.prompt.includes("The reviewer says: The migration is missing."), pause.prompt.slice(-1500));
 });
 
 // S10 of the task of issue #36: the context call may rephrase a question the program composed (G-R1-1); Help me decide

@@ -4,7 +4,7 @@
 // the same fold, so a tab that joins mid-run shows what a tab that watched from the start shows. The dashboard keeps no
 // timed list: the publication times (issue #1) and phase bands (issue #15) are the right panel's alone.
 
-import { AGENT_DISPLAY, type Agent } from "../../src/agents.ts";
+import { type Agent, type Role, roleName } from "../../src/agents.ts";
 import { type Ending, endsAtItsEnd } from "../../src/ending.ts";
 import { elapsedMs } from "./time.ts";
 import { type PreparationMark, type PreparationView, preparingItemOf } from "../../src/preparationSwitch.ts";
@@ -33,7 +33,8 @@ import { afterServer, NO_PENDING_EDITS, type QueuePending, shownQueue } from "./
 import type { ChainQueue, QueueEdit } from "../../src/chainQueue.ts";
 
 /** The authors of the "Claude and Codex" panel, the one panel of messages (issue #22). */
-export type Author = "codex" | "claude";
+/** Issue #280: a message of the right panel is by a role, the reviewer whichever agent wrote it. */
+export type Author = Role;
 /**
  * One chat message. `markdown` is rendered and sanitised; a program's plain text is shown as it is. `time` is the ISO
  * time its event was published (issue #1); `showTime` whether the time is shown, or only given to assistive technology.
@@ -966,7 +967,7 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       const counts = (c: Cycle): Cycle => ({ ...c, raised: event.review.issues.length, counted: event.counted, reviewIds: event.review.issues.map((i) => i.id) });
       const timeline = openGroups(run.timeline, event.subject, (g) => inCycle(g, event.round, counts));
       const body = event.review.issues.length === 0 ? noIssueLine(event.subject) : withoutAuthorHeading(renderReview(event.review));
-      return withRight({ ...run, timeline }, message(run, time, "codex", body, "markdown", cycleHeading(subjectHeading(event.subject), event.round)));
+      return withRight({ ...run, timeline }, message(run, time, "reviewer", body, "markdown", cycleHeading(subjectHeading(event.subject), event.round)));
     }
     case "ResponseReceived": {
       const response = event.response;
@@ -976,7 +977,7 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
         const rounds = g.rounds.map((c) => (c.round === event.round ? { ...c, corrections: correctionCount(cycle.reviewIds, response) } : c));
         return { ...g, rounds, corrections: rounds.reduce((sum, c) => sum + (c.corrections ?? 0), 0) };
       };
-      return withRight({ ...run, timeline: openGroups(run.timeline, event.subject, corrected) }, message(run, time, "claude", withoutAuthorHeading(renderResponse(event.response)), "markdown", cycleHeading(subjectHeading(event.subject), event.round)));
+      return withRight({ ...run, timeline: openGroups(run.timeline, event.subject, corrected) }, message(run, time, "implementer", withoutAuthorHeading(renderResponse(event.response)), "markdown", cycleHeading(subjectHeading(event.subject), event.round)));
     }
     case "PlanWritten": {
       // Issue #46 (S19): the plan writer's questions are presented one by one after this message, never listed in it.
@@ -1017,7 +1018,7 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       return { ...run, timeline, dashboard: { ...run.dashboard, clarificationHelp: clarificationHelp(event.heading) } };
     }
     case "AgentCallStarted": {
-      const label = `${AGENT_DISPLAY[event.agent].short} — ${purposeLabel(event.purpose)}`;
+      const label = `${roleName(event.agent)} — ${purposeLabel(event.purpose)}`;
       // Issue #63: the retried call's start ends the wait before it; the retry's text stays with the call. W4-R2-1 of
       // issue #184: only the waited call's start, named by its agent and purpose; another call leaves the wait in place.
       const retried = run.retry !== null && waitedBy(run.retry, event);
@@ -1030,10 +1031,10 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
     }
     // W3-R2-1 of issue #184: calls overlap, so an event is labeled by the running call whose id it carries.
     case "ToolUsed":
-      return withActivity(run, `${callOf(run.calls, event.callId)?.label ?? AGENT_DISPLAY[event.agent].short} — ${event.tool}: ${event.target}`.replace(/: $/, ""));
+      return withActivity(run, `${callOf(run.calls, event.callId)?.label ?? roleName(event.agent)} — ${event.tool}: ${event.target}`.replace(/: $/, ""));
     // Issue #26: the SDK's own reconnection during a call, and the program's retry while it lasts; neither is progress.
     case "AgentReconnecting":
-      return withActivity(run, `${callOf(run.calls, event.callId)?.label ?? AGENT_DISPLAY[event.agent].short} — ${reconnectingActivity(event.attempt, event.of, event.detail)}`);
+      return withActivity(run, `${callOf(run.calls, event.callId)?.label ?? roleName(event.agent)} — ${reconnectingActivity(event.attempt, event.of, event.detail)}`);
     case "TransportRetrying": {
       const text = retryActivity(event.attempt, event.of, event.fault);
       const retry = { agent: event.agent, purpose: event.purpose, text, wait: { fromMs: event.fromMs, untilMs: event.untilMs, waitId: event.wait } };
@@ -1099,7 +1100,7 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
           ? outer.label
           : retry !== null && retry.agent !== "tracker" && retry.wait !== null
               ? retryLine(retry.agent, retry.text)
-              : `${ended?.label ?? AGENT_DISPLAY[event.agent].short} — ${event.ok ? "done" : "failed"}`;
+              : `${ended?.label ?? roleName(event.agent)} — ${event.ok ? "done" : "failed"}`;
       // Issue #53 (P1-R1-1): the end of the execution call itself, a retried attempt's included, leaves no step current;
       // the end of a call nested in it does not.
       const timeline = ended?.purpose === "execution" ? run.timeline.map((e) => (e.currentStep === null ? e : { ...e, currentStep: null })) : run.timeline;
@@ -1714,10 +1715,10 @@ export const shownLimitWait = (run: RunView): LimitWait | null => shownOf(run.li
 /** Issue #264 (W3-R1-1): the shown wait's status text; from 2 refusals on, the run's aggregate line. */
 export const limitWaitStatus = (wait: LimitWait): string =>
   wait.refusals >= 2 ? limitRefusalsLine(wait.agent, wait.limitType, wait.refusals, wait.firstRefusalMs, wait.latestRefusalMs, wait.untilMs) : limitWaitLine(wait);
-const limitWaitLine = (wait: LimitWait): string => `${AGENT_DISPLAY[wait.agent].short} — ${usageLimitActivity(wait.limitType, wait.basis, wait.untilMs)}`;
+const limitWaitLine = (wait: LimitWait): string => `${roleName(wait.agent)} — ${usageLimitActivity(wait.limitType, wait.basis, wait.untilMs)}`;
 
 /** The activity line of an agent's retry, from the retry itself; a tracker's is built by its own case. */
-const retryLine = (agent: Agent, text: string): string => `${AGENT_DISPLAY[agent].short} — ${text}`;
+const retryLine = (agent: Agent, text: string): string => `${roleName(agent)} — ${text}`;
 
 /**
  * A wait for a usage limit at an instant (issue #68): the percentage of it elapsed, 0 to 100 and never falling, and the

@@ -157,3 +157,15 @@ test("legacyEndingOf recognizes the send-back endings' lines, and is halted for 
   assert.equal(legacyEndingOf(null), "halted");
   assert.equal(legacyEndingOf("# Conversation record\n"), "halted");
 });
+
+// Issue #280: an earlier run recorded before the round headings named the reviewer wrote "### Codex"; it still gives its
+// plan, and a run recorded since, "### Reviewer", does too.
+test("agreement block: an earlier run's old block with ### Codex qualifies", () => {
+  const old = "## Planning phase 1, round 1\n\n### Codex\n\nNo counted issue. The review of plan.json has converged.\n\n";
+  assert.equal(planReviewConverged(run(ROOT, old, [noResponse(1, 1)])), true);
+});
+
+test("agreement block: a run's block with ### Reviewer qualifies", () => {
+  const current = "## Planning phase 1, round 1\n\n### Reviewer\n\nNo counted issue. The review of plan.json has converged.\n\n";
+  assert.equal(planReviewConverged(run(ROOT, current, [noResponse(1, 1)])), true);
+});

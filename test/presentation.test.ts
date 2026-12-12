@@ -107,7 +107,7 @@ test("S11: a pause reaches the user as prose: no line said and no question shown
   const pause = presentedQuestions(probe.ui).find((q) => q.origin.kind === "pause");
   assert.ok(pause !== undefined);
   assert.match(detailsText(pause), new RegExp(`^${prompts.pauseLead({ pause: "reraised", id: "P1-R1-1" })}`));
-  assert.match(detailsText(pause), /Codex says: p\n\ne/);
+  assert.match(detailsText(pause), /The reviewer says: p\n\ne/);
   assert.equal(pause.attached?.kind, "reviewFacts");
   // W2-R1-1: S2 requires the record to carry the heading the user reads above the pause's facts.
   assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(`**${prompts.attachedHeading("reviewFacts")}**`));
@@ -152,7 +152,7 @@ test("S12: a pause, the cycle limit and the unchanged pause are presented with t
   const [kept] = presentedQuestions(unchanged.probe.ui);
   assert.equal(kept.origin.kind, "unchanged");
   assert.equal(kept.context.by, "agent");
-  assert.match(unchanged.probe.planner.contextPrompts[0], /did not change, also after Claude Code was told so/);
+  assert.match(unchanged.probe.planner.contextPrompts[0], /did not change, also after the implementer was told so/);
 });
 
 test("S12: the questions that do not need one make no context call: the clarification's and the plan writer's", async () => {

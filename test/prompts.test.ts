@@ -178,7 +178,7 @@ test("an action not sent because the page is no longer connected, with the answe
 // Issue #14: the user reads "cycle", never "round", at the limit; the agents' prompts and the records keep "round".
 // S8: the counts are in the question (limitQuestion), the hint says only how to answer.
 test("the cycle limit's question and hints, in the hints and in the page, speak of cycles", () => {
-  assert.equal(prompts.limitQuestion("Planning phase 1", 5), "Planning phase 1 has completed 5 cycles and Codex still raises points. The review goes on meanwhile; your answer applies when the current cycle ends. How do you want the run to continue?");
+  assert.equal(prompts.limitQuestion("Planning phase 1", 5), "Planning phase 1 has completed 5 cycles and the reviewer still raises points. The review goes on meanwhile; your answer applies when the current cycle ends. How do you want the run to continue?");
   assert.match(prompts.limitPrompt, /more cycles/);
   assert.match(prompts.limitNoProceedPrompt, /more cycles/);
   assert.doesNotMatch(prompts.limitPrompt + prompts.limitNoProceedPrompt, /round/);
@@ -187,14 +187,14 @@ test("the cycle limit's question and hints, in the hints and in the page, speak 
 });
 
 test("the status lines of the phases name Gather Requirements and Implementation", () => {
-  assert.equal(prompts.questionListLine, "Gather Requirements: Claude Code formulates the question list ...");
-  assert.equal(prompts.implementationBeganLine("Implementation 2", "auto"), "\nImplementation 2: Claude Code implements the plan (permission mode auto) ...");
+  assert.equal(prompts.questionListLine, "Gather Requirements: the implementer formulates the question list ...");
+  assert.equal(prompts.implementationBeganLine("Implementation 2", "auto"), "\nImplementation 2: the implementer implements the plan (permission mode auto) ...");
   assert.equal(prompts.implementationEndedLine("Implementation", "finished"), "\nImplementation ended with status: finished");
-  assert.equal(prompts.planningBeganLine("Planning", true), "Planning: requesting the initial plan from Claude Code ...");
-  assert.equal(prompts.planningBeganLine("Planning 2", false), "\nPlanning 2: Claude Code revises the plan ...");
-  assert.equal(prompts.workReviewBeganLine("Work review"), "\nWork review: Codex reviews the changes to the project since the run began ...");
-  assert.equal(prompts.taskFinishedLine(3), "\nClaude Code reports that the task is finished after 3 implementation phase(s).");
-  assert.equal(prompts.IMPLEMENTATION_STOPPED_LINE, "\nClaude Code has stopped implementation with a question.");
+  assert.equal(prompts.planningBeganLine("Planning", true), "Planning: requesting the initial plan from the implementer ...");
+  assert.equal(prompts.planningBeganLine("Planning 2", false), "\nPlanning 2: the implementer revises the plan ...");
+  assert.equal(prompts.workReviewBeganLine("Work review"), "\nWork review: the reviewer reviews the changes to the project since the run began ...");
+  assert.equal(prompts.taskFinishedLine(3), "\nThe implementer reports that the task is finished after 3 implementation phase(s).");
+  assert.equal(prompts.IMPLEMENTATION_STOPPED_LINE, "\nThe implementer has stopped implementation with a question.");
 });
 
 // The Q5 follow-up of issue #21: the user reads "You Decide" where the records say "clarification".
@@ -783,7 +783,7 @@ test("S17: the options Interloq composes do not repeat what they share", () => {
   ];
   for (const group of groups) {
     // Every description reads after the preamble: it starts in lower case and is a clause, not a sentence of its own.
-    for (const d of group) assert.match(d, /^([a-z]|Claude Code |Codex )/, d);
+    for (const d of group) assert.match(d, /^([a-z]|The implementer |The reviewer )/, d);
     // What every option shares is described in none: "continues" for Claude Code, and the records kept apart from Stop.
     assert.ok(!group.every((d) => /continues/.test(d)), group.join(" | "));
   }
@@ -1095,7 +1095,7 @@ test("issue #156: the corrective prompt names the mark, and correctiveValidation
     assert.ok(prompts.planReviewPrompt(TEST_ROOT, 1, 3, false, NO_STEP_CHECKS, "new").includes(prompts.STEP_CHECK_REVIEW_CRITERION));
   });
   test("threadRestartLine names the heading, the round, the turn's input, the limit and the setting", () => {
-    const line = prompts.threadRestartLine("Plan review", 4, 826_111, 500_000);
+    const line = prompts.threadRestartLine("Plan review", 4, 826_111, 500_000, "codex");
     for (const part of ["Plan review", "826,111", "500,000", "reviewTurnInputLimit", "round 4"]) assert.ok(line.includes(part), `the line lacks ${part}`);
   });
 }
