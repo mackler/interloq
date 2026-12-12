@@ -107,5 +107,13 @@ test("(c2) a validation repair turn refused after the embedded response decoded 
   assert.ok(repair!.includes("W1-R1-1"), repair);
   const renewed = probe.planner.history.get("renewed-1")?.[0];
   assert.ok(renewed !== undefined, [...probe.planner.history.keys()].join(","));
-  inOrder(renewed, [prompts.FRESH_SESSION_SENTENCE, response!, prompts.EARLIER_REPLY_HEADING, '"dispositions"', prompts.REQUEST_NOW_HEADING, repair!]);
+  const recorded = fs.existsSync(path.join(probe.dir, "work-review-1", "cc-1.json"))
+    ? read(probe.dir, "work-review-1/cc-1.json")
+    : fs.readdirSync(path.join(probe.dir, "invalid-replies")).map((f) => read(path.join(probe.dir, "invalid-replies"), f)).find((t) => t.includes('"dispositions"'))!;
+  assert.ok(recorded.includes('"dispositions"'), recorded);
+  const afterResponse = renewed.indexOf(response!) + response!.length;
+  const replyStart = renewed.indexOf(prompts.EARLIER_REPLY_HEADING, afterResponse) + prompts.EARLIER_REPLY_HEADING.length;
+  const replyEnd = renewed.indexOf(prompts.REQUEST_NOW_HEADING, replyStart);
+  assert.equal(renewed.slice(replyStart, replyEnd).trim(), recorded.trim());
+  inOrder(renewed, [prompts.FRESH_SESSION_SENTENCE, response!, prompts.EARLIER_REPLY_HEADING, recorded.trim(), prompts.REQUEST_NOW_HEADING, repair!]);
 });

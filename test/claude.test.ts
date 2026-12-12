@@ -25,7 +25,7 @@ import { bashResult, bashUse, changed, monitorResult, monitorUse, noTasksChanged
 import { assistantText, assistantTool, failure, FakeSdk, init, limitError, limitResult, messages, rateLimit, reportStep, success, type Script } from "./fakeSdk.ts";
 import { noDecider, noReporter, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, questionOf, para, plain, term , TEST_ROOT } from "./helpers.ts";
 import { planningCall } from "../src/review.ts";
-import { after } from "../src/sessionReplay.ts";
+import { after, afterReply } from "../src/sessionReplay.ts";
 import { ASK } from "../src/retry.ts";
 import { USAGE_LIMIT_MARGIN_SECONDS } from "../src/retry.ts";
 import { timeOfDayIn, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
@@ -2207,17 +2207,23 @@ test("issue #285: renewals between faults stop at the exhaustion of the transpor
 const beforeInit = (fault: () => unknown): Script => () => (async function* () {
   throw fault();
 })();
+const exchange = { prompt: "the earlier request", reply: '{"earlier":"reply"}' };
 const replayedCall = (fake: Awaited<ReturnType<typeof planner>>) =>
-  planningCall("the request", schema, "planning", "records", null, null, ASK, after("the context")).pipe(Effect.provideService(Planner, fake.planner), Effect.provide(fake.deps));
+  planningCall("the request", schema, "planning", "records", null, null, ASK, afterReply(after("the context"), exchange.prompt, exchange.reply)).pipe(Effect.provideService(Planner, fake.planner), Effect.provide(fake.deps));
 
 test("S9 (a): a planning replacement that faults before init is retried with the replacement prompt, said once", async () => {
   const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), beforeInit(econnreset), messages(init("s-2"), success({ questions_for_user: [] }))], [], quickRetry);
   await run(fake.planner.planning("the opening", schema));
   await run(replayedCall(fake));
   assert.equal(fake.sdk.calls.length, 4);
-  const fresh = prompts.freshSessionPrompt("the context", [], "the request");
+  const fresh = prompts.freshSessionPrompt("the context", [exchange], "the request");
   assert.equal(fake.sdk.calls[2].prompt, fresh);
   assert.equal(fake.sdk.calls[3].prompt, fresh);
+  const sent = fake.sdk.calls[3].prompt;
+  const at = ["the context", "the earlier request", '{"earlier":"reply"}', prompts.REQUEST_NOW_HEADING].map((part) => sent.indexOf(part));
+  assert.ok(at.every((i) => i >= 0), `every part of the replay is in the retried prompt: ${at}`);
+  assert.ok(at.every((i, k) => k === 0 || i > at[k - 1]), `the replay's parts are in order: ${at}`);
+  assert.ok(sent.indexOf("the request", at[3]) > at[3]);
   assert.equal(fake.sdk.calls[3].options.resume, undefined);
   const line = prompts.sessionReplacedLine("s-1", tooLongText);
   assert.equal(fs.readFileSync(path.join(fake.dir, "conversation.md"), "utf8").split(line).length - 1, 1);
@@ -2229,7 +2235,7 @@ test("S9 (b): a retried planning replacement refused for length halts with Claud
   const result = await run(Effect.result(replayedCall(fake)));
   assert.ok(result._tag === "Failure");
   assert.equal(tag(result.failure), "ClaudeSessionTooLong");
-  assert.equal(fake.sdk.calls[3].prompt, prompts.freshSessionPrompt("the context", [], "the request"));
+  assert.equal(fake.sdk.calls[3].prompt, prompts.freshSessionPrompt("the context", [exchange], "the request"));
 });
 
 test("S9 (c): a planning replacement that faults after init is retried by resuming the new session with the ordinary text", async () => {
@@ -2261,4 +2267,46 @@ test("S9 (e): execution replacements failing before init exhaust the one transpo
   assert.equal(fake.sdk.calls.length, 4);
   assert.equal(fake.sdk.calls[3].prompt, renewal("implement the plan"));
   assert.equal(fake.sdk.calls[3].options.resume, undefined);
+});
+
+// Issue #285, W2-R1-5-2: the reporter and a recorded stop survive a replacement whose first try faults before init.
+test("S9 (d1): the reporter reaches the retried replacement after a fault before init", async () => {
+  const reports: string[] = [];
+  const reporter = (id: string, status: "started" | "done") => Effect.sync(() => (reports.push(`${id}:${status}`), { text: `ok ${id}`, isError: false }));
+  const retried: Script = (call) => (async function* () {
+    yield init("s-2");
+    await reportStep(call.options, "S1", "started");
+    yield success(report);
+  })();
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), messages(init("s-1"), tooLongResult()), beforeInit(econnreset), retried], [], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  const outcome = await run(fake.planner.executing("implement the plan", reporter, renewal));
+  assert.deepEqual(reports, ["S1:started"]);
+  assert.equal(fake.sdk.calls[3].prompt, renewal("implement the plan"));
+  assert.equal(fake.sdk.calls[3].options.resume, undefined);
+  assert.equal(outcome.status, "finished");
+});
+
+test("S9 (d2): a stop recorded before the refusal is kept, and the replacement's fault before init is not retried", async () => {
+  const questions = [{ question: "A or B?", options: [{ label: "A", description: "a" }] }];
+  const stopped: Script = (call) => (async function* () {
+    yield init("s-1");
+    await permission(call.options)("AskUserQuestion", { questions }, callContext());
+    yield tooLongResult();
+  })();
+  const seen: (string | undefined)[] = [];
+  const replacement: Script = (call) => (async function* () {
+    seen.push(decision(await runHook(call.options, "Write")));
+    seen.push(decision(await runHook(call.options, "StructuredOutput")));
+    throw econnreset();
+  })();
+  const fake = await planner([messages(init("s-1"), success({ questions_for_user: [] })), stopped, replacement], ["A"], quickRetry);
+  await run(fake.planner.planning("the opening", schema));
+  const outcome = await run(fake.planner.executing("implement the plan", noReporter, renewal));
+  assert.equal(fake.sdk.calls.length, 3);
+  assert.equal(fake.sdk.calls[2].options.resume, undefined);
+  assert.equal(fake.sdk.calls[2].prompt, renewal("implement the plan"));
+  assert.deepEqual(seen, ["deny", undefined]);
+  assert.ok(outcome.status === "needs_input");
+  assert.equal(outcome.userInput, "A or B? -> A");
 });
