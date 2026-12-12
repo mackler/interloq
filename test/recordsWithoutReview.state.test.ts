@@ -243,11 +243,25 @@ test("(n) a closing round ends where every accepted correction is made without r
 // The property: generated cycles of code-review issues against a reference model of counting, collection and batches.
 type GenIssue = Readonly<{ scope: S.CorrectionScope; effect: Effect; minor: boolean; accept: boolean; agree: boolean }>;
 const genIssue = fc.record({ scope: fc.constantFrom<S.CorrectionScope>("records", "records", "check", "trivial", "work"), effect: fc.constantFrom<Effect>("none", "differs"), minor: fc.boolean(), accept: fc.boolean(), agree: fc.boolean() });
-const genCycle = fc.record({ issues: fc.array(genIssue, { maxLength: 3 }), made: fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }) });
+const genMade = fc.array(fc.boolean(), { minLength: 12, maxLength: 12 });
+const genCycle = fc.record({ issues: fc.array(genIssue, { maxLength: 3 }), made: genMade });
+type GenCycle = Readonly<{ issues: readonly GenIssue[]; made: readonly boolean[] }>;
+// W2-R1-6-1: the closing shape of case (n), a major and a minor records issue Codex states change nothing, both
+// accepted, the minor one agreed records or accepted as work; independent draws produce it well under 1% of runs.
+const closingCycle = (agree: boolean, made: readonly boolean[]): GenCycle => ({
+  issues: [
+    { scope: "records", effect: "none", minor: false, accept: true, agree: true },
+    { scope: "records", effect: "none", minor: true, accept: true, agree },
+  ],
+  made,
+});
+const genClosingCycle = fc.record({ agree: fc.boolean(), made: genMade }).map(({ agree, made }) => closingCycle(agree, made));
+const genAnyCycle = fc.oneof({ arbitrary: genCycle, weight: 3 }, { arbitrary: genClosingCycle, weight: 1 });
+const noneMade: readonly boolean[] = Array.from({ length: 12 }, () => false);
 
 test("(property) uncounted records issues are made without review, never pending after their batch, and the review ends as the model says", () => {
   fc.assert(
-    fc.property(fc.array(genCycle, { minLength: 1, maxLength: 6 }), fc.boolean(), (cycles, countMinor) => {
+    fc.property(fc.array(genAnyCycle, { minLength: 1, maxLength: 6 }), fc.boolean(), (cycles, countMinor) => {
       let t = begin({}, countMinor);
       let reportCorrected = false;
       let pending: { id: string; scope: S.CorrectionScope; withoutReview: boolean }[] = [];
@@ -312,6 +326,12 @@ test("(property) uncounted records issues are made without review, never pending
         pending = notMade.map((c) => ({ ...c, scope: "work", withoutReview: false }));
       }
     }),
-    { numRuns: 200 },
+    {
+      numRuns: 200,
+      examples: [
+        [[closingCycle(true, noneMade)], false],
+        [[closingCycle(false, noneMade)], false],
+      ],
+    },
   );
 });
