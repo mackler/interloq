@@ -36,7 +36,7 @@ const originsOf = (pass: prompts.PassNoun): readonly QuestionOrigin[] => [
   { kind: "unchanged", heading: H, pass, fileLabel: "issue.json", accepted: ["U-R1-1"] },
 ];
 
-test("originLine and fallbackContext of a pause, limit or unchanged origin say check for a check, and are otherwise unchanged", () => {
+test("originLine and fallbackContext of a pause, limit or unchanged origin say check for a check, and are otherwise unchanged (role names)", () => {
   const checks = originsOf("check");
   const reviews = originsOf("review");
   checks.forEach((o, i) => {
@@ -47,7 +47,7 @@ test("originLine and fallbackContext of a pause, limit or unchanged origin say c
   });
 });
 
-test("the pause questions, the limit's facts and lines, and the unchanged pause's texts say check for a check", () => {
+test("the pause questions, the limit's facts and lines, and the unchanged pause's texts say check for a check (role names)", () => {
   const pairs: readonly ((pass: prompts.PassNoun) => string)[] = [
     ...PAUSES.map((p) => (pass: prompts.PassNoun) => prompts.pauseQuestion(p, pass)),
     (pass) => prompts.limitFacts(H, 5, [2, 1], pass),
@@ -62,7 +62,7 @@ test("the pause questions, the limit's facts and lines, and the unchanged pause'
   }
 });
 
-test("the line of a check that raised nothing says check; a review's is unchanged", () => {
+test("the line of a check that raised nothing says check; a review's is unchanged (role names)", () => {
   noReview(prompts.noIssueLine("update"));
   assert.equal(prompts.noIssueLine({ plan: 1 }), "No issue: the review has converged.");
   assert.equal(prompts.noIssueLine("questions"), "No issue: the review has converged.");
@@ -91,13 +91,13 @@ const TODAY_LABELS: Readonly<Record<prompts.DisputedPauseKind, prompts.PositionL
   authorityResolution: { reviewer: "Make the change the point asks for", planner: "Keep the file under review as it is now", resolution: "Make the change that meets both concerns" },
 };
 
-test("transportReviewWhat says check for a check, and is today's text for a review", () => {
+test("transportReviewWhat says check for a check, and is today's text for a review (role names)", () => {
   noReview(prompts.transportReviewWhat(H, "check"));
   assert.equal(prompts.transportReviewWhat(H, "check"), `the check in ${H}`);
   assert.equal(prompts.transportReviewWhat("Planning", "review"), TODAY_TRANSPORT("Planning"));
 });
 
-test("positionLabels says no review for a check, and is today's labels for a review", () => {
+test("positionLabels says no review for a check, and is today's labels for a review (role names)", () => {
   for (const kind of prompts.DISPUTED_PAUSE_KINDS) {
     const check = prompts.positionLabels(kind, "check");
     noReview(check.reviewer);
@@ -113,7 +113,7 @@ const updateTracker = () => fakeTrackerOf([{ id: ID, title: BEFORE.title, body: 
 const runUpdate = (layer: ReturnType<typeof testLayer>["layer"]) =>
   Effect.runPromise(Effect.exit(Effect.andThen(Effect.flatMap(Store, (store) => store.init("task")), Effect.flatMap(runTrackerEnv, (env) => bringUpToDate(ID, BEFORE, env)))).pipe(Effect.provide(layer)));
 
-test("the transport question of a Codex turn in Bring Up to Date names the check, from passNoun of the update subject", async () => {
+test("the transport question of a Codex turn in Bring Up to Date names the check, from passNoun of the update subject (role names)", async () => {
   const fault = { issues: [], fault: "socket hang up" };
   const { layer, probe } = testLayer(tempRepo(), { updateChecks: [fault, fault], answers: [{ beside: "s" }], tracker: updateTracker(), mode: "refinement", config: { maxTransportRetries: 1, transportRetryDelaySeconds: 0.01 } });
   await runUpdate(layer);
