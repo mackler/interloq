@@ -1447,7 +1447,7 @@ export type SetApartMinor = Readonly<{ collected: readonly string[]; notAccepted
 export const NO_MINOR_SET_APART: SetApartMinor = { collected: [], notAccepted: [] };
 /** Issue #287: a code review that converges with nothing collected at a cycle that set minor issues apart. */
 export const minorConvergedLine = (heading: string, round: number, minor: SetApartMinor): string =>
-  `${heading} counted no issue in cycle ${round}: a code review counts minor issues only in its first cycle, and ${minorText(minor)}; nothing remains to correct.`;
+  `${heading} counted no issue in cycle ${round}: a code review counts minor issues only in its first cycle, and ${minorText(minor)}; nothing is left to correct.`;
 /** Issue #287: one list of ids with its verb, "was" for one and "were" for several. */
 const idsWere = (ids: readonly string[], what: string): string => `${ids.join(", ")} ${ids.length === 1 ? "was" : "were"} ${what}`;
 /** Issue #287: the minor issues set apart, those collected first and those not accepted after them. */

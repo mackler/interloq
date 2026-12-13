@@ -25,8 +25,8 @@ const raised = (id: string, scope: S.CorrectionScope, effect: "none" | "differs"
   [S.CORRECTION_SCOPE_FIELD]: scope,
   [S.WORK_EFFECT_FIELD]: effect === "none" ? { kind: "none" } : { kind: "differs", difference: "the test would differ" },
 });
-const disposition = (id: string, scope: S.CorrectionScope) =>
-  ({ id, action: "accepted", rationale: `it is right (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
+const disposition = (id: string, scope: S.CorrectionScope, action: "accepted" | "rejected" = "accepted") =>
+  ({ id, action, rationale: `it is right (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]): PlanningStep => ({ output: respond([], { dispositions }) });
 
 /** #280's table: the minor issues of cycles 3 to 6, all raised in stage 1's part. */
@@ -100,4 +100,34 @@ test("fixture self-check: with cycle 2's first issue major, cycle 3's prompt-key
   assert.ok(stageIds(3, 4).every((id) => three.includes(id)), three);
   assert.ok(!exists(probe.dir, "work-review-1/review-4.json"), "no cycle 4");
   assert.ok(exists(probe.dir, "planning-2"), "planning phase 2");
+});
+
+test("(d) a later cycle's minor issues all rejected: the review converges at cycle 2 and its line ends that nothing is left to correct", async () => {
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    config,
+    suite: [passed, passed],
+    execs: [finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition("W1-R1-1", "work", "rejected")),
+      response(disposition("W1-R2-1-1", "work", "rejected"), disposition("W1-R2-1-2", "work", "rejected")),
+    ],
+    reviews: [{ issues: [] }, { issues: [raised("W1-R1-1", "work", "differs", "major")] }, { issues: [] }],
+    partReviews: { "stage-1": [{ issues: [] }, { issues: [raised("W1-R2-1-1", "work", "differs"), raised("W1-R2-1-2", "work", "differs")] }] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.equal(code, 0, conversation.slice(-3000));
+  assert.ok(!exists(probe.dir, "work-review-1/review-3.json"), "no cycle 3");
+  assert.ok(!exists(probe.dir, "planning-2"), "no planning phase 2");
+  const block = conversation.indexOf("No counted issue");
+  assert.ok(block >= 0, conversation.slice(-3000));
+  const line = conversation
+    .slice(block)
+    .split("\n")
+    .find((l) => l.includes("W1-R2-1-1") && l.includes("W1-R2-1-2") && l.includes("were not accepted") && l.includes("only in its first cycle"));
+  assert.ok(line !== undefined, conversation.slice(-3000));
+  assert.ok(line.trimEnd().endsWith("; nothing is left to correct."), line);
 });

@@ -51,7 +51,8 @@ test("minorConvergedLine names the minor issues not accepted", () => {
   assert.ok(line.includes("cycle 2"), line);
   assert.ok(line.includes("W1-R2-1, W1-R2-2 were not accepted"), line);
   assert.ok(line.includes("only in its first cycle"), line);
-  assert.ok(!NOT_LEFT.test(line), line);
+  assert.ok(line.endsWith("; nothing is left to correct."), line);
+  assert.ok(!NOT_LEFT.test(line.slice(0, line.lastIndexOf(";"))), line);
 });
 
 const idArb = fc.stringMatching(/^W[1-9]-R[1-9]-[1-9]$/).map(id);
