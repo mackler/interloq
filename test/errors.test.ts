@@ -37,12 +37,12 @@ test("decodeRunError accepts an instance and a plain payload alike, and haltMess
 
 // Stage A (finding 1 of docs/gui-review.md).
 test("RecordsChanged names the changed records, round-trips through decodeRunError and is rendered by haltMessage", () => {
-  const error = new RecordsChanged({ changes: [{ kind: "content_changed", path: "plan.md" }, { kind: "added", path: "notes/x.md" }] });
+  const error = new RecordsChanged({ agent: "claude", changes: [{ kind: "content_changed", path: "plan.md" }, { kind: "added", path: "notes/x.md" }] });
   const message = haltMessage(error);
   assert.match(message ?? "", /^HALTED: a record under plan-review\/ changed during a read-only response/);
   assert.match(message ?? "", /content changed: plan\.md/);
   assert.match(message ?? "", /added: notes\/x\.md/);
-  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", changes: [{ kind: "removed", path: "requirements.md" }] }), { _tag: "RecordsChanged", changes: [{ kind: "removed", path: "requirements.md" }] });
+  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", changes: [{ kind: "removed", path: "requirements.md" }] }), { _tag: "RecordsChanged", agent: "claude", changes: [{ kind: "removed", path: "requirements.md" }] });
 });
 
 // Issue #14: the user reads "cycle" where the program says "round".

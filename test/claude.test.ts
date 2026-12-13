@@ -16,7 +16,8 @@ import type { NamedEnd } from "../src/claudeEvents.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { agentJsonSchema } from "../src/jsonSchema.ts";
 import * as prompts from "../src/prompts.ts";
-import { ROLE_DISPLAY } from "../src/agents.ts";
+import { namesAgentBare } from "./roleNamesFixtures.ts";
+import { ROLE_DISPLAY, theRoleAndAgent } from "../src/agents.ts";
 import * as S from "../src/schema.ts";
 import { Decider, type DeciderShape, Planner, type PlannerShape, RunConfig, RunKind, Sdk, Store, type StoreShape, Ui } from "../src/services.ts";
 import { runRootOf } from "../src/artifacts.ts";
@@ -157,7 +158,7 @@ test("a planning call denies every tool other than an edit or a question", async
 });
 
 // The model that serves the session is announced once, and again when it changes.
-test("the model reported by Claude Code's init message is said once per change", async () => {
+test("the model reported by Claude Code's init message is said once per change (model line)", async () => {
   const fake = await planner([
     messages(init("s-1", "claude-test-1"), success({})),
     messages(init("s-1", "claude-test-1"), success({})),
@@ -1284,6 +1285,23 @@ test("an execution call that costs more than costWarningUsd is warned about", as
   const fake = await planner([messages(init("s-exec"), success(report, "", 5.5))], [], { costWarningUsd: 5 });
   await run(fake.planner.executing("implement the plan", noReporter));
   assert.deepEqual(warnings(fake.ui.said), [prompts.costWarningLine("claude", "s-exec", 5.5, 5)]);
+});
+
+// Issue #280 (S16, W1-R1-3-4): the adapter passes its agent to costWarningLine, so a Claude Code reviewer's request is
+// warned about as the reviewer's.
+test("reviewer cost warning: a Claude Code reviewer's costly request is warned about naming the reviewer", async () => {
+  const fake = await planner([messages(init("s-review"), success({ questions_for_user: [] }, "", 1)), messages(init("s-review"), success({ questions_for_user: [] }, "", 7))], [], { costWarningUsd: 5 });
+  const reviewer = await run(makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, agent: "claudeReviewer" }).pipe(Effect.provide(fake.deps)));
+  await run(reviewer.planning("review the plan", schema));
+  await run(reviewer.planning("review the plan again", schema));
+  const said = fake.ui.said.filter((t) => t.startsWith("Warning: "));
+  assert.equal(said.length, 1, fake.ui.said.join("\n"));
+  const written = conversationOf(fake.dir).split("\n").filter((l) => l.includes("Warning: "));
+  assert.equal(written.length, 1, conversationOf(fake.dir));
+  for (const text of [said[0]!, written[0]!]) {
+    assert.ok(text.includes(theRoleAndAgent("claudeReviewer")), text);
+    assert.ok(!namesAgentBare(text), text);
+  }
 });
 
 // ---- issue #154 (decision Q1): an execution call waits for its background commands ----------------------------------

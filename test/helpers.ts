@@ -879,7 +879,10 @@ export class ScriptedReviewer implements ReviewerShape {
   readonly partPrompts: string[] = [];
   private partTurn(prompt: string, key: string): ScriptedTurn {
     this.partPrompts.push(prompt);
-    return replyOf(this.partReviews[key]?.shift() ?? { issues: [] });
+    const step = this.partReviews[key]?.shift() ?? { issues: [] };
+    // Issue #280 (S13): a part's turn may write a record too, as a fallback turn does.
+    if (step.editRecord !== undefined) fs.appendFileSync(path.join(this.state.records(), step.editRecord), "edited by the reviewer\n");
+    return replyOf(step);
   }
   /** One scripted turn: its effects on the files, then its reply text, or the fault it fails with. */
   /** The reviews of the terms (S17), apart from `reviews`; without one, a terms review raises no issue. */

@@ -152,7 +152,7 @@ const byThread = (round: number, thread: ReviewThread, logFile: string, root: Ru
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
 const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `stage ${part.number}`})`);
 export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, agent: Agent, part: ReviewPart | null = null): string =>
-  `${heading}${partSuffix(part)}: the last turn of ${theRoleAndAgent(agent)} took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new session of the reviewer, which reads the issue log instead of the earlier conversation.`;
+  `${heading}${partSuffix(part)}: the last turn of ${theRoleAndAgent(agent)} took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new session of ${REVIEWER}, which reads the issue log instead of the earlier conversation.`;
 
 /**
  * Issue #262: the line said and written when Codex could not resume a review thread, and the round's turn is repeated on
@@ -3526,7 +3526,7 @@ export function unknownSettingLabel(key: string): string {
 export const EMPTY_NAME_LABEL = "The tool's setting with an empty name";
 /** The fixed explanation of such a field's name, which holds when no context call explained it (P2-R1-2). */
 export const unknownSettingExplanation =
-  "The name that Claude Code's tool gives one of its settings. Interloq has no description of this setting; its meaning is what its name says.";
+  `The name that ${IMPLEMENTER}'s tool gives one of its settings. Interloq has no description of this setting; its meaning is what its name says.`;
 /** The same for a name shown with escapes (S55): the term is the name as displayed. */
 export const unknownSettingEscapedExplanation = `${unknownSettingExplanation} The name is written with escapes, as the note beside it says.`;
 /** The phrases shown for a value a code span cannot hold (S45, P4-R1-1): the empty text, and spaces alone. */
@@ -4382,7 +4382,6 @@ export function questionTitle(n: number): string {
 }
 /** The note beside a context paragraph that the program wrote itself (S7, S10). */
 export const CONTEXT_BY_PROGRAM = "written by Interloq";
-const agentWords = (agent: Agent): string => `${theRoleAndAgent(agent)},`;
 /**
  * Where a question came from, in ordinary words (S5): the subdued line under its heading. A question inside decision k
  * says that it belongs to the analysis the user asked for, and why it is asked (issue #57).
@@ -4583,7 +4582,7 @@ export function fallbackContext(origin: QuestionOrigin): string {
     case "unchanged":
       return `${interloq} During ${origin.heading}, ${IMPLEMENTER} accepted points ${origin.accepted.join(", ")} of ${REVIEWER}'s ${origin.pass} but did not change ${origin.fileLabel}, ${fileUnder(origin.pass)}, even after being told so. Interloq asks you how to continue, because an accepted point that changes nothing would otherwise be ${origin.pass}ed again and again.`;
     case "transport":
-      return `${interloq} Every call to an agent goes over the network. ${agentWords(origin.agent)} could not be reached for ${origin.what} after ${origin.attempts} attempts; the last error is shown below. Interloq waited and tried again automatically. It now asks you whether to try again or stop the run; the run's records are kept either way.`;
+      return `${interloq} Every call to an agent goes over the network. ${roleAndAgent(origin.agent)} could not be reached for ${origin.what} after ${origin.attempts} attempts; the last error is shown below. Interloq waited and tried again automatically. It now asks you whether to try again or stop the run; the run's records are kept either way.`;
     case "tracker":
       return `Interloq reads and updates this run's item in the project's issue tracker, ${origin.tracker}, at the start and at the end of a run. The request failed while ${origin.what} after ${origin.attempts} attempts, with waits between them; the last error is shown below. Interloq now asks you whether to try again or stop the run; the run's records are kept either way. A repeated request reaches the same result as one that succeeded, because every request sets the full intended state of the item.`;
     case "suiteStopped":
@@ -5374,7 +5373,7 @@ export const PREPARATION_STOPPED = "**Preparation stopped.**";
 /** A refinement run that uses a current preparation (issue #131): which one, by its comment key, its records directory's name. */
 export const preparationUsedLine = (key: string): string => `This item's questions were prepared and reviewed in advance (${key}); the first one is asked at once.`;
 /** In place of the terms choice line (requirements Q5): for a prepared item the Refinement tab's choice of terms has no effect. */
-export const PREPARED_TERMS_CHOICE_LINE = "The questions and the explanations of their terms come from the preparation, which ${REVIEWER} reviewed; the Refinement tab's choice of terms has no effect for this item.";
+export const PREPARED_TERMS_CHOICE_LINE = `The questions and the explanations of their terms come from the preparation, which ${REVIEWER} reviewed; the Refinement tab's choice of terms has no effect for this item.`;
 /** A deletion of the preparation's comments after the item was refined that failed for good; the run does not halt. */
 export const preparationCleanupFailedLine = (item: string, cause: string): string => `The prepared questions' comments on item ${item} could not all be deleted: ${cause}. They are not used again, since the item's refinement record follows them.`;
 /** Why an item whose preparation could not be recorded on it is set aside, as its mark says it (issue #131). */

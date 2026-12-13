@@ -75,7 +75,7 @@ const samples: { readonly [K in RunError["_tag"]]: Extract<RunError, { _tag: K }
   UserStopped: new UserStopped({ where: "planning" }),
   ProjectChanged: new ProjectChanged({ during: "planning", fileLabel: null, changes: [{ kind: "content_changed", path: "a.txt" }] }),
   ReviewedFileChanged: new ReviewedFileChanged({ fileLabel: "plan.json", changes: [{ kind: "added", path: "b.txt" }] }),
-  RecordsChanged: new RecordsChanged({ changes: [{ kind: "content_changed", path: "plan.md" }] }),
+  RecordsChanged: new RecordsChanged({ agent: "claude", changes: [{ kind: "content_changed", path: "plan.md" }] }),
   AcceptedWithoutChange: new AcceptedWithoutChange({ fileLabel: "plan.json", accepted: 2 }),
   RoundInvalid: new RoundInvalid({ duplicateIssues: ["A"], missing: [], duplicateDispositions: [], unknownDispositions: [], emptyIds: [], collidingIds: [], blankEffects: [], blankPositions: [] }),
   InvestigationInvalid: new InvestigationInvalid({ changedIds: ["B"], other: [] }),

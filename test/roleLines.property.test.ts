@@ -23,6 +23,16 @@ const origins: readonly [PauseOrigin, ExpectedRole][] = [
   [{ pause: "disputedSelfCorrection", id: "P1-R1-1" }, "implementer"],
 ];
 
+const pauseSubjects: readonly [PauseOrigin, ExpectedRole][] = [
+  [{ pause: "reraised", id: "P1-R1-1" }, "implementer"],
+  [{ pause: "secondClarification", id: "P1-R1-1" }, "none"],
+  [{ pause: "disputedSelfCorrection", id: "P1-R1-1" }, "implementer"],
+  [{ pause: "reversal", id: "P1-R2-1", reverses: "P1-R1-1" }, "none"],
+  [{ pause: "repeatedUnderNewId", id: "P1-R2-1", repeats: "P1-R1-1" }, "none"],
+  [{ pause: "authorityResolution", id: "P1-R1-1" }, "none"],
+  [{ pause: "idle", idle: 2 }, "none"],
+];
+
 const rows: readonly Row[] = [
   row("cycleReviewLine", fc.tuple(free, n), ([h, k]) => prompts.cycleReviewLine(h, k), "reviewer"),
   row("cycleReviewLine check", fc.tuple(free, n), ([h, k]) => prompts.cycleReviewLine(h, k, "check"), "reviewer"),
@@ -81,6 +91,11 @@ const rows: readonly Row[] = [
   row("earlierPlanTakenLine", fc.constant(0), () => prompts.earlierPlanTakenLine(TEST_ROOT), "both"),
   row("changeByPathLine", fc.tuple(n, free), ([k, p]) => prompts.changeByPathLine(k, 1, p, "x"), "implementer"),
   row("reviewConvergedMarkdown", fc.tuple(free, n), ([h, k]) => prompts.reviewConvergedMarkdown(h, k, "plan.json"), "reviewer"),
+  // S15 (W1-R1-3-8): the send-back halts, a refused issue update and every pause's subject.
+  row("notRefinedStoppedText noTracker", free, (m) => prompts.notRefinedStoppedText(null, "noTracker", m), "both"),
+  row("notRefinedStoppedText refinementAskedNothing", fc.tuple(n, free), ([k, m]) => prompts.notRefinedStoppedText(String(k), "refinementAskedNothing", m), "reviewer"),
+  row("passageMissingText", fc.constantFrom(...prompts.ISSUE_TEXT_PROBLEM_KINDS), (kind) => prompts.passageMissingText([{ kind, subject: "the title" }]), "implementer"),
+  ...pauseSubjects.map(([p, role]) => row(`pauseSubject ${p.pause}`, fc.constant(0), () => prompts.pauseSubject(p), role)),
 ];
 
 test("each review, phase and outcome line says the implementer and the reviewer, no agent bare", () => {

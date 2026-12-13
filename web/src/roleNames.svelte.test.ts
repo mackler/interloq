@@ -81,6 +81,22 @@ describe("the status line names the role of the agent that works", () => {
   });
 });
 
+describe("the rendered status line names the role of a wait's agent (S17, W1-R1-2-4)", () => {
+  const purposeOf = (agent: Agent) => (roleOf(agent) === "reviewer" ? "review" : "planning") as "review" | "planning";
+  test.each(AGENTS.map((a) => [a]))("a usage-limit wait and a transport retry of %s, full and compact", (agent) => {
+    const purpose = purposeOf(agent);
+    const waiting = runOf([started, notified({ _tag: "UsageLimitWaiting", wait: 1, agent, purpose, limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: 0, untilMs: 60_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null })]);
+    const retrying = runOf([started, notified({ _tag: "TransportRetrying", wait: 1, agent, purpose, attempt: 1, of: 3, delaySeconds: 5, fault: "stream disconnected", fromMs: 0, untilMs: 5000 })]);
+    for (const run of [waiting, retrying])
+      for (const compact of [false, true]) {
+        const root = show(StatusLine, { status: run.dashboard.status, compact });
+        const text = (root.querySelector("[data-status]")?.textContent ?? root.textContent ?? "").trim();
+        expect(text.startsWith(roleName(agent))).toBe(true);
+        expect(root.textContent ?? "").not.toMatch(bare);
+      }
+  });
+});
+
 describe("the dashboard names the implementer over its latest message", () => {
   test("its label and the plan's heading and body name the implementer", () => {
     const run = runOf([started, notified({ _tag: "PlanWritten", phase: 1, revised: false })]);
@@ -93,8 +109,31 @@ describe("the dashboard names the implementer over its latest message", () => {
     expect(body).not.toMatch(bare);
   });
 
+  // S17 (W1-R1-2-4): the plan's heading and its body, each element's own text, name the implementer.
+  test("the plan's heading and its body each name the implementer, in their own elements", () => {
+    const run = runOf([started, notified({ _tag: "PlanWritten", phase: 1, revised: false })]);
+    const root = show(Dashboard, { run, answersOpen: false, compact: false, onAnswers: () => {} });
+    const heading = root.querySelector("[data-claude] header")?.textContent ?? "";
+    const body = root.querySelector("[data-claude] .markdown")?.textContent ?? "";
+    for (const text of [heading, body]) {
+      expect(text).toMatch(new RegExp(`${ROLE_DISPLAY.implementer.name}|${ROLE_DISPLAY.implementer.phrase}`, "i"));
+      expect(text).not.toMatch(bare);
+    }
+  });
+
   test("the summary's heading names the implementer", () => {
     expect(prompts.SUMMARY_PROPOSED_HEADING).toContain(ROLE_DISPLAY.implementer.phrase);
     expect(prompts.SUMMARY_PROPOSED_HEADING).not.toMatch(bare);
+  });
+
+  // S17 (W1-R1-2-4): a clarification turn with a summary, rendered through the reducer and the dashboard.
+  test("a clarification turn's rendered summary heading names the implementer", () => {
+    const run = runOf([started, notified({ _tag: "ClarificationTurn", heading: "You Decide", message: "Here is the summary.", summary: "Q1: A", answered: 1, total: 1 })]);
+    const root = show(Dashboard, { run, answersOpen: false, compact: false, onAnswers: () => {} });
+    const strong = [...root.querySelectorAll("[data-claude] .markdown strong")].map((e) => e.textContent ?? "");
+    const heading = strong.find((t) => t.includes(ROLE_DISPLAY.implementer.phrase));
+    expect(heading).toBeDefined();
+    const region = root.querySelector("[data-claude]")?.textContent ?? "";
+    expect(region).not.toMatch(bare);
   });
 });

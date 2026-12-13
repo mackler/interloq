@@ -123,16 +123,16 @@ test("the seam: the SDK's exec and codexArgs give the CLI the same arguments, fi
   }
 });
 
-test("exitText: the SDK's text of a nonzero exit or a signal, none for a clean exit", () => {
+test("exitText: the Codex CLI exit text of a nonzero exit or a signal, none for a clean exit", () => {
   assert.equal(exitText({ code: 0, signal: null }, "x"), null);
-  assert.equal(exitText({ code: 2, signal: null }, "bad"), "Codex Exec exited with code 2: bad");
-  assert.equal(exitText({ code: null, signal: "SIGTERM" }, ""), "Codex Exec exited with signal SIGTERM: ");
+  assert.equal(exitText({ code: 2, signal: null }, "bad"), "the Codex CLI exited with code 2: bad");
+  assert.equal(exitText({ code: null, signal: "SIGTERM" }, ""), "the Codex CLI exited with signal SIGTERM: ");
 });
 
-test("turnEnd: a kept error wins over a nonzero exit; otherwise the exit's text or nothing", () => {
+test("turnEnd: a kept error wins over a nonzero exit; otherwise the Codex CLI exit text or nothing", () => {
   const epipe = new Error("write EPIPE");
   assert.deepEqual(turnEnd(epipe, { code: 3, signal: null }, ""), { kind: "kept", error: epipe });
-  assert.deepEqual(turnEnd(null, { code: 3, signal: null }, "e"), { kind: "exited", text: "Codex Exec exited with code 3: e" });
+  assert.deepEqual(turnEnd(null, { code: 3, signal: null }, "e"), { kind: "exited", text: "the Codex CLI exited with code 3: e" });
   assert.equal(turnEnd(null, { code: 0, signal: null }, ""), null);
 });
 
@@ -170,6 +170,11 @@ test("sessionFailureOf: an earlier turn's error before a clean turn, garbage lin
 
 test("sessionFailureOf: an error record's message where no task_complete carries one, garbage skipped", () => {
   assert.equal(sessionFailureOf(["{", wrapped({ type: "task_started" }), wrapped({ type: "error", message: "boom" }), wrapped({ type: "task_complete", last_agent_message: null })]), "boom");
+});
+
+// Issue #280 (S14): the exit text exitText gives reaches the recorded failure's text whole.
+test("Codex CLI exit seam: recordedFailureText keeps the exit text exitText gives", () => {
+  assert.equal(recordedFailureText(TOO_MANY, exitText({ code: 1, signal: null }, "Reading prompt from stdin...\n")!), `${TOO_MANY} (the Codex CLI exited with code 1: Reading prompt from stdin...)`);
 });
 
 test("recordedFailureText: the recorded cause first, the exit kept as evidence, trimmed", () => {

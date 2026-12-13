@@ -17,3 +17,11 @@ test("namesRole finds the role's name or phrase", () => {
   assert.equal(namesRole("the implementer", "reviewer"), false);
   assert.equal(namesRole("anything", "none"), true);
 });
+
+test("placeholder and case", () => {
+  assert.equal(namesRole("which \${REVIEWER} reviewed", "reviewer"), false);
+  assert.equal(namesRole("REVIEWER said", "reviewer"), false);
+  assert.equal(namesRole("The reviewer said", "reviewer"), true);
+  assert.equal(namesRole("Reviewer: x", "reviewer"), true);
+  assert.equal(namesRole("by the reviewer", "reviewer"), true);
+});

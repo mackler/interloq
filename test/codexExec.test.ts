@@ -128,10 +128,10 @@ test("a successful turn: the events in order, the thread's id, the usage's defau
   assert.deepEqual(resumed.argv.slice(-2), ["resume", "th-1"]);
 });
 
-test("a nonzero exit with no write error rejects with the SDK's text, and the schema file is removed", async () => {
+test("a nonzero exit with no write error rejects with the Codex CLI exit text, and the schema file is removed", async () => {
   const record = path.join(DIR, "exit.json");
   const thread = codexThread(Result.succeed(printing([], record, 7, "the model refused")), OPTIONS, process.env);
-  await assert.rejects(consume((await thread.runStreamed("p", { outputSchema: { type: "object" } })).events), (e: unknown) => (e as Error).message === "Codex Exec exited with code 7: the model refused");
+  await assert.rejects(consume((await thread.runStreamed("p", { outputSchema: { type: "object" } })).events), (e: unknown) => (e as Error).message === "the Codex CLI exited with code 7: the model refused");
   const recorded = JSON.parse(fs.readFileSync(record, "utf8"));
   assert.equal(fs.existsSync(recorded.argv[recorded.argv.indexOf("--output-schema") + 1]), false);
 });
@@ -209,7 +209,7 @@ test("findCodexExecutable: from a directory without the package, a failure namin
 // Issue #233: a CLI that exits nonzero having printed nothing of its cause fails the turn with the cause Codex recorded,
 // on its JSON stream or in its session file under $CODEX_HOME/sessions, and only what this invocation appended.
 const TOO_MANY = "exceeded retry limit, last status: 429 Too Many Requests";
-const PLAIN_EXIT = "Codex Exec exited with code 1: Reading prompt from stdin...";
+const PLAIN_EXIT = "the Codex CLI exited with code 1: Reading prompt from stdin...";
 const sessionLine = (payload: object): string => JSON.stringify({ timestamp: "2026-11-02T12:40:01.000Z", type: "event_msg", payload });
 const STARTED = sessionLine({ type: "task_started" });
 const REFUSED = sessionLine({ type: "task_complete", last_agent_message: null, error: { message: TOO_MANY, codex_error_info: { response_too_many_failed_attempts: { http_status_code: 429 } } } });
@@ -280,12 +280,12 @@ test("a CLI that streams turn.failed and exits 1 fails the turn with that messag
   assert.ok(message.startsWith("the model refused ("), message);
 });
 
-test("a CLI that exits 1 recording nothing fails with the exit's text, as before", async () => {
+test("a CLI that exits 1 recording nothing fails with the exit's text, as before (Codex CLI exit)", async () => {
   const exe = sessionCli({ lines: [threadStarted("t-3")], exit: 1 });
   assert.equal(await failedWith(codexThread(Result.succeed(exe), OPTIONS, { ...process.env, CODEX_HOME: codexHome() })), `${PLAIN_EXIT}\n`);
 });
 
-test("a sessions tree that cannot be read, or holds no file for the thread, changes nothing and nothing is uncaught", async () => {
+test("a sessions tree that cannot be read, or holds no file for the thread, changes nothing and nothing is uncaught (Codex CLI exit)", async () => {
   const notADir = path.join(DIR, "codex-home-file");
   fs.writeFileSync(notADir, "x");
   const other = codexHome();
@@ -317,7 +317,7 @@ test("a resumed thread whose session file is in an old day directory: the 429 it
   assert.ok(message.startsWith(TOO_MANY), message);
 });
 
-test("a session file that already ends with a 429 before a resumed turn that appends nothing: the plain exit text", async () => {
+test("a session file that already ends with a 429 before a resumed turn that appends nothing: the plain exit text (Codex CLI exit)", async () => {
   const home = codexHome();
   const file = rollout(home, "2026/11/02", "t-6");
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -371,7 +371,7 @@ test("a CLI that streams turn.failed with a 429 and logs websocket 403s fails wi
   assert.equal(e.message, recordedFailureText(HALT_CAUSE, exit));
 });
 
-test("a CLI that exits with no recorded cause but a session-file reset fails with one plain text", async () => {
+test("a CLI that exits with no recorded cause but a session-file reset fails with one plain text (Codex CLI exit)", async () => {
   const home = codexHome();
   const exe = sessionCli({ lines: [threadStarted("t-270b")], append: { file: rollout(home, "2026/11/27", "t-270b"), records: [STARTED, exhaustedAt(1793990000)] }, exit: 1 });
   const e = await failure(codexThread(Result.succeed(exe), OPTIONS, { ...process.env, CODEX_HOME: home }));

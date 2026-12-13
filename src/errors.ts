@@ -4,7 +4,7 @@ import { Data, Effect, Result, Schema } from "effect";
 import { type Change, isOwnTemporary, renderChange } from "./snapshot.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { LimitRefusal, LimitReset } from "./limitReset.ts";
-import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, roleAndAgent, theRoleAndAgent } from "./agents.ts";
+import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, roleAndAgent, roleOf, theRoleAndAgent } from "./agents.ts";
 import type { RateLimitReset } from "./trackerRateLimit.ts";
 import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
@@ -19,7 +19,8 @@ export class UserStopped extends Data.TaggedError("UserStopped")<{ readonly wher
 export class ProjectChanged extends Data.TaggedError("ProjectChanged")<{ readonly during: "planning" | "review"; readonly fileLabel: string | null; readonly changes: readonly Change[] }> {}
 export class ReviewedFileChanged extends Data.TaggedError("ReviewedFileChanged")<{ readonly fileLabel: string; readonly changes: readonly Change[] }> {}
 /** A record under plan-review/ changed during a read-only call (a work response; finding 1 of docs/gui-review.md). */
-export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly changes: readonly Change[] }> {}
+/** Issue #280: `agent` is the agent whose call the records guard covered: the implementer's read-only call, or a Claude Code reviewer's turn. */
+export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly agent: Agent; readonly changes: readonly Change[] }> {}
 export class AcceptedWithoutChange extends Data.TaggedError("AcceptedWithoutChange")<{ readonly fileLabel: string; readonly accepted: number }> {}
 /**
  * A review or a response whose structure is invalid (decision Q3 of the functional design review). Since issue #151 the
@@ -342,6 +343,18 @@ export type RunError =
 const indent = (changes: readonly Change[]): string => changes.map((change) => `\n  ${renderChange(change)}`).join("");
 
 /** The text that the program prints for an error. */
+/**
+ * Issue #280 (S13): the opening of a RecordsChanged halt, worded by the role of the agent whose call the records guard
+ * covered: the implementer's read-only response, or a review turn of a Claude Code reviewer.
+ */
+const recordsChangedLead = (agent: Agent): string => {
+  switch (roleOf(agent)) {
+    case "implementer":
+      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did.`;
+    case "reviewer":
+      return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agent)} (a review turn may not change any file). Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.`;
+  }
+};
 export const describe = (error: RunErrorFields): string => {
   switch (error._tag) {
     case "UserStopped":
@@ -353,7 +366,7 @@ export const describe = (error: RunErrorFields): string => {
     case "ReviewedFileChanged":
       return `the project or ${error.fileLabel} changed during a review. Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.${indent(error.changes)}`;
     case "RecordsChanged":
-      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did.${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
+      return `${recordsChangedLead(error.agent)}${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
     case "AcceptedWithoutChange":
       return `${roleAtStart("implementer")} accepted ${error.accepted} issues in full or in part but ${error.fileLabel} is unchanged`;
     case "RoundInvalid":
@@ -466,7 +479,7 @@ const RunErrorData = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("UserStopped"), where: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("ProjectChanged"), during: Schema.Literals(["planning", "review"]), fileLabel: Schema.NullOr(Schema.String), changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("ReviewedFileChanged"), fileLabel: Schema.String, changes: Schema.Array(ChangeData) }),
-  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), changes: Schema.Array(ChangeData) }),
+  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), agent: Schema.Literals(AGENTS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))), changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("AcceptedWithoutChange"), fileLabel: Schema.String, accepted: Schema.Number }),
   Schema.Struct({
     _tag: Schema.Literal("RoundInvalid"),

@@ -11,7 +11,19 @@ export const withoutAgentClauses = (text: string): string => text.replace(clause
 /** Whether the text names an agent anywhere but in a clause after a role. */
 export const namesAgentBare = (text: string): boolean => /\b(codex|claude)\b/i.test(withoutAgentClauses(text));
 export type ExpectedRole = Role | "both" | "none";
-const hasRole = (text: string, role: Role): boolean => new RegExp(`\\b(${escape(ROLE_DISPLAY[role].name)}|${escape(ROLE_DISPLAY[role].phrase)})\\b`, "i").test(text);
-/** Whether the text names the expected role (or both); `none` is always true. */
+/** The role's name, or its phrase with its first letter in either case, as whole words and case-sensitively. */
+const hasRole = (text: string, role: Role): boolean => {
+  const phrase = ROLE_DISPLAY[role].phrase;
+  const first = phrase.charAt(0);
+  const phraseAnyStart = `[${escape(first.toLowerCase())}${escape(first.toUpperCase())}]${escape(phrase.slice(1))}`;
+  return new RegExp(`\\b(${escape(ROLE_DISPLAY[role].name)}|${phraseAnyStart})\\b`).test(text);
+};
+/** Whether the text names the expected role (or both); `none` is true unless the text holds an unexpanded placeholder. */
 export const namesRole = (text: string, expected: ExpectedRole): boolean =>
-  expected === "none" ? true : expected === "both" ? hasRole(text, "implementer") && hasRole(text, "reviewer") : hasRole(text, expected);
+  text.includes("${")
+    ? false
+    : expected === "none"
+      ? true
+      : expected === "both"
+        ? hasRole(text, "implementer") && hasRole(text, "reviewer")
+        : hasRole(text, expected);

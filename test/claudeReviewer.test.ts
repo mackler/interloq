@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HookCallback, HookJSONOutput, Options, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { Effect, Exit, Layer, Schema } from "effect";
-import { makeClaudeReviewerSessions } from "../src/claudeReviewer.ts";
+import { decidesNothing, makeClaudeReviewerSessions } from "../src/claudeReviewer.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import { RunConfig, RunKind, Sdk, Store, type StoreShape, Ui } from "../src/services.ts";
@@ -87,9 +87,11 @@ test("a usage limit is the reviewer's UsageLimited, and a failed request ClaudeC
   assert.equal((await failureOf((await Effect.runPromise(failed.start)).review("a", S.Review)))._tag, "ClaudeCallFailed");
 });
 
-test("too long on a session's first turn is ClaudeSessionTooLong; on a later turn ReviewSessionTooLong", async () => {
+test("too long on a session's first turn is ClaudeSessionTooLong; on a later turn ReviewSessionTooLong; the first carries its agent", async () => {
   const first = await sessions([tooLong("r-1")]);
-  assert.equal((await failureOf((await Effect.runPromise(first.start)).review("a", S.Review)))._tag, "ClaudeSessionTooLong");
+  const firstError = await failureOf((await Effect.runPromise(first.start)).review("a", S.Review));
+  assert.equal(firstError._tag, "ClaudeSessionTooLong");
+  assert.equal((firstError as unknown as { agent: string }).agent, "claudeReviewer");
   const later = await sessions([reviewed("r-1"), tooLong("r-1")]);
   const session = await Effect.runPromise(later.start);
   await Effect.runPromise(session.review("a", S.Review));
@@ -135,4 +137,13 @@ test("issue #285: a first turn refused after a transport fault on it is still Cl
   const second = await Effect.runPromise(later.start);
   await Effect.runPromise(second.review("a", S.Review));
   assert.equal((await failureOf(second.review("b", S.Review)))._tag, "ReviewSessionTooLong");
+});
+
+// Issue #280 (S16, W1-R1-3-12): the Decider of a reviewer's turn fails as the Claude Code reviewer, never as the implementer.
+test("decidesNothing carries its agent", async () => {
+  for (const e of [await failureOf(decidesNothing.decide({} as never)), await failureOf(decidesNothing.explain({} as never))]) {
+    assert.equal(e._tag, "ClaudeCallFailed");
+    assert.equal((e as unknown as { agent: string }).agent, "claudeReviewer");
+    assert.equal((e as unknown as { message: string }).message, prompts.REVIEWER_DECIDES_NOTHING);
+  }
 });

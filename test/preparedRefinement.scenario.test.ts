@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Effect, Layer, Result } from "effect";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import { TrackerUnreachable } from "../src/errors.ts";
 import { runCommentKey } from "../src/itemComments.ts";
 import { digestOf, preparationOf, preparedComments, type PreparedQuestion } from "../src/preparedComments.ts";
@@ -86,4 +87,24 @@ test("a deletion of the preparation's comments that fails for good leaves the ru
   assert.ok(conversation.includes(prompts.preparationCleanupFailedLine(BASE.id, "GitHub: down").split(":")[0]!), conversation);
   // A leftover preparation followed by the refinement's record is spent, never used again.
   assert.equal(preparationOf(after.comments ?? [], after, null)._tag, "Spent");
+});
+
+const assertPreparedTermsLine = (said: readonly string[], conversation: string): void => {
+  const line = prompts.PREPARED_TERMS_CHOICE_LINE;
+  assert.ok(said.includes(line), "the line was not said on the page");
+  assert.ok(conversation.includes(line), "the line is not in conversation.md");
+  assert.ok(line.includes(ROLE_DISPLAY.reviewer.phrase), line);
+  for (const shown of [line, ...said, conversation]) assert.ok(!shown.includes("${"), "a placeholder reached the page or conversation.md");
+};
+
+test("prepared terms line role: a current preparation of two questions names the reviewer", async () => {
+  const { code, probe, conversation } = await refine(prepared([stored("Q1"), stored("Q2")]), answered);
+  assert.equal(code, 0);
+  assertPreparedTermsLine(probe.ui.said, conversation);
+});
+
+test("prepared terms line role: a preparation with no question names the reviewer", async () => {
+  const { code, probe, conversation } = await refine(prepared([]), {});
+  assert.equal(code, 0);
+  assertPreparedTermsLine(probe.ui.said, conversation);
 });

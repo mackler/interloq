@@ -1,17 +1,18 @@
 // Issue #262: the line said and written when Codex could not resume a review thread.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { theRoleAndAgent } from "../src/agents.ts";
 import fc from "fast-check";
 import { threadResumeFailedLine } from "../src/prompts.ts";
 
 const MESSAGE = "thread/resume failed: list_turns is not supported yet (code -32601)";
 
-test("the line names the heading, the thread, the trimmed message, the round and the part", () => {
+test("the line names the heading, the thread, the trimmed message, the round and the part (role names)", () => {
   const whole = threadResumeFailedLine("Code review", 2, "thread-a", `  ${MESSAGE}\n`);
   assert.ok(whole.startsWith("Code review: "), whole);
   assert.ok(whole.includes("thread-a"), whole);
   assert.ok(whole.includes(`(${MESSAGE})`), whole);
-  assert.ok(whole.includes("round 2 starts a new thread of the reviewer (Codex)"), whole);
+  assert.ok(whole.includes(`round 2 starts a new thread of ${theRoleAndAgent("codex")}`), whole);
   assert.ok(threadResumeFailedLine("Code review", 2, "t", MESSAGE, { _tag: "Whole" }).startsWith("Code review (the whole work): "));
   assert.ok(threadResumeFailedLine("Code review", 2, "t", MESSAGE, { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "l", text: "x", record: null }] }).startsWith("Code review (stage 1): "));
 });

@@ -69,9 +69,9 @@ export const codexEnv = (
 /** How the CLI ended: its exit code, or the signal that ended it. */
 export type CliExit = Readonly<{ code: number | null; signal: string | null }>;
 
-/** The SDK's text of a CLI that ended other than with code 0, or null when it ended cleanly. */
+/** The text of a CLI that ended other than with code 0, or null when it ended cleanly; issue #280: it names the Codex CLI, never Codex bare. */
 export const exitText = (exit: CliExit, stderr: string): string | null =>
-  exit.code === 0 && exit.signal === null ? null : `Codex Exec exited with ${exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code ?? 1}`}: ${stderr}`;
+  exit.code === 0 && exit.signal === null ? null : `the Codex CLI exited with ${exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code ?? 1}`}: ${stderr}`;
 
 /**
  * What ends a turn after the CLI's output: the first error kept from the child or its streams wins, since a write

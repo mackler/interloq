@@ -14,7 +14,7 @@ import { Decider, type DeciderShape, type PlannerShape, REVIEW_PURPOSE, type Rev
  * The Decider of a reviewer's turn. The "readProject" permission callback denies every request without asking, so
  * nothing reaches it; were anything to, it fails with a typed error rather than asking the developer.
  */
-const decidesNothing: DeciderShape = {
+export const decidesNothing: DeciderShape = {
   at: () => decidesNothing,
   withTask: () => decidesNothing,
   decide: () => Effect.fail(new ClaudeCallFailed({ message: prompts.REVIEWER_DECIDES_NOTHING, agent: "claudeReviewer" })),

@@ -69,3 +69,21 @@ test("a plan writer's question is recorded as a question from the implementer", 
   assert.ok(!conversation.includes("question from Claude Code"));
   void prompts;
 });
+
+// Issue #280 (S16, W1-R1-3-9): the run's first planning call carries no question since issue #186, so the first reply of a
+// plan writer that can is the first call of a later planning phase, here planning phase 2 after an execution blocked.
+test("the first reply of a planning phase carries a question recorded as a question from the implementer", async () => {
+  const question = questionOf({ context: "c", question: "Which retention?", terms: [], options: [{ label: "Short", description: "a" }, { label: "Long", description: "b" }] });
+  const blocked = { status: "blocked" as const, summary: "s", question: "the database is down", remainingWork: "S1", userInput: null, checks: [], testFirst: [] };
+  const { wiring, probe } = testWiring(tempRepo(), {
+    answers: ["1"],
+    steps: [{ output: noQuestions, plan: "v1" }, { output: { questions_for_user: [question] }, plan: "v2" }, { output: noQuestions, plan: "v3" }],
+    reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
+    execs: [blocked, finished],
+  });
+  await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.ok(conversation.includes("Planning 2"), conversation.slice(-3000));
+  assert.ok(conversation.includes("question from the implementer:"), conversation.slice(-3000));
+  assert.ok(!conversation.includes("question from Claude Code"));
+});

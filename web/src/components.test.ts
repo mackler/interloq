@@ -46,6 +46,7 @@ import { type Mark, markedTabName, markGlyph, type Preferences } from "./notify.
 import { readPreferences, writePreferences } from "./storage.ts";
 import { AudioContextStub, NotificationStub, shownOf } from "./test-setup.ts";
 import { helloChain } from "./testChain.ts";
+import { FakeWebSocket, openApp, STARTED, stamp, TIME } from "./appHarness.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS, queueEdited } from "../../src/chain.ts";
 const ref = (text: string, id: string) => ({ text, ref: id, code: false });
 
@@ -658,45 +659,9 @@ describe("TopBar", () => {
 
 // Finding 5 of docs/gui-review.md: the page mounted whole over a fake WebSocket; a draft does not survive its prompt.
 describe("App and the draft", () => {
-  class FakeWebSocket {
-    static last: FakeWebSocket | null = null;
-    static all: FakeWebSocket[] = [];
-    sent: string[] = [];
-    onopen: ((e: unknown) => void) | null = null;
-    onmessage: ((e: { data: unknown }) => void) | null = null;
-    onclose: ((e: unknown) => void) | null = null;
-    onerror: ((e: unknown) => void) | null = null;
-    constructor(_url: string) {
-      FakeWebSocket.last = this;
-      FakeWebSocket.all.push(this);
-    }
-    send(data: string) {
-      this.sent.push(data);
-    }
-    close() {
-      this.onclose?.({});
-    }
-    receive(m: unknown) {
-      this.onmessage?.({ data: JSON.stringify(m) });
-      flushSync();
-    }
-    receiveRaw(text: string) {
-      this.onmessage?.({ data: text });
-      flushSync();
-    }
-  }
-  const started = { _tag: "Started", project: "/p", location: "/p", task: "t", mode: "refinement", item: { id: "11", title: "t" } };
-  const TIME = "2026-09-27T14:00:00.000Z";
-  const stamp = (events: readonly unknown[]) => events.map((event) => ({ time: TIME, event }));
+  const started = STARTED;
   const asked = (prompt: number) => ({ _tag: "Asked", prompt, ...promptOf(prompts.decisionPrompt), countdown: null });
-  const openPage = async () => {
-    vi.stubGlobal("WebSocket", FakeWebSocket);
-    const { default: App } = await import("./components/App.svelte");
-    const root = show(App, {});
-    const ws = FakeWebSocket.last!;
-    ws.receive({ type: "hello", preparation: PREPARATION_VIEW_OFF, chain: helloChain, location: "/p", current: { refinement: [1], implementation: null }, incarnation: "a" });
-    return { root, ws };
-  };
+  const openPage = () => openApp(show);
 
   // Issue #29: the page identifies the project before any run, and the tab's title carries it.
   test("with no run the top bar shows the server's identification above the tab's list, and the tab's title its own name", async () => {

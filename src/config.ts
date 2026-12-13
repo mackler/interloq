@@ -1,6 +1,7 @@
 // The configuration files (decided behaviour 9; decision Q4): decoded before any agent call and before the
 // records are initialised. Split from the Store (finding 27).
 
+import { theRoleAndAgent } from "./agents.ts";
 import { Effect, FileSystem, Path, type PlatformError, Result, Schema } from "effect";
 import { pathOf, RECORDS_DIR } from "./artifacts.ts";
 import { ConfigInvalid, FileSystemError } from "./errors.ts";
@@ -38,7 +39,7 @@ const renamedKeys = (file: string, read: typeof S.PartialConfigFile.Type): Resul
 /** Issue #276: a fallback reviewer only beside Codex; the two keys may come from two files, so the merged configuration is checked. */
 const reviewersChecked = (sourced: SourcedConfig): Result.Result<SourcedConfig, ConfigInvalid> =>
   sourced.config.fallbackReviewer !== null && sourced.config.reviewer.agent !== "codex"
-    ? Result.fail(new ConfigInvalid({ file: fileOf(sourced, "fallbackReviewer") ?? "", path: "fallbackReviewer", message: "a fallback reviewer may be named only where the reviewer is Codex" }))
+    ? Result.fail(new ConfigInvalid({ file: fileOf(sourced, "fallbackReviewer") ?? "", path: "fallbackReviewer", message: `a fallback reviewer takes over only when ${theRoleAndAgent("codex")} declines, so it may be named only where ${theRoleAndAgent("codex")} is the configured reviewer` }))
     : Result.succeed(sourced);
 
 /** The configuration from its three sources, each later one replacing the keys it sets (decided behaviour 9). */

@@ -49,19 +49,19 @@ test("the page's activity line for a Codex wait begins with the reviewer and nam
   }
 });
 
-test("the refusal line names its agent and the message", () => {
-  assert.equal(prompts.limitRefusalLine("codex", "M"), "Reviewer (Codex) refused the request: M");
-  assert.equal(prompts.limitRefusalLine("claude", "M"), "Implementer (Claude Code) refused the request: M");
+test("the refusal line names its agent and the message (role names)", () => {
+  assert.equal(prompts.limitRefusalLine("codex", "M"), `${roleAndAgent("codex")} refused the request: M`);
+  assert.equal(prompts.limitRefusalLine("claude", "M"), `${roleAndAgent("claude")} refused the request: M`);
 });
 
 test("Claude Code's wait lines name the implementer (role names)", () => {
-  assert.equal(prompts.usageLimitTryingAgainLine("claude", "five_hour"), "Implementer (Claude Code): trying again after the wait for the usage limit");
-  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
-  assert.equal(prompts.usageLimitLiftedLine("claude", null, 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
-  assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType: "seven_day" }), "You ended the wait for the usage limit of the implementer (Claude Code); Interloq is trying the request again now");
+  assert.equal(prompts.usageLimitTryingAgainLine("claude", "five_hour"), `${roleAndAgent("claude")}: trying again after the wait for the usage limit`);
+  assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), `${roleAndAgent("claude")}: the usage limit has lifted after 2:31:00; continuing`);
+  assert.equal(prompts.usageLimitLiftedLine("claude", null, 9_060_000), `${roleAndAgent("claude")}: the usage limit has lifted after 2:31:00; continuing`);
+  assert.equal(prompts.waitEndedLine({ kind: "usageLimit", agent: "claude", limitType: "seven_day" }), `You ended the wait for the usage limit of ${theRoleAndAgent("claude")}; Interloq is trying the request again now`);
 });
 
-test("property: a Codex line is Claude Code's with the agent's name replaced, for every limit type and message", () => {
+test("property: a Codex line is Claude Code's with the agent's name replaced, for every limit type and message (role names)", () => {
   const types = fc.constantFrom<string | null>(null, "five_hour", "seven_day", "overage", ...CODEX_TYPES);
   fc.assert(
     fc.property(types, fc.string().filter((m) => !m.includes("Claude Code") && !m.includes("Codex")), fc.nat({ max: 10_000_000 }), (limitType, message, waitedMs) => {
@@ -92,23 +92,23 @@ test("a UsageLimitLifted record without limitType decodes with null", () => {
 const UTC_ZONE = "UTC" as TimeZoneName;
 const NO_END: LimitWaitBasis = { kind: "noKnownEnd", attempt: 2, passed: null };
 
-test("a reset read in an assumed zone names the zone and why; an instant's names none", () => {
+test("a reset read in an assumed zone names the zone and why; an instant's names none (role names)", () => {
   const zoned = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "reset", assumedZone: UTC_ZONE }, UNTIL, "M");
-  assert.equal(zoned, "Reviewer (Codex): usage limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues; the reviewer (Codex) stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times");
+  assert.equal(zoned, `${roleAndAgent("codex")}: usage limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues; ${theRoleAndAgent("codex")} stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of ${theRoleAndAgent("codex")} runs in, where it writes its times`);
   const past = prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "pastReset", namedMs: UNTIL - 60_000, assumedZone: UTC_ZONE }, UNTIL, "M");
-  assert.ok(past.endsWith("; the reviewer (Codex) stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times"), past);
+  assert.ok(past.endsWith(`; ${theRoleAndAgent("codex")} stated the time with no time zone, and Interloq read it in UTC, the local time zone of the container the command-line program of ${theRoleAndAgent("codex")} runs in, where it writes its times`), past);
   const plain = prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, UNTIL, "M");
-  assert.equal(plain, "Implementer (Claude Code): five-hour session limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues");
+  assert.equal(plain, `${roleAndAgent("claude")}: five-hour session limit reached; Interloq waits until 2026-11-03 20:14 UTC, then continues`);
 });
 
-test("a wait with no known end quotes the refusal, saying its message did not match a form Interloq reads", () => {
+test("a wait with no known end quotes the refusal, saying its message did not match a form Interloq reads (role names)", () => {
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "Quota exceeded."),
-    'Reviewer (Codex): quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "Quota exceeded.". Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request',
+    `${roleAndAgent("codex")}: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "Quota exceeded.". Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until ${theRoleAndAgent("codex")} accepts a request`,
   );
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, null),
-    "Reviewer (Codex): quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
+    `${roleAndAgent("codex")}: quota reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until ${theRoleAndAgent("codex")} accepts a request`,
   );
   const quoting = prompts.usageLimitWaitLine("codex", CODEX_QUOTA_TYPE, NO_END, UNTIL, "no stated end");
   assert.ok(quoting.includes('"no stated end"'), quoting);
@@ -130,12 +130,12 @@ test("property: the quoted line holds the message verbatim and, without it, neve
 });
 
 // Issue #264 (S4): the one line of a run of refusals of the same limit.
-test("the aggregate line of a run of refusals names the agent, the limit, the count, the times and the next try", () => {
+test("the aggregate line of a run of refusals names the agent, the limit, the count, the times and the next try (role names)", () => {
   const first = Date.UTC(2026, 10, 10, 1, 10);
   const latest = first + 600_000;
   assert.equal(
     prompts.limitRefusalsLine("codex", CODEX_USAGE_LIMIT_TYPE, 3, first, latest, latest + 300_000),
-    "Reviewer (Codex): usage limit; the request was refused 3 times, from 2026-11-10 01:10 UTC to 2026-11-10 01:20 UTC, the latest try at 2026-11-10 01:20 UTC; next try at 2026-11-10 01:25 UTC",
+    `${roleAndAgent("codex")}: usage limit; the request was refused 3 times, from 2026-11-10 01:10 UTC to 2026-11-10 01:20 UTC, the latest try at 2026-11-10 01:20 UTC; next try at 2026-11-10 01:25 UTC`,
   );
   assert.equal(
     prompts.limitRefusalsLine("claude", "five_hour", 2, first, latest, latest + 300_000).replace(roleAndAgent("claude"), roleAndAgent("codex")),
@@ -144,7 +144,7 @@ test("the aggregate line of a run of refusals names the agent, the limit, the co
 });
 
 // Issue #264 (W2-R1-2): a stated time already past after its one try is worded as passed, never as an unreadable message.
-test("a wait whose stated time has passed names that time and never says the message was unreadable", () => {
+test("a wait whose stated time has passed names that time and never says the message was unreadable (role names)", () => {
   fc.assert(
     fc.property(fc.integer({ min: Date.UTC(2026, 0, 1), max: Date.UTC(2027, 0, 1) }), fc.integer({ min: 1, max: 500 }), fc.constantFrom<TimeZoneName | null>(null, UTC_ZONE), (namedMs, attempt, assumedZone) => {
       const basis: LimitWaitBasis = { kind: "noKnownEnd", attempt, passed: { namedMs, assumedZone } };
@@ -158,12 +158,12 @@ test("a wait whose stated time has passed names that time and never says the mes
   );
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: UTC_ZONE } }, UNTIL, "M"),
-    "Reviewer (Codex): usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, read in UTC, the local time zone of the container the command-line program of the reviewer (Codex) runs in, where it writes its times, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
+    `${roleAndAgent("codex")}: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, read in UTC, the local time zone of the container the command-line program of ${theRoleAndAgent("codex")} runs in, where it writes its times, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until ${theRoleAndAgent("codex")} accepts a request`,
   );
   // W3-R2-S18-1: with no zone assumed, the line carries no zone clause.
   assert.equal(
     prompts.usageLimitWaitLine("codex", CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL, "M"),
-    "Reviewer (Codex): usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until the reviewer (Codex) accepts a request",
+    `${roleAndAgent("codex")}: usage limit reached; the time it named to try again, 2026-11-11 10:03 UTC, has passed, so Interloq does not know when the limit ends. Interloq makes try 2 at 2026-11-03 20:14 UTC, and tries every 5 minutes until ${theRoleAndAgent("codex")} accepts a request`,
   );
   assert.equal(
     prompts.usageLimitActivity(CODEX_USAGE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 2, passed: { namedMs: Date.UTC(2026, 10, 11, 10, 3), assumedZone: null } }, UNTIL),

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { theRoleAndAgent } from "../src/agents.ts";
+import { AGENTS, roleAndAgent, theRoleAndAgent } from "../src/agents.ts";
 import * as prompts from "../src/prompts.ts";
 import type { PauseOrigin, QuestionOrigin } from "../src/question.ts";
 import { type ExpectedRole, namesAgentBare, namesRole } from "./roleNamesFixtures.ts";
@@ -18,26 +18,42 @@ const pauses: readonly [PauseOrigin, ExpectedRole][] = [
   [{ pause: "authorityResolution", id: "P1-R1-1" }, "implementer"],
   [{ pause: "idle", idle: 2 }, "implementer"],
 ];
-const origins: readonly [QuestionOrigin, ExpectedRole][] = [
-  [{ kind: "clarification", id: "Q1" }, "both"],
-  [{ kind: "followUp", id: "F1" }, "implementer"],
-  [{ kind: "reply" }, "implementer"],
-  [{ kind: "planner", heading: "Planning" }, "implementer"],
-  [{ kind: "relayed" }, "implementer"],
-  [{ kind: "permission", tool: "Bash", input: "ls" }, "implementer"],
-  [{ kind: "pause", heading: "Planning", pass: "review", pause: "reraised", id: "P1-R1-1" }, "both"],
-  [{ kind: "limit", heading: "Planning", pass: "review", limit: 5 }, "reviewer"],
-  [{ kind: "unchanged", heading: "Planning", pass: "review", fileLabel: "plan.json", accepted: ["A"] }, "implementer"],
-  [{ kind: "transport", agent: "codex", what: "a review", attempts: 3, fault: "x" }, "reviewer"],
-  [{ kind: "tracker", tracker: "GitHub", what: "reading item 1", attempts: 3, fault: "x" }, "none"],
-  [{ kind: "suiteStopped", command: "npm test", suite: 2, stops: 2, reason: "x" }, "none"],
+// Each pause's question sentence, read from the parties it names (S12, W1-R1-3-10).
+const pauseQuestionRole = (p: PauseOrigin): ExpectedRole => (p.pause === "authorityResolution" ? "none" : "both");
+// Each origin with the role its origin line names and the role its fallback context names.
+const origins: readonly [QuestionOrigin, ExpectedRole, ExpectedRole][] = [
+  [{ kind: "clarification", id: "Q1" }, "both", "both"],
+  [{ kind: "followUp", id: "F1" }, "implementer", "both"],
+  [{ kind: "reply" }, "implementer", "both"],
+  [{ kind: "planner", heading: "Planning" }, "implementer", "both"],
+  [{ kind: "relayed" }, "implementer", "both"],
+  [{ kind: "permission", tool: "Bash", input: "ls" }, "implementer", "both"],
+  ...pauses.map(([p]): [QuestionOrigin, ExpectedRole, ExpectedRole] => [{ kind: "pause", heading: "Planning", pass: "review", ...p }, p.pause === "idle" ? "none" : "both", "both"]),
+  [{ kind: "limit", heading: "Planning", pass: "review", limit: 5 }, "none", "both"],
+  [{ kind: "unchanged", heading: "Planning", pass: "review", fileLabel: "plan.json", accepted: ["A"] }, "implementer", "both"],
+  [{ kind: "transport", agent: "codex", what: "a review", attempts: 3, fault: "x" }, "reviewer", "both"],
+  [{ kind: "transport", agent: "claude", what: "a planning call", attempts: 3, fault: "x" }, "implementer", "both"],
+  [{ kind: "tracker", tracker: "GitHub", what: "reading item 1", attempts: 3, fault: "x" }, "none", "none"],
+  [{ kind: "suiteStopped", command: "npm test", suite: 2, stops: 2, reason: "x" }, "none", "none"],
 ];
+const originName = (o: QuestionOrigin): string => (o.kind === "pause" ? `pause ${o.pause}` : o.kind === "transport" ? `transport ${o.agent}` : o.kind);
 type Row = Readonly<{ name: string; text: string; role: ExpectedRole }>;
 const rows: readonly Row[] = [
-  ...origins.map(([o, role]): Row => ({ name: `originLine ${o.kind}`, text: prompts.originLine(o, null), role: o.kind === "pause" || o.kind === "limit" || o.kind === "unchanged" || o.kind === "transport" || o.kind === "tracker" || o.kind === "suiteStopped" ? "none" : role })),
-  ...origins.map(([o, role]): Row => ({ name: `fallbackContext ${o.kind}`, text: prompts.fallbackContext(o), role: role === "none" ? "none" : "both" })),
+  ...origins.map(([o, role]): Row => ({ name: `originLine ${originName(o)}`, text: prompts.originLine(o, null), role })),
+  ...origins.map(([o, , role]): Row => ({ name: `fallbackContext ${originName(o)}`, text: prompts.fallbackContext(o), role })),
+  { name: "originLine inside a decision", text: prompts.originLine({ kind: "planner", heading: "Planning" }, 3), role: "implementer" },
   ...pauses.map(([p, role]): Row => ({ name: `pauseLead ${p.pause}`, text: prompts.pauseLead(p), role })),
-  ...pauses.map(([p]): Row => ({ name: `pauseQuestion ${p.pause}`, text: prompts.pauseQuestion(p, "review"), role: "none" })),
+  ...pauses.map(([p]): Row => ({ name: `pauseQuestion ${p.pause}`, text: prompts.pauseQuestion(p, "review"), role: pauseQuestionRole(p) })),
+  { name: "attachedHeading request", text: prompts.attachedHeading("request"), role: "implementer" },
+  { name: "TOOL_INPUT_LABELS.description", text: prompts.TOOL_INPUT_LABELS.description!, role: "implementer" },
+  { name: "TOOL_INPUT_LABELS.prompt", text: prompts.TOOL_INPUT_LABELS.prompt!, role: "implementer" },
+  { name: "unknownSettingLabel ordinary", text: prompts.unknownSettingLabel("weirdKey"), role: "none" },
+  { name: "unknownSettingLabel escaped", text: prompts.unknownSettingLabel("weird\nkey"), role: "none" },
+  { name: "unknownSettingExplanation", text: prompts.unknownSettingExplanation, role: "implementer" },
+  { name: "unknownSettingEscapedExplanation", text: prompts.unknownSettingEscapedExplanation, role: "implementer" },
+  { name: "unchangedOptionDescriptions corrective", text: Object.values(prompts.unchangedOptionDescriptions(false, "review")).join(" "), role: "implementer" },
+  { name: "unchangedOptionDescriptions clarification", text: Object.values(prompts.unchangedOptionDescriptions(true, "check")).join(" "), role: "none" },
+  { name: "dispositionWords clarification_requested", text: prompts.dispositionWords("clarification_requested"), role: "reviewer" },
   { name: "TASK_DISPUTE_QUESTION", text: prompts.TASK_DISPUTE_QUESTION, role: "both" },
   { name: "REPLY_QUESTION", text: prompts.REPLY_QUESTION, role: "implementer" },
   { name: "INTERLOQ_SENTENCE", text: prompts.INTERLOQ_SENTENCE, role: "both" },
@@ -76,6 +92,11 @@ test("each composed question's text names the roles, and no agent stands bare", 
     assert.ok(!namesAgentBare(r.text), `${r.name}: an agent stands bare in ${r.text}`);
   }
   assert.ok(prompts.INTERLOQ_SENTENCE.includes(theRoleAndAgent("claude")), prompts.INTERLOQ_SENTENCE);
+  // The transport question's fallback context starts its sentence with the role and the agent, capitalized and unpunctuated.
+  for (const agent of AGENTS) {
+    const text = prompts.fallbackContext({ kind: "transport", agent, what: "a review", attempts: 3, fault: "x" });
+    assert.ok(text.includes(`network. ${roleAndAgent(agent)} could not be reached`), text);
+  }
   fc.assert(
     fc.property(free, free, free, (a, b, c) => {
       for (const r of freeRows(a, b, c)) {

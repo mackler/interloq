@@ -71,7 +71,15 @@ const examples: { [K in UiEvent["_tag"]]: [Extract<UiEvent, { _tag: K }>, RegExp
   PlanChanged: [{ _tag: "PlanChanged", phase: 2, plan: { stages: [{ number: 1, title: "t", steps: [{ id: "S1", number: 1, label: "l", text: "", status: "done" }, { id: "S2", number: 2, label: "l", text: "", status: "started" }] }] }, step: null }, /plan of phase 2 changed: 1 of 2 steps done/],
 };
 
+// Issue #280 (S17, W1-R1-2-1): the ModelNamed example is a test of its own, named for the model line; the table keeps
+// the example so that the union stays complete.
+test("describeEvent of ModelNamed is the model line", () => {
+  const [event, expected] = examples.ModelNamed;
+  assert.match(describeEvent(event as UiEvent), expected);
+});
+
 for (const [tag, [event, expected]] of Object.entries(examples)) {
+  if (tag === "ModelNamed") continue;
   test(`describeEvent describes ${tag}`, () => {
     assert.match(describeEvent(event), expected);
   });

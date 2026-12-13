@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { AGENTS, CLAUDE_AGENTS, roleAndAgent, roleOf, theRoleAndAgent, type Agent } from "../src/agents.ts";
+import { AGENT_DISPLAY, AGENTS, CLAUDE_AGENTS, ROLE_DISPLAY, roleAndAgent, roleOf, theRoleAndAgent, type Agent } from "../src/agents.ts";
 import * as prompts from "../src/prompts.ts";
 import { describeEvent } from "../src/uiEvents.ts";
 import { renderUsage, type UsageSummary } from "../src/usage.ts";
@@ -46,6 +46,8 @@ const rows: readonly Row[] = [
   { name: "transportRecoveredLine", arb: byAgent(fc.constant(0), (a) => prompts.transportRecoveredLine(a)) },
   { name: "transportExhaustedQuestion", arb: byAgent(free, (a, w) => prompts.transportExhaustedQuestion(a, w)) },
   { name: "transportDecisionLine", arb: byAgent(free, (a, w) => prompts.transportDecisionLine("retry", a, w)) },
+  { name: "transportDecisionLine stop", arb: byAgent(free, (a, w) => prompts.transportDecisionLine("stop", a, w)) },
+  { name: "originLine transport", arb: byAgent(free, (a, w) => prompts.originLine({ kind: "transport", agent: a, what: w, attempts: 3, fault: "x" }, null)) },
   { name: "agentUnreachableText", arb: byAgent(free, (a, f) => prompts.agentUnreachableText(a, 3, f)) },
   { name: "transportFacts", arb: byAgent(free, (a, w) => prompts.transportFacts(a, w, 3, "x")) },
   { name: "transportBesideLine", arb: byAgent(free, (a, w) => prompts.transportBesideLine(a, w, 2, 300)) },
@@ -73,6 +75,20 @@ test("each line about an agent names its role and agent, and no agent stands bar
       }),
       { numRuns: 30 },
     );
+});
+
+// S15 (W1-R1-3-6): the fallback's line names the declining reviewer (Codex) and the fallback with its model.
+test("fallbackReviewerLine names the declining reviewer and the fallback with its model (role names)", () => {
+  fc.assert(
+    fc.property(free, free, free, fc.constantFrom<prompts.PassNoun>("check", "review"), (heading, declined, model, pass) => {
+      const text = prompts.fallbackReviewerLine(heading, 2, declined, model, pass);
+      assert.ok(namesRole(text, "reviewer"), text);
+      assert.ok(!namesAgentBare(text), text);
+      assert.ok(text.includes(theRoleAndAgent("codex")), text);
+      assert.ok(text.includes(`${ROLE_DISPLAY.reviewer.phrase} (${AGENT_DISPLAY.claudeReviewer.program}, ${model})`), text);
+    }),
+    { numRuns: 30 },
+  );
 });
 
 const summary = (over: Partial<UsageSummary>): UsageSummary => ({ claudeCalls: 2, reviewerCalls: 1, reviewerSessions: 1, reviewerCostUsd: 1, claudeSessions: 1, unidentifiedCalls: 0, costUsd: 3, codexTurns: 4, inputTokens: 10, outputTokens: 5, limitWaits: 2, waitedMs: 60_000, lastInterrupted: false, ...over });

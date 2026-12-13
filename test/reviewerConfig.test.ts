@@ -6,7 +6,9 @@ import * as path from "node:path";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Cause, Effect, Exit, Option } from "effect";
+import { theRoleAndAgent } from "../src/agents.ts";
 import { describe } from "../src/errors.ts";
+import { namesAgentBare } from "./roleNamesFixtures.ts";
 import { loadConfig } from "../src/config.ts";
 import { platformLayer } from "../src/platform.ts";
 import { tempRepo } from "./helpers.ts";
@@ -96,4 +98,16 @@ test("across files, the later source's key wins, whichever name each uses", asyn
     }),
     { numRuns: 25 },
   );
+});
+
+test("a fallback reviewer beside a Claude Code reviewer: the refusal's role names name no agent bare", async () => {
+  const { project, shared, own } = setup();
+  write(own, { reviewer: SONNET, fallbackReviewer: SONNET });
+  const exit = await Effect.runPromiseExit(loadConfig(project, shared).pipe(Effect.provide(platformLayer)));
+  assert.ok(Exit.isFailure(exit));
+  const error = Cause.findErrorOption(exit.cause);
+  assert.ok(Option.isSome(error));
+  const text = describe(error.value);
+  assert.ok(text.includes(theRoleAndAgent("codex")), text);
+  assert.ok(!namesAgentBare(text), text);
 });

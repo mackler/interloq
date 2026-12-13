@@ -379,7 +379,7 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
           }
           if (recordsBefore !== null) {
             const records = yield* store.recordsChangedSince(recordsBefore);
-            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
+            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ agent: "claude", changes: records }));
           }
         });
         // Issue #285 (S9): the replacement's prompt, held while the planner has no session, so that a retry of a replacement
@@ -700,9 +700,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           const fileChanged = recordChanged || ((yield* store.fileHash(id)) !== fileBefore && changes.length === 0);
           if (fileChanged) return yield* Effect.fail(new ReviewedFileChanged({ fileLabel, changes: [...changes, { kind: "content_changed", path: fileLabel }] }));
           if (reviewProjectGuarded && changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "review", fileLabel, changes }));
-          if (recordsBefore !== null && (yield* Ref.get(thread.session)).agent !== "codex") {
+          // The part's session read once: a turn taken over by the fallback is attributed to it (issue #280).
+          const agentNow = (yield* Ref.get(thread.session)).agent;
+          if (recordsBefore !== null && agentNow !== "codex") {
             const records = yield* store.recordsChangedSince(recordsBefore);
-            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ changes: records }));
+            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ agent: agentNow, changes: records }));
           }
         });
         const current = yield* Ref.make(text);
