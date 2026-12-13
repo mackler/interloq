@@ -58,7 +58,9 @@ test("(b) the replayed request refused again halts with 1", async () => {
 });
 
 const passed: SuiteResult = { _tag: "Passed", output: "ok\n", ms: 1 };
-const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "minor" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
+// Issue #287: major, since a code review counts a minor issue only in its first cycle and these tests concern how later
+// cycles end for other reasons; with countMinor true a minor issue counted as a major one does before issue #287.
+const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "major" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
 const disposition = (id: string, scope: S.CorrectionScope) => ({ id, action: "accepted", rationale: `right (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]): PlanningStep => ({ output: respond([], { dispositions }) });
 const empty = () => ({ issues: [] });

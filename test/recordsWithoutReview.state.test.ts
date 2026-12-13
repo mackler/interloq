@@ -269,13 +269,15 @@ test("(property) uncounted records issues are made without review, never pending
         const round = k + 1;
         const ids = cycle.issues.map((_, i) => `W1-R${round}-${i + 1}`);
         t = advance(t.state, reviewOf(...cycle.issues.map((g, i): Spec => [ids[i]!, g.scope, g.effect, g.minor ? "minor" : "major"])));
-        const severityCounts = (g: GenIssue): boolean => countMinor || !g.minor;
+        // Issue #287: a minor issue counts only in the review's first cycle; a later cycle's are set apart.
+        const severityCounts = (g: GenIssue): boolean => !g.minor || (countMinor && round === 1);
+        const minorIds = ids.filter((_, i) => countMinor && round > 1 && cycle.issues[i]!.minor);
         const uncounted = (g: GenIssue): boolean => g.scope === "records" && (reportCorrected || g.effect === "none");
         const modelCounted = cycle.issues.filter((g) => severityCounts(g) && !uncounted(g)).length;
         const closingIds = ids.filter((_, i) => severityCounts(cycle.issues[i]!) && uncounted(cycle.issues[i]!));
         assert.equal(counted(t), modelCounted);
         assert.ok(counted(t)! >= 0);
-        let end = modelCounted === 0 && closingIds.length === 0;
+        let end = modelCounted === 0 && closingIds.length === 0 && minorIds.length === 0;
         if (!end) {
           assert.equal(last(t).kind, "CallPlanner", JSON.stringify(last(t)));
           const reply = answer(...cycle.issues.map((g, i): readonly [string, Action, S.CorrectionScope] => [ids[i]!, g.accept ? "accepted" : "rejected", g.agree ? g.scope : g.scope === "work" ? "records" : "work"]));
@@ -287,7 +289,7 @@ test("(property) uncounted records issues are made without review, never pending
           });
           pending = [...pending, ...collected];
           if (modelCounted === 0) {
-            const closes = closingIds.every((id) => collected.some((c) => c.id === id && c.withoutReview)) && collected.every((c) => c.withoutReview);
+            const closes = closingIds.every((id) => collected.some((c) => c.id === id && c.withoutReview)) && collected.every((c) => c.withoutReview || minorIds.includes(c.id));
             if (closes) end = true;
             else assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
           } else assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
@@ -303,7 +305,7 @@ test("(property) uncounted records issues are made without review, never pending
         if (pending.some((c) => c.scope === "work")) {
           assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
           // W1-R1-1-2: a closing round that leaves names its own cycle as raising no counted issue, a review with none as none.
-          const closingRound = modelCounted === 0 && closingIds.length > 0;
+          const closingRound = modelCounted === 0 && (closingIds.length > 0 || minorIds.length > 0);
           const leaveText = said(t);
           assert.equal(leaveText.includes(`raised no counted issue in cycle ${round}`), closingRound, leaveText);
           assert.equal(leaveText.includes(`raised none in cycle ${round}`), !closingRound, leaveText);

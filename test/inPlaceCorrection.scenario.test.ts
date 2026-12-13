@@ -21,7 +21,9 @@ const config = { suiteCommand: "script/test --all", endToEndCommand: "script/e2e
 const read = (dir: string, name: string): string => fs.readFileSync(path.join(dir, name), "utf8");
 const exists = (dir: string, name: string): boolean => fs.existsSync(path.join(dir, name));
 const report: S.ExecOutcome = { ...finished, summary: "the rail is labeled" };
-const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "minor" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
+// Issue #287: major, since a code review counts a minor issue only in its first cycle and these tests concern how later
+// cycles end for other reasons; with countMinor true a minor issue counted as a major one does before issue #287.
+const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "major" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
 const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition["action"] = "accepted") =>
   ({ id, action, rationale: `it is right (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]): PlanningStep => ({ output: respond([], { dispositions }) });

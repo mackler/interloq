@@ -24,7 +24,9 @@ const exists = (dir: string, name: string): boolean => fs.existsSync(path.join(d
 const report: S.ExecOutcome = { ...finished, summary: "the navigation rail is labeled", testFirst: [{ step: "S1", tests: [{ test: "rail.test.ts", observed: "expected the name Notes" }], refactor: "nothing needed it" }] };
 const ID = "W1-R1-1-1";
 const AMENDED = "The name after selection was not recorded: the probe and its output were deleted in S3.";
-const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "minor" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
+// Issue #287: major, since a code review counts a minor issue only in its first cycle and these tests concern how later
+// cycles end for other reasons; with countMinor true a minor issue counted as a major one does before issue #287.
+const scoped = (id: string, scope: S.CorrectionScope) => ({ ...issue(id), severity: "major" as const, location: "S1", [S.CORRECTION_SCOPE_FIELD]: scope });
 const disposition = (id: string, scope: S.CorrectionScope, action: S.Disposition["action"] = "partially_accepted") =>
   ({ id, action, rationale: `the report omits it (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]) => ({ output: respond([], { dispositions }) });
