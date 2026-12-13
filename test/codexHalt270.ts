@@ -17,7 +17,7 @@ export const HALT_EXIT: string = exitText({ code: 1, signal: null }, HALT_STDERR
 export const HALT: CodexFailureText = { kind: "recorded", cause: HALT_CAUSE, exit: HALT_EXIT };
 
 /** The record's text after `**Halted (exit code 1):** Codex review failed: `, copied from the run's conversation.md. */
-export const HALTED_TEXT = `exceeded retry limit, last status: 429 Too Many Requests, request id: f30f5ad6-f43a-42a7-beb0-bdcff6eb7ccc (Codex Exec exited with code 1: Reading prompt from stdin...
+export const RECORDED_HALTED_TEXT = `exceeded retry limit, last status: 429 Too Many Requests, request id: f30f5ad6-f43a-42a7-beb0-bdcff6eb7ccc (Codex Exec exited with code 1: Reading prompt from stdin...
 2026-11-27T00:13:41.481066Z ERROR codex_models_manager::manager: failed to load models cache: EOF while parsing a value at line 1 column 0
 2026-11-27T00:14:01.614911Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 403 Forbidden, url: wss://chatgpt.com/backend-api/codex/responses
 2026-11-27T00:14:03.908152Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 403 Forbidden, url: wss://chatgpt.com/backend-api/codex/responses
@@ -26,3 +26,9 @@ export const HALTED_TEXT = `exceeded retry limit, last status: 429 Too Many Requ
 2026-11-27T00:14:07.825845Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 403 Forbidden, url: wss://chatgpt.com/backend-api/codex/responses
 2026-11-27T00:14:10.266507Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 403 Forbidden, url: wss://chatgpt.com/backend-api/codex/responses
 2026-11-27T00:14:14.138563Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: HTTP error: 403 Forbidden, url: wss://chatgpt.com/backend-api/codex/responses)`;
+
+/**
+ * The same text as Interloq renders it since issue #280, which changed the Codex CLI's exit text from `Codex Exec exited`
+ * to `the Codex CLI exited` (`exitText` of `src/codexArgs.ts`); nothing else differs.
+ */
+export const HALTED_TEXT = RECORDED_HALTED_TEXT.replace("(Codex Exec exited with code 1:", "(the Codex CLI exited with code 1:");

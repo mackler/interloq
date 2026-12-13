@@ -4,7 +4,7 @@ import { CONTEXT_TOO_LONG_PATTERN, type ClaudeFailure, classifyClaude, classifyC
 import { Result } from "effect";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, instantOfLocal, type LimitReset, timeOfDayIn, timeZoneOf } from "../src/limitReset.ts";
 import { codexFailureMessage, exitText, recordedFailureText } from "../src/codexArgs.ts";
-import { HALT, HALTED_TEXT } from "./codexHalt270.ts";
+import { HALT, HALTED_TEXT, RECORDED_HALTED_TEXT } from "./codexHalt270.ts";
 
 const isRetried = (failure: ClaudeFailure | null): boolean => classifyClaude(failure).kind === "transport";
 
@@ -314,7 +314,8 @@ test("Codex: a refused credential beside the resume text stays permanent, and th
 });
 
 // Issue #270: a recorded cause decides alone; the CLI's log lines in the exit text never change the classification.
-test("codexFailureMessage renders the halt of #261's run as the run recorded it", () => {
+test("codexFailureMessage renders the halt of #261's run as the run recorded it, with the exit's wording of issue #280", () => {
+  assert.notEqual(HALTED_TEXT, RECORDED_HALTED_TEXT);
   assert.equal(codexFailureMessage(HALT), HALTED_TEXT);
 });
 

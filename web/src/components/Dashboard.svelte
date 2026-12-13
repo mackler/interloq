@@ -123,7 +123,7 @@
       {#if d.clarificationHelp !== null}<p class="help m3-font-body-small" data-clarification-help>{d.clarificationHelp}</p>{/if}
       {#if d.claude !== null}
         <article class="surface claude" data-claude>
-          <header class="m3-font-label-medium">{DASHBOARD_IMPLEMENTER_LABEL}{#if d.claude.heading !== null} · {d.claude.heading}{/if}</header>
+          <header class="m3-font-label-medium">{DASHBOARD_IMPLEMENTER_LABEL}{d.claude.heading !== null ? ` · ${d.claude.heading}` : ""}</header>
           <div class="markdown m3-font-body-medium">{@html render(d.claude.body)}</div>
           {#if d.claude.running.length > 0}
             <div class="running m3-font-body-small" data-claude-running>
