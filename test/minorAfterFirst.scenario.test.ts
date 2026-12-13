@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 import { program } from "../src/program.ts";
 import * as S from "../src/schema.ts";
+import * as prompts from "../src/prompts.ts";
 import type { SuiteResult } from "../src/suite.ts";
 import { fakeTrackerOf, finished, issue, type PlanningStep, type PromptKeyed, respond, type ReviewStep, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 
@@ -159,4 +160,33 @@ test("(c) a later minor-only cycle whose response repeats a rejected issue under
   assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes(INVESTIGATION_OPENING)), "no investigation prompt");
   assert.ok(!exists(probe.dir, "work-review-1/review-3.json"), "no cycle 3");
   assert.ok(exists(probe.dir, "planning-2"), "planning phase 2");
+});
+
+test("(e) a later minor-only cycle whose response withdraws the last pending correction names its minor issues after the withdrawal", async () => {
+  const withdraw = { id: "W1-R1-1", new_action: "rejected", explanation: "the edit is not needed", concern: "c", remedy: "m", resolution: null } as never;
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    config,
+    suite: [passed, passed],
+    execs: [finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition("W1-R1-1", "trivial")),
+      { output: respond([], { dispositions: [disposition("W1-R2-1", "work", "rejected")], self_corrections: [withdraw] }) },
+    ],
+    reviews: [{ issues: [] }, { issues: [raised("W1-R1-1", "trivial", "differs")] }, { issues: [raised("W1-R2-1", "work", "differs")] }],
+    partReviews: { "stage-1": [{ issues: [] }, { issues: [] }] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.equal(code, 0, conversation.slice(-3000));
+  assert.ok(!exists(probe.dir, "work-review-1/review-3.json"), "no cycle 3");
+  assert.ok(!exists(probe.dir, "planning-2"), "no planning phase 2");
+  assert.ok(!fs.readdirSync(path.join(probe.dir, "work-review-1")).some((f) => f.startsWith("in-place-")), "nothing made in place");
+  const withdrawn = conversation.split("\n").findIndex((l) => l.includes("W1-R1-1") && l.includes("withdrawn"));
+  assert.ok(withdrawn >= 0, conversation.slice(-3000));
+  const line = prompts.minorConvergedLine("Work review 1", 2, { collected: [], notAccepted: ["W1-R2-1"] });
+  const minor = conversation.split("\n").findIndex((l) => l.includes(line));
+  assert.ok(minor > withdrawn, conversation.slice(-3000));
 });

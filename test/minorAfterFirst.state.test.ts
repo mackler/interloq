@@ -6,6 +6,7 @@ import { Result } from "effect";
 
 import { advance as advanceState, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
 import { validateReview } from "../src/round.ts";
+import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { Action, PlannerResponse, Review } from "../src/schema.ts";
 import { issue, respond } from "./helpers.ts";
@@ -32,7 +33,7 @@ const reviewOf = (...specs: Spec[]): TestEvent => ({
   },
 });
 type Answer = readonly [id: string, action: Action, scope: S.CorrectionScope, duplicateOf?: string, reverses?: string];
-type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error"];
+type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error" | "rejected"];
 const answerWith = (selfCorrections: readonly SelfCorrection[], ...pairs: Answer[]): TestEvent => ({
   kind: "ResponseDecoded",
   response: respond([], {
@@ -201,4 +202,47 @@ test("(q) the round's log records no investigation for the repetition the review
   const entries = r.end.state.log.filter((e) => e.id === "W1-R2-1");
   assert.ok(entries.length > 0);
   for (const e of entries) assert.deepEqual("investigations" in e ? e.investigations : [], [], JSON.stringify(e));
+});
+
+/**
+ * W2-R2-1, W2-R2-2-1: a later minor-only cycle whose response withdraws, by a rejected self-correction, the last pending
+ * correction (none made in place) still names its minor issues, after the withdrawal line.
+ */
+const withdrawalNamesMinor = (commands: readonly ReviewCommand[], end: Transition, round: number, minorId: string): void => {
+  assert.deepEqual(last(end), { kind: "Finish", result: "converged" });
+  assert.ok(!commands.some((c) => c.kind === "AmendRecords" || c.kind === "CorrectInPlace"), JSON.stringify(commands.map((c) => c.kind)));
+  const line = prompts.minorConvergedLine("Work review 1", round, { collected: [], notAccepted: [minorId] });
+  const sayAt = commands.findIndex((c) => c.kind === "Say" && c.text.includes(line));
+  assert.ok(sayAt >= 0, "the minor line said");
+  assert.ok(commands.some((c) => c.kind === "Converse" && c.markdown.includes(line)), "the minor line written");
+  const withdrawnAt = commands.findIndex((c) => c.kind === "Say" && c.text.includes("W1-R1-1") && c.text.includes("withdrawn"));
+  assert.ok(withdrawnAt >= 0 && withdrawnAt < sayAt, "the withdrawal line said before it");
+};
+for (const scope of ["records", "check", "trivial"] as const)
+  test(`(t) ${scope}: a later minor-only cycle that withdraws the last pending correction names its minor issues`, () => {
+    const one = cycle(begin(), reviewOf(["W1-R1-1", scope, "differs", "minor"]), answer(["W1-R1-1", "accepted", scope]));
+    assert.equal(reviewerRound(one), 2);
+    const r = cycleTwo(one, reviewOf(["W1-R2-1", "work", "differs", "minor"]), answerWith([["W1-R1-1", "rejected"]], ["W1-R2-1", "rejected", "work"]));
+    withdrawalNamesMinor(r.commands, r.end, 2, "W1-R2-1");
+  });
+
+test("(u) the same withdrawal ending after the finishing boundary names the cycle's minor issues", () => {
+  const start = advance(initialState(setup, { maxRounds: 9, maxIdleRounds: 1, countMinor: true }), { kind: "Begin", hash: "h0", text: "", log: [] });
+  const one = cycle(start, reviewOf(["W1-R1-1", "trivial", "differs", "minor"]), answer(["W1-R1-1", "accepted", "trivial"]));
+  assert.equal(reviewerRound(one), 2);
+  const two = cycle(one, reviewOf(["W1-R2-1", "work", "differs"]), answer(["W1-R2-1", "rejected", "work"]));
+  assert.equal(reviewerRound(two), 3, JSON.stringify(last(two)));
+  const response = answerWith([["W1-R1-1", "rejected"]], ["W1-R3-1", "rejected", "work"]);
+  const reviewed = advance(two.state, reviewOf(["W1-R3-1", "work", "differs", "minor"]));
+  const answered = advance(reviewed.state, response);
+  const commands: ReviewCommand[] = [...answered.commands];
+  let next = answered;
+  while (last(next).kind === "ObserveFile" || last(next).kind === "CallInvestigation") {
+    next = last(next).kind === "ObserveFile" ? advance(next.state, observed) : advance(next.state, { ...(response as object), kind: "InvestigationDecoded" } as never);
+    commands.push(...next.commands);
+  }
+  assert.equal(last(next).kind, "AwaitBoundary", JSON.stringify(commands.map((c) => c.kind)));
+  assert.equal(next.state.step.name, "finishingAtBoundary");
+  const ended = advance(next.state, { kind: "BoundaryReached", answers: [] });
+  withdrawalNamesMinor([...commands, ...ended.commands], ended, 3, "W1-R3-1");
 });

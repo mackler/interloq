@@ -676,11 +676,14 @@ const onFinishingBoundary = (s0: ReviewState, held: Ending, answers: readonly Bo
   }
 };
 
+/** Issue #287: whether a cycle set any minor issue apart from its count, which its ending line then names. */
+const namesMinor = (m: prompts.SetApartMinor): boolean => m.collected.length + m.notAccepted.length > 0;
 /**
  * Issues #267 and #269: a collecting loop's end with no pending work correction, once every answer open beside it is read.
  * The pending corrections withdrawn are said and dropped; those still standing are amended where all are records
  * (AmendRecords), and made in place otherwise (CorrectInPlace), the next cycle reviewing the batch. Where nothing is
- * left, the loop converges, with the line of the corrections made in place where any were. No agreement block: the
+ * left, the loop converges, with the line of the corrections made in place where any were, and otherwise the line of
+ * the minor issues the ending cycle set apart where it set any apart (issue #287, W2-R2-1). No agreement block: the
  * review accepted issues.
  */
 const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewCommand[]): Transition => {
@@ -690,7 +693,9 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
   if (left.length === 0) {
     const made = madeOf(s.collected);
     const madeLines = made.length === 0 ? [] : recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, n, made, s.current.repetitions, s.current.minorEnding));
-    return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...madeLines, checkpoint(s, "reviewed"), ...finished(s, "converged")]);
+    // Issue #287 (W2-R2-1): with every pending correction withdrawn and none made in place, the cycle's minor issues are named here.
+    const minorLines = made.length === 0 && namesMinor(s.current.minorEnding) ? recorded(prompts.minorConvergedLine(s.setup.heading, n, s.current.minorEnding)) : [];
+    return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...madeLines, ...minorLines, checkpoint(s, "reviewed"), ...finished(s, "converged")]);
   }
   // Issue #273 (Q3): the batch, divided into the corrections the next cycle reviews and those made without review.
   const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left) });
@@ -1227,7 +1232,7 @@ const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result
         // Issue #287: the agreement block unchanged (src/earlierPlan.ts reads it), followed by the minor issues set apart.
         lines: [
           { kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) },
-          ...(s.current.minorEnding.collected.length + s.current.minorEnding.notAccepted.length === 0 ? [] : recorded(prompts.minorConvergedLine(s.setup.heading, n, s.current.minorEnding))),
+          ...(namesMinor(s.current.minorEnding) ? recorded(prompts.minorConvergedLine(s.setup.heading, n, s.current.minorEnding)) : []),
         ],
       }
     : pendingOf(s.collected).some((c) => c.scope === "work")

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Result } from "effect";
 
 import { advance as advanceState, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
+import * as prompts from "../src/prompts.ts";
 import { validateReview } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { Action, PlannerResponse, Review } from "../src/schema.ts";
@@ -32,7 +33,7 @@ const reviewOf = (...specs: Spec[]): TestEvent => ({
   },
 });
 type Answer = readonly [id: string, action: Action, scope: S.CorrectionScope, duplicateOf?: string, reverses?: string];
-type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error"];
+type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error" | "rejected"];
 const answerWith = (selfCorrections: readonly SelfCorrection[], ...pairs: Answer[]): TestEvent => ({
   kind: "ResponseDecoded",
   response: respond([], {
@@ -152,6 +153,44 @@ test("(property) a later minor-only cycle's disputes are not investigated, and t
         assert.ok(!commands.some((c) => c.kind === "CallInvestigation"), JSON.stringify(commands.map((c) => c.kind)));
         assert.equal(last(two.end).kind, "Finish", JSON.stringify(last(two.end)));
         assert.ok(!commands.some((c) => c.kind === "CallReviewer"), "no cycle 3");
+      },
+    ),
+    { numRuns: 100 },
+  );
+});
+
+/**
+ * W2-R2-1, W2-R2-2-1 (property): cycle 1's corrections, each records, check or trivial and accepted with that scope, are
+ * all withdrawn by rejected self-corrections in a later cycle of fresh minor issues rejected: the review converges, makes
+ * nothing, and names the cycle's minor issues after the withdrawal line.
+ */
+const IN_PLACE_SCOPES = ["records", "check", "trivial"] as const;
+test("(property) a later minor-only cycle that withdraws every pending correction names its minor issues", () => {
+  fc.assert(
+    fc.property(
+      fc.array(fc.record({ minor: fc.boolean(), scope: fc.constantFrom(...IN_PLACE_SCOPES) }), { minLength: 1, maxLength: 3 }),
+      fc.integer({ min: 1, max: 3 }),
+      (first, later) => {
+        const ids = first.map((_, i) => `W1-R1-${i + 1}`);
+        const responseOne = answer(...first.map((g, i): Answer => [ids[i]!, "accepted", g.scope]));
+        const one = driveFrom(advance(advance(begin().state, reviewOf(...first.map((g, i): Spec => [ids[i]!, g.scope, "differs", g.minor ? "minor" : "major"]))).state, responseOne), responseOne);
+        assert.equal(reviewerRound(one.end), 2, JSON.stringify(last(one.end)));
+        const minorIds = Array.from({ length: later }, (_, j) => `W1-R2-${j + 1}`);
+        const response = answerWith(
+          ids.map((id): SelfCorrection => [id, "rejected"]),
+          ...minorIds.map((id): Answer => [id, "rejected", "work"]),
+        );
+        const reviewed = advance(one.end.state, reviewOf(...minorIds.map((id): Spec => [id, "work", "differs", "minor"])));
+        const two = driveFrom(advance(reviewed.state, response), response);
+        const commands = [...reviewed.commands, ...two.commands];
+        assert.deepEqual(last(two.end), { kind: "Finish", result: "converged" });
+        assert.ok(!commands.some((c) => c.kind === "AmendRecords" || c.kind === "CorrectInPlace"), JSON.stringify(commands.map((c) => c.kind)));
+        const line = prompts.minorConvergedLine("Work review 1", 2, { collected: [], notAccepted: minorIds });
+        const sayAt = commands.findIndex((c) => c.kind === "Say" && c.text.includes(line));
+        assert.ok(sayAt >= 0, "the minor line said");
+        assert.ok(commands.some((c) => c.kind === "Converse" && c.markdown.includes(line)), "the minor line written");
+        const withdrawnAt = commands.findIndex((c) => c.kind === "Say" && c.text.includes("withdrawn"));
+        assert.ok(withdrawnAt >= 0 && withdrawnAt < sayAt, "the withdrawal line said before it");
       },
     ),
     { numRuns: 100 },
