@@ -13,7 +13,7 @@ const noQuestions = { questions_for_user: [] };
 const conversation = (dir: string): string => fs.readFileSync(path.join(dir, "conversation.md"), "utf8");
 const SAME_RULES = "under the same rules as before";
 
-test("the four-round plan review of 14 Oct 2026: the round after the 826,111-token turn starts a new thread", async () => {
+test("the four-round plan review of 14 Oct 2026: the round after the 826,111-token turn starts a new thread (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [
       { output: noQuestions, plan: "v1" },
@@ -58,7 +58,7 @@ test("a loop whose turns stay under the limit keeps one thread", async () => {
   assert.ok(!conversation(probe.dir).includes(restart));
 });
 
-test("a configured limit: a new thread whose own turn passes it is replaced again", async () => {
+test("a configured limit: a new thread whose own turn passes it is replaced again (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     config: { reviewTurnInputLimit: 150_000 },
     steps: [
@@ -75,7 +75,7 @@ test("a configured limit: a new thread whose own turn passes it is replaced agai
   assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 3, 200_000, 150_000, "codex")));
 });
 
-test("a schema repair turn runs in the review's thread, and its input counts toward the next round's thread", async () => {
+test("a schema repair turn runs in the review's thread, and its input counts toward the next round's thread (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["P1-R1-1", "accepted"]]), plan: "v2" }],
     reviews: [{ issues: [], raw: "not json", inputTokens: 100_000 }, { issues: [issue("P1-R1-1")], inputTokens: 600_000 }, { issues: [] }, { issues: [] }],
@@ -86,7 +86,7 @@ test("a schema repair turn runs in the review's thread, and its input counts tow
   assert.ok(conversation(probe.dir).includes(threadRestartLine(subjectHeading({ plan: 1 }), 2, 600_000, 500_000, "codex")));
 });
 
-test("the work review follows the same rule", async () => {
+test("the work review follows the same rule (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["W1-R1-1", "rejected"]]) }],
     reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")], inputTokens: 700_000 }, { issues: [] }],

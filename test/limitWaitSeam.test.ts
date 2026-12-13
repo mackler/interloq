@@ -41,7 +41,7 @@ const observe = async (agent: Agent, reset: LimitReset): Promise<Observed> => {
 const asCodex = (o: Observed): Observed => JSON.parse(JSON.stringify(o).replaceAll("Implementer (Claude Code)", "Reviewer (Codex)").replaceAll("the implementer (Claude Code)", "the reviewer (Codex)").replaceAll('"agent":"claude"', '"agent":"codex"')) as Observed;
 
 for (const [name, reset] of [["a known reset an hour ahead", { kind: "instant", atMs: START + 3_600_000 }], ["no known reset", { kind: "unknown" }]] as const) {
-  test(`a Claude Code limit and a Codex limit with ${name} wait alike, apart from the agent's name`, async () => {
+  test(`a Claude Code limit and a Codex limit with ${name} wait alike, apart from the agent's name (role names)`, async () => {
     const claude = await observe("claude", reset);
     const codex = await observe("codex", reset);
     assert.equal(codex.exit, "reply 2");

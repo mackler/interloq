@@ -78,9 +78,22 @@ test("describeEvent of ModelNamed is the model line", () => {
   assert.match(describeEvent(event as UiEvent), expected);
 });
 
+/** The cases whose expected text issue #280's role names changed (S4); their tests carry the "role names" marker. */
+const ROLE_NAMED_TAGS: ReadonlySet<string> = new Set([
+  "AgentCallStarted",
+  "ToolUsed",
+  "AgentCallEnded",
+  "AgentReconnecting",
+  "TransportRetrying",
+  "TransportRecovered",
+  "UsageLimitWaiting",
+  "UsageLimitLifted",
+  "ClaudeSaid",
+]);
+
 for (const [tag, [event, expected]] of Object.entries(examples)) {
   if (tag === "ModelNamed") continue;
-  test(`describeEvent describes ${tag}`, () => {
+  test(`describeEvent describes ${tag}${ROLE_NAMED_TAGS.has(tag) ? " (role names)" : ""}`, () => {
     assert.match(describeEvent(event), expected);
   });
 }
@@ -161,7 +174,7 @@ test("networkRetryLine and networkRetryActivity name what is waited for, with no
 });
 
 // Issue #40: a message written while Claude Code's commands ran is described with the note the page shows.
-test("a ClaudeSaid with running processes is described with its note; one without carries none", () => {
+test("a ClaudeSaid with running processes is described with its note; one without carries none (role names)", () => {
   assert.equal(describeEvent({ _tag: "ClaudeSaid", text: "done", running: [] }), "Implementer said: done");
   const note = prompts.runningNote(["npm test"]) ?? "";
   assert.ok(describeEvent({ _tag: "ClaudeSaid", text: "tests passed", running: ["npm test"] }).includes(note));

@@ -24,6 +24,7 @@ import { finished, issue, noDecider, resolvable, respond, type ScriptedAnswer, S
 import { run } from "../src/run.ts";
 import { para } from "./helpers.ts";
 import { piecesText } from "../src/pieces.ts";
+import { roleAndAgent, theRoleAndAgent } from "../src/agents.ts";
 
 // Issue #26 (plan step S18): a call that failed from a transport fault is made again with backoff; when the retries are
 // exhausted, the user chooses between another set of retries and a stop.
@@ -699,10 +700,23 @@ test("a Codex 429: the refusal's text is quoted in the wait line, with no separa
   assert.deepEqual(ui.asked, []);
 
   const claude = await setup([]);
-  const { attempt: claudeAttempt } = limitScripted([limitedBy(UNKNOWN, null), "ok"]);
+  const claudeRefusal = limitedBy(UNKNOWN, null);
+  // The Claude branch's own message, from the refusal value it is given, so the exclusion below is of that message.
+  const claudeMessage = claudeRefusal.message;
+  const { attempt: claudeAttempt } = limitScripted([claudeRefusal, "ok"]);
   await exitOf(withTransportRetry("claude", "review", "the plan", claudeAttempt, Effect.void).pipe(withClock(steppingClock(START).clock)), claude.layer);
-  assert.ok(prompts.limitRefusalLine("codex", M).includes(M));
-  assert.ok(!claude.ui.said.includes(prompts.limitRefusalLine("codex", M)), "a Claude limit said a Codex refusal");
+  const SENTINEL = "<sentinel of the Codex refusal>";
+  assert.ok(prompts.limitRefusalLine("codex", SENTINEL).includes(SENTINEL), "limitRefusalLine does not contain its message");
+  const codexPrefix = prompts.limitRefusalLine("codex", SENTINEL).split(SENTINEL)[0]!;
+  const assertNoCodexRefusal = (lines: readonly string[]): void => {
+    for (const line of lines) {
+      assert.ok(line !== prompts.limitRefusalLine("codex", claudeMessage) && !line.startsWith(codexPrefix), `a Claude limit said a Codex refusal: ${line}`);
+    }
+  };
+  // Positive controls: the exclusion catches the wrong agent's refusal with the branch's actual message, and the prefix names the reviewer (Codex).
+  assert.throws(() => assertNoCodexRefusal([prompts.limitRefusalLine("codex", claudeMessage)]));
+  assert.ok(codexPrefix.includes(roleAndAgent("codex")) || codexPrefix.includes(theRoleAndAgent("codex")), codexPrefix);
+  assertNoCodexRefusal(claude.ui.said);
 });
 
 // ---- Issue #243: the exhaustion question beside the call, which Interloq keeps trying ----

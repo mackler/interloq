@@ -1264,7 +1264,7 @@ test("an execution call refused because the prompt is too long fails with Claude
 const conversationOf = (dir: string): string => fs.readFileSync(path.join(dir, "conversation.md"), "utf8");
 const warnings = (said: readonly string[]): readonly string[] => said.filter((t) => t.startsWith(prompts.costWarningLine("claude", "x", 1, 1).split(" ")[0]));
 
-test("a planning call that costs more than costWarningUsd is warned about once, on the page and in conversation.md", async () => {
+test("a planning call that costs more than costWarningUsd is warned about once, on the page and in conversation.md (role names)", async () => {
   const fake = await planner([messages(init("s-main"), success({ questions_for_user: [] }, "", 1)), messages(init("s-main"), success({ questions_for_user: [] }, "", 7))], [], { costWarningUsd: 5 });
   await run(fake.planner.planning("write the plan", schema));
   await run(fake.planner.planning("revise the plan", schema));
@@ -1273,7 +1273,7 @@ test("a planning call that costs more than costWarningUsd is warned about once, 
   assert.equal(conversationOf(fake.dir).split(line).length - 1, 1);
 });
 
-test("with costWarningUsd 10 the same calls warn about nothing", async () => {
+test("with costWarningUsd 10 the same calls warn about nothing (role names)", async () => {
   const fake = await planner([messages(init("s-main"), success({ questions_for_user: [] }, "", 1)), messages(init("s-main"), success({ questions_for_user: [] }, "", 7))], [], { costWarningUsd: 10 });
   await run(fake.planner.planning("write the plan", schema));
   await run(fake.planner.planning("revise the plan", schema));
@@ -1281,7 +1281,7 @@ test("with costWarningUsd 10 the same calls warn about nothing", async () => {
   assert.ok(!conversationOf(fake.dir).includes(prompts.costWarningLine("claude", "s-main", 6, 10)));
 });
 
-test("an execution call that costs more than costWarningUsd is warned about", async () => {
+test("an execution call that costs more than costWarningUsd is warned about (role names)", async () => {
   const fake = await planner([messages(init("s-exec"), success(report, "", 5.5))], [], { costWarningUsd: 5 });
   await run(fake.planner.executing("implement the plan", noReporter));
   assert.deepEqual(warnings(fake.ui.said), [prompts.costWarningLine("claude", "s-exec", 5.5, 5)]);
