@@ -8,7 +8,15 @@ import * as prompts from "../src/prompts.ts";
 import { describeEvent } from "../src/uiEvents.ts";
 import { renderUsage, type UsageSummary } from "../src/usage.ts";
 import { NETWORK_CODES } from "../src/transport.ts";
-import { type LimitWaitBasis, type TimeZoneName, timeZoneOf } from "../src/limitReset.ts";
+import {
+  CODEX_CAPACITY_TYPE,
+  CODEX_QUOTA_TYPE,
+  CODEX_RATE_LIMIT_TYPE,
+  CODEX_USAGE_LIMIT_TYPE,
+  type LimitWaitBasis,
+  type TimeZoneName,
+  timeZoneOf,
+} from "../src/limitReset.ts";
 import { Result } from "effect";
 import { type ExpectedRole, namesAgentBare, namesRole } from "./roleNamesFixtures.ts";
 
@@ -16,7 +24,15 @@ const free = fc.stringMatching(/^[a-z0-9 ]{0,20}$/).filter((s) => !/codex|claude
 const agent = fc.constantFrom(...AGENTS);
 const claudeAgent = fc.constantFrom(...CLAUDE_AGENTS);
 const reviewing = fc.constantFrom<Agent>("codex", "claudeReviewer");
-const limitType = fc.constantFrom<string | null>(null, "five_hour", "seven_day", "codex_too_many_requests", "codex_capacity", "codex_usage_limit", "codex_quota");
+const limitType = fc.constantFrom<string | null>(
+  null,
+  "five_hour",
+  "seven_day",
+  CODEX_RATE_LIMIT_TYPE,
+  CODEX_CAPACITY_TYPE,
+  CODEX_USAGE_LIMIT_TYPE,
+  CODEX_QUOTA_TYPE,
+);
 const zone = fc.constantFrom<TimeZoneName | null>(null, ...(["UTC", "Europe/Berlin"] as const).map((z) => Result.getOrThrow(timeZoneOf(z))));
 const ms = fc.integer({ min: 0, max: 2_000_000_000_000 });
 const basis: fc.Arbitrary<LimitWaitBasis> = fc.oneof(

@@ -18,8 +18,11 @@ import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIn
 export class UserStopped extends Data.TaggedError("UserStopped")<{ readonly where: string }> {}
 export class ProjectChanged extends Data.TaggedError("ProjectChanged")<{ readonly during: "planning" | "review"; readonly fileLabel: string | null; readonly changes: readonly Change[] }> {}
 export class ReviewedFileChanged extends Data.TaggedError("ReviewedFileChanged")<{ readonly fileLabel: string; readonly changes: readonly Change[] }> {}
-/** A record under plan-review/ changed during a read-only call (a work response; finding 1 of docs/gui-review.md). */
-/** Issue #280: `agent` is the agent whose call the records guard covered: the implementer's read-only call, or a Claude Code reviewer's turn. */
+/**
+ * A record under plan-review/ changed during a read-only call (a work response; finding 1 of docs/gui-review.md).
+ * `agent` is the agent whose call the records guard covered: the implementer's read-only call, or a Claude Code
+ * reviewer's turn (issue #280).
+ */
 export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly agent: Agent; readonly changes: readonly Change[] }> {}
 export class AcceptedWithoutChange extends Data.TaggedError("AcceptedWithoutChange")<{ readonly fileLabel: string; readonly accepted: number }> {}
 /**
@@ -342,7 +345,6 @@ export type RunError =
 
 const indent = (changes: readonly Change[]): string => changes.map((change) => `\n  ${renderChange(change)}`).join("");
 
-/** The text that the program prints for an error. */
 /**
  * Issue #280 (S13): the opening of a RecordsChanged halt, worded by the role of the agent whose call the records guard
  * covered: the implementer's read-only response, or a review turn of a Claude Code reviewer.
@@ -355,6 +357,7 @@ const recordsChangedLead = (agent: Agent): string => {
       return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agent)} (a review turn may not change any file). Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.`;
   }
 };
+/** The text that the program prints for an error. */
 export const describe = (error: RunErrorFields): string => {
   switch (error._tag) {
     case "UserStopped":

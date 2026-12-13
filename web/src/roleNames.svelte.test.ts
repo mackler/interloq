@@ -113,12 +113,18 @@ describe("the dashboard names the implementer over its latest message", () => {
   test("the plan's heading and its body each name the implementer, in their own elements", () => {
     const run = runOf([started, notified({ _tag: "PlanWritten", phase: 1, revised: false })]);
     const root = show(Dashboard, { run, answersOpen: false, compact: false, onAnswers: () => {} });
-    const heading = root.querySelector("[data-claude] header")?.textContent ?? "";
+    const header = root.querySelector("[data-claude] header")?.textContent ?? "";
+    const prefix = `${prompts.DASHBOARD_IMPLEMENTER_LABEL} · `;
+    expect(header.startsWith(prefix)).toBe(true);
+    const heading = header.slice(prefix.length);
+    const phrase = ROLE_DISPLAY.implementer.phrase;
+    expect(heading).not.toBe("");
+    expect(heading).toBe(prompts.planWrittenHeading("Planning"));
+    expect(heading.startsWith(phrase.charAt(0).toUpperCase() + phrase.slice(1))).toBe(true);
+    expect(heading).not.toMatch(bare);
     const body = root.querySelector("[data-claude] .markdown")?.textContent ?? "";
-    for (const text of [heading, body]) {
-      expect(text).toMatch(new RegExp(`${ROLE_DISPLAY.implementer.name}|${ROLE_DISPLAY.implementer.phrase}`, "i"));
-      expect(text).not.toMatch(bare);
-    }
+    expect(body).toMatch(new RegExp(`${ROLE_DISPLAY.implementer.name}|${ROLE_DISPLAY.implementer.phrase}`, "i"));
+    expect(body).not.toMatch(bare);
   });
 
   test("the summary's heading names the implementer", () => {

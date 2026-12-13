@@ -8,7 +8,7 @@ import * as prompts from "../src/prompts.ts";
 import type { PauseOrigin, QuestionOrigin } from "../src/question.ts";
 import { type ExpectedRole, namesAgentBare, namesRole } from "./roleNamesFixtures.ts";
 
-const free = fc.stringMatching(/^[a-z0-9 ]{1,20}$/).filter((s) => !/codex|claude/i.test(s));
+const free = fc.stringMatching(/^[a-z0-9 ]{0,20}$/).filter((s) => !/codex|claude/i.test(s));
 const pauses: readonly [PauseOrigin, ExpectedRole][] = [
   [{ pause: "reraised", id: "P1-R1-1" }, "both"],
   [{ pause: "secondClarification", id: "P1-R1-1" }, "implementer"],

@@ -1913,26 +1913,17 @@ describe("App and the draft", () => {
     const separators = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[role=separator][data-column-resize]")];
     const railSeparator = (root: HTMLElement) => one(root, '[data-column-resize="rail"]');
 
-    test("in the wide layout the panels' separator names the separator's role title", async () => {
+    test("in the wide layout a run has the rail's and the panels' separators, at today's widths, the panels' one named by the separator's role title", async () => {
       await atWidth(1280, async () => {
         const { root, ws } = await openPage();
         ws.receive({ type: "replay", ui: [], runs: [{ id: 1, events: stamp([started]) }] });
         const roles = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
-        const panels = one(root, '[data-column-resize="panels"]');
-        expect(panels.getAttribute("aria-label")).toBe(`Width of “You and Interloq” beside “${roles}”`);
-        expect(panels.getAttribute("aria-valuetext")).toBe(`You and Interloq 50 %, ${roles} 50 %`);
-      });
-    });
-
-    test("in the wide layout a run has the rail's and the panels' separators, at today's widths", async () => {
-      await atWidth(1280, async () => {
-        const { root, ws } = await openPage();
-        ws.receive({ type: "replay", ui: [], runs: [{ id: 1, events: stamp([started]) }] });
         const [rail, panels] = separators(root);
         expect(separators(root)).toHaveLength(2);
         expect(rail?.getAttribute("aria-label")).toBe(prompts.RAIL_WIDTH_LABEL);
         expect(rail?.getAttribute("aria-valuenow")).toBe("14");
-        expect(panels?.getAttribute("aria-label")).toBe(prompts.PANEL_SPLIT_LABEL);
+        expect(panels?.getAttribute("aria-label")).toBe(`Width of “You and Interloq” beside “${roles}”`);
+        expect(panels?.getAttribute("aria-valuetext")).toBe(`You and Interloq 50 %, ${roles} 50 %`);
         expect(panels?.getAttribute("aria-valuenow")).toBe("50");
       });
     });

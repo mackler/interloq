@@ -12,7 +12,7 @@ import type { IssueId } from "../src/schema.ts";
 import { TEST_ROOT } from "./helpers.ts";
 import { type ExpectedRole, namesAgentBare, namesRole } from "./roleNamesFixtures.ts";
 
-const free = fc.stringMatching(/^[a-z0-9 ]{1,20}$/).filter((s) => !/codex|claude/i.test(s));
+const free = fc.stringMatching(/^[a-z0-9 ]{0,20}$/).filter((s) => !/codex|claude/i.test(s));
 const n = fc.integer({ min: 1, max: 9 });
 type Sample = Readonly<{ text: string; role: ExpectedRole; agent: Agent | null }>;
 type Row = Readonly<{ name: string; arb: fc.Arbitrary<Sample> }>;
@@ -115,4 +115,18 @@ test("the round records are headed by the reviewer and the implementer", () => {
   const response = { dispositions: [{ id: "A", action: "accepted" as const, rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null }], self_corrections: [], reviewer_feedback: "", questions_for_user: [] };
   assert.ok(renderReview(review).startsWith("### Reviewer\n"), renderReview(review));
   assert.ok(renderResponse(response).startsWith("### Implementer\n"), renderResponse(response));
+});
+
+// Code review 2 (W2-R5-3-1): a settled dispute's line goes on in lower case after its semicolon, the role a phrase
+// inside the sentence and no longer the proper noun the capital was written for.
+test("lower case after a semicolon in the settled-dispute lines", () => {
+  fc.assert(
+    fc.property(fc.constantFrom(...pauseSubjects.map(([o]) => o)), free, free, free, (origin, heading, reviewer, planner) => {
+      for (const line of [prompts.unmarkedDisputeLine(origin, heading), prompts.noWorkEffectDisputeLine(origin, heading, reviewer, planner)]) {
+        const subject = prompts.pauseSubject(origin);
+        const after = line.slice(line.indexOf(subject) + subject.length);
+        assert.doesNotMatch(after, /; [A-Z]/, line);
+      }
+    }),
+  );
 });

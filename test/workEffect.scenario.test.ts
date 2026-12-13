@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import { program } from "../src/program.ts";
-import { NO_WORK_EFFECT_HEADING } from "../src/prompts.ts";
+import { NO_WORK_EFFECT_HEADING, noWorkEffectDisputeLine, pauseSubject } from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { fakeTrackerOf, finished, presentedQuestions, respond, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
@@ -59,6 +59,40 @@ test("item #80 (W2-R1-1): a point raised again on which both agents state no eff
   const round = json(probe.dir, "work-review-1/round-1.json");
   assert.deepEqual([round.review.issues[0].workEffect, round.response.dispositions[0].workEffect], [NONE, NONE]);
   assert.equal((await Effect.runPromise(tracker.items)).find((i) => i.id === scriptedItem.id)?.state, "implemented");
+});
+
+test("settled dispute line: item #80 (W2-R1-1): a point raised again on which both agents state no effect is settled without a pause, and the run finishes", async () => {
+  const tracker = fakeTrackerOf([scriptedItem]);
+  const issue = stated("W1-R1-1", ITEM_80.problem, ITEM_80.evidence, NONE);
+  const { wiring, probe } = testWiring(tempRepo(), {
+    config,
+    tracker,
+    steps: [{ output: noQuestions, plan: "v1" }, { output: response(disposed("W1-R1-1", "rejected", ITEM_80.rationale, NONE)) }, { output: response(disposed("W1-R1-1", "rejected", ITEM_80.rationale, NONE)) }],
+    reviews: [{ issues: [] }, { issues: [issue] }, { issues: [issue] }, { issues: [] }],
+    execs: [finished],
+  });
+  assert.equal(await runOf(wiring, probe.project), 0);
+  assert.deepEqual(pauses(probe.ui), [], "a pause was presented");
+  assert.equal(planningPhases(probe.ui.notified), 1);
+  const text = conversation(probe.dir);
+  assert.ok(text.includes(NO_WORK_EFFECT_HEADING), text.slice(-2000));
+  const settled = text.slice(text.indexOf(NO_WORK_EFFECT_HEADING));
+  assert.ok(settled.includes(ITEM_80.problem) && settled.includes(ITEM_80.rationale), "both positions are in the settled line");
+  const entries = json(probe.dir, "work-review-log.json").entries.filter((e: { id: string }) => e.id === "W1-R1-1");
+  assert.ok(entries.length >= 1);
+  for (const e of entries) assert.deepEqual(e.work_effects, { reviewer: NONE, planner: NONE });
+  const round = json(probe.dir, "work-review-1/round-1.json");
+  assert.deepEqual([round.review.issues[0].workEffect, round.response.dispositions[0].workEffect], [NONE, NONE]);
+  assert.equal((await Effect.runPromise(tracker.items)).find((i) => i.id === scriptedItem.id)?.state, "implemented");  const origin = { pause: "reraised", id: "W1-R1-1" } as const;
+  const subject = pauseSubject(origin);
+  const said = probe.ui.said.find((l) => l.startsWith(`${NO_WORK_EFFECT_HEADING} `) && l.includes(`: ${subject}. `));
+  assert.ok(said !== undefined, JSON.stringify(probe.ui.said));
+  const line = said.slice(`${NO_WORK_EFFECT_HEADING} `.length);
+  const heading = line.slice(0, line.indexOf(`: ${subject}. `));
+  const lead = (l: string) => l.slice(0, l.indexOf(" The position of "));
+  assert.equal(lead(line), lead(noWorkEffectDisputeLine(origin, heading, "", "")));
+  assert.ok(text.includes(line), "the line is in conversation.md");
+  assert.doesNotMatch(line.slice(line.indexOf(subject) + subject.length), /; [A-Z]/, line);
 });
 
 // Item #81, point W1-R1-4: step S10 ran every script test that names a changed file, as its text says; Codex objected that

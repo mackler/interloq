@@ -1,6 +1,6 @@
 // The page's state (plan step 4.2): one pure reducer folds the server's messages into the dashboard (issue #22: the
-// "You and Interloq" panel, every piece of it in a fixed place, its status line what is happening now), the "Claude
-// and Codex" panel's messages, the pending prompt with its widget, and the timeline rail. Replay and live events use
+// "You and Interloq" panel, every piece of it in a fixed place, its status line what is happening now), the
+// "Implementer and Reviewer" panel's messages, the pending prompt with its widget, and the timeline rail. Replay and live events use
 // the same fold, so a tab that joins mid-run shows what a tab that watched from the start shows. The dashboard keeps no
 // timed list: the publication times (issue #1) and phase bands (issue #15) are the right panel's alone.
 
@@ -32,8 +32,10 @@ import { acknowledged, type ChainField, differingFields, effective, type InFligh
 import { afterServer, NO_PENDING_EDITS, type QueuePending, shownQueue } from "./queuePending.ts";
 import type { ChainQueue, QueueEdit } from "../../src/chainQueue.ts";
 
-/** The authors of the "Claude and Codex" panel, the one panel of messages (issue #22). */
-/** Issue #280: a message of the right panel is by a role, the reviewer whichever agent wrote it. */
+/**
+ * The authors of the "Implementer and Reviewer" panel, the one panel of messages (issue #22): a message is by a role,
+ * whichever agent wrote it (issue #280).
+ */
 export type Author = Role;
 /**
  * One chat message. `markdown` is rendered and sanitised; a program's plain text is shown as it is. `time` is the ISO

@@ -145,12 +145,13 @@ export const newThreadSentence = (root: RunRoot, logFile: string, round: number)
 const byThread = (round: number, thread: ReviewThread, logFile: string, root: RunRoot, later: () => string, first: () => string): string =>
   round === 1 ? first() : thread === "continued" ? later() : `${newThreadSentence(root, logFile, round)}\n${first()}`;
 
-/**
- * The line said on the page and written to conversation.md when a review's next round starts a new Codex thread
- * (issue #165, the requirements' open point).
- */
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
 const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `stage ${part.number}`})`);
+/**
+ * The line said on the page and written to conversation.md when a review loop's next round starts a new session of the
+ * reviewer (Codex's thread or a Claude Code reviewer's session) after a turn passed `reviewTurnInputLimit` (issue #165,
+ * the requirements' open point).
+ */
 export const threadRestartLine = (heading: string, round: number, inputTokens: number, limit: number, agent: Agent, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: the last turn of ${theRoleAndAgent(agent)} took ${inputTokens.toLocaleString("en-US")} input tokens, more than the ${limit.toLocaleString("en-US")} set by reviewTurnInputLimit; round ${round} starts a new session of ${REVIEWER}, which reads the issue log instead of the earlier conversation.`;
 
@@ -823,14 +824,20 @@ const changedLines = (change: UnexplainedChange): string => `${change.added} ${c
  * about what the disagreement concerns, which nothing checked; only that Claude Code did not mark it (issue #156).
  */
 export const unmarkedDisputeLine = (origin: PauseOrigin, heading: string): string =>
-  `${heading}: ${pauseSubject(origin)}. ${IMPLEMENTER_AT_START} did not mark this disagreement as one about what the task requires, so ${REVIEWER} and ${IMPLEMENTER} settle it between themselves; ${origin.pause === "reraised" ? `${IMPLEMENTER_AT_START} answers it in this cycle's response` : `The disposition of ${IMPLEMENTER} stands, and ${REVIEWER} reads its rationale in the next cycle`}.`;
+  `${heading}: ${pauseSubject(origin)}. ${IMPLEMENTER_AT_START} did not mark this disagreement as one about what the task requires, so ${REVIEWER} and ${IMPLEMENTER} settle it between themselves; ${settledHow(origin, `, and ${REVIEWER} reads its rationale in the next cycle`)}.`;
+/**
+ * What becomes of a settled dispute, continuing its line after a semicolon in lower case: the implementer answers a point
+ * raised again in this cycle's response; otherwise its disposition stands, followed by `rest` (code review 2 of issue #280).
+ */
+const settledHow = (origin: PauseOrigin, rest: string): string =>
+  origin.pause === "reraised" ? `${IMPLEMENTER} answers it in this cycle's response` : `the disposition of ${IMPLEMENTER} stands${rest}`;
 
 /**
  * Issue #183: a disputed pause of the plan's or the work's review that both agents state changes nothing in the work, as
  * recorded under NO_WORK_EFFECT_HEADING, with both positions.
  */
 export const noWorkEffectDisputeLine = (origin: PauseOrigin, heading: string, reviewer: string, planner: string): string =>
-  `${heading}: ${pauseSubject(origin)}. ${REVIEWER_AT_START} and ${IMPLEMENTER} both state that following either position changes nothing in the work, so it is not put to the user; ${origin.pause === "reraised" ? `${IMPLEMENTER_AT_START} answers it in this cycle's response` : `The disposition of ${IMPLEMENTER} stands`}. The position of ${REVIEWER}: ${reviewer} The position of ${IMPLEMENTER}: ${planner}`;
+  `${heading}: ${pauseSubject(origin)}. ${REVIEWER_AT_START} and ${IMPLEMENTER} both state that following either position changes nothing in the work, so it is not put to the user; ${settledHow(origin, "")}. The position of ${REVIEWER}: ${reviewer} The position of ${IMPLEMENTER}: ${planner}`;
 
 /** Issue #183: what each agent states would differ in the work, attributed, for a disputed pause's facts and Codex's option. */
 export const workEffectsFact = (effects: WorkEffects): string => `What each agent states would differ in the work if ${REVIEWER}'s position were adopted: ${statedBy(effects)}`;
@@ -2584,9 +2591,9 @@ export function clarificationHelp(heading: string): string {
 // Texts that the web page shows the user besides the prompts: the answer field's hint, the notices, the compact
 // layout's progress line and badge. Field and button labels stay in the components.
 
-/** The opening line of the page's message about a plan written in a planning phase (issue #5: the page says "Claude"), under the phase's label (issue #6). */
 /** Issue #280: a role's phrase at the start of a sentence, "The implementer", "The reviewer". */
 export const roleAtStart = (role: "implementer" | "reviewer"): string => (role === "implementer" ? IMPLEMENTER_AT_START : REVIEWER_AT_START);
+/** The opening line of the page's message about a plan written in a planning phase, naming the implementer as the one who wrote the plan, under the phase's label (issues #6 and #280). */
 export function planWrittenHeading(label: string): string {
   return `${roleAtStart("implementer")} wrote the plan (${label}).`;
 }
@@ -4201,11 +4208,6 @@ export function transportDetails(attempts: number, fault: string): readonly Bloc
 export function transportDecisionLine(answer: "retry" | "stop", agent: Agent, what: string): string {
   return `**User decision:** ${answer === "retry" ? "retry again" : "stop the run"} after ${theRoleAndAgent(agent)} could not be reached for ${what}.\n\n`;
 }
-/** The halt of AgentUnreachable. */
-/**
- * The halt of a Claude Code request refused because its session's history no longer fits what Claude Code accepts
- * (issue #122): the cause named, with Claude Code's own words.
- */
 /**
  * The warning of a Claude Code request whose cost, the growth of its session's running total, is more than the amount
  * set (issue #122). It is said and written to conversation.md; it asks nothing.
@@ -4228,6 +4230,10 @@ export function checkCommandInvalidText(problems: readonly ManifestProblem[]): s
   return `the commands of checkCommands and suiteCommand in the configuration (behavior 9) do not match the project: ${lines.join("; ")}. The run did not start; correct the configuration or the scripts and start it again`;
 }
 
+/**
+ * The halt of a request of the implementer, or of a Claude Code reviewer, refused because its session's history was
+ * too long (issue #122), its text naming the role and the agent from its `agent` argument.
+ */
 export function sessionTooLongText(agent: ClaudeAgent, message: string): string {
   return `${theRoleAndAgent(agent)} refused the request because its session's history was too long to accept (${message})`;
 }
@@ -4273,6 +4279,7 @@ export function unrecordedHaltLine(ids: readonly number[]): string {
   return `Interloq: the halt of run${ids.length === 1 ? "" : "s"} ${ids.join(", ")} could not be confirmed in ${ids.length === 1 ? "its records" : "their records"}; each was published to the page as ended with code 1.`;
 }
 
+/** The halt of AgentUnreachable. */
 export function agentUnreachableText(agent: Agent, attempts: number, lastFault: string): string {
   return `${roleAndAgent(agent)} could not be reached after ${attempts} attempts: ${lastFault}. The records are preserved.`;
 }
