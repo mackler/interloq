@@ -89,7 +89,9 @@ test("(property) the review ends at the first cycle after the first whose issues
  * W1-R1-2-1, W2-R1-5-1 (property): a later cycle of minor issues only, whatever disputes its response raises against a
  * generated cycle 1 (a repetition under a new id not accepted, a reversal, a second clarification request), schedules no
  * investigation and ends the review at its response. Both cycles are driven by hand, so a CallInvestigation is never
- * answered silently, and every command from cycle 2's review onward is kept.
+ * answered silently, and every command from cycle 2's review onward is kept. Cycle 1 has three or four issues (at least one
+ * major, one minor rejected and one minor accepted; W3-R1-7-1), and cycle 2's shapes are drawn with it, a second
+ * clarification request only against a cycle-1 issue whose clarification was requested.
  */
 type Shape = "fresh" | "repeats" | "reverses" | "clarifiesAgain";
 type FirstIssue = Readonly<{ minor: boolean; action: "accepted" | "rejected" | "clarification_requested" }>;
@@ -110,17 +112,24 @@ const driveFrom = (t: Transition, response: TestEvent): Readonly<{ end: Transiti
 };
 const firstIssue = fc.record({ minor: fc.boolean(), action: fc.constantFrom<FirstIssue["action"]>("accepted", "rejected", "clarification_requested") });
 test("(property) a later minor-only cycle's disputes are not investigated, and the review ends at its response", () => {
+  let clarifiesAgainDrawn = 0;
   fc.assert(
     fc.property(
       fc
         .array(firstIssue, { minLength: 2, maxLength: 4 })
-        .filter((c) => c.some((g) => !g.minor) && c.some((g) => g.minor && g.action === "rejected") && c.some((g) => g.minor && g.action === "accepted")),
-      fc.array(fc.constantFrom<Shape>("fresh", "repeats", "reverses", "clarifiesAgain"), { minLength: 1, maxLength: 3 }),
-      (generated, shapes) => {
-        // Each clarifiesAgain shape uses its own cycle-1 target; a minor issue whose clarification is requested is added where too few exist.
-        const wanted = shapes.filter((s) => s === "clarifiesAgain").length;
-        const have = generated.filter((g) => g.action === "clarification_requested").length;
-        const first: readonly FirstIssue[] = [...generated, ...Array.from({ length: Math.max(0, wanted - have) }, (): FirstIssue => ({ minor: true, action: "clarification_requested" }))];
+        .filter((c) => c.some((g) => !g.minor) && c.some((g) => g.minor && g.action === "rejected") && c.some((g) => g.minor && g.action === "accepted"))
+        .chain((first) => {
+          // Each clarifiesAgain shape uses its own cycle-1 target whose clarification was requested.
+          const have = first.filter((g) => g.action === "clarification_requested").length;
+          const kinds: readonly Shape[] = have > 0 ? ["fresh", "repeats", "reverses", "clarifiesAgain"] : ["fresh", "repeats", "reverses"];
+          return fc
+            .array(fc.constantFrom<Shape>(...kinds), { minLength: 1, maxLength: 3 })
+            .filter((shapes) => shapes.filter((s) => s === "clarifiesAgain").length <= have)
+            .map((shapes) => [first, shapes] as const);
+        }),
+      ([first, shapes]) => {
+        if (shapes.includes("clarifiesAgain")) clarifiesAgainDrawn++;
+        assert.ok(first.length >= 3 && first.length <= 4, String(first.length));
         const ids = first.map((_, i) => `W1-R1-${i + 1}`);
         const of = (p: (g: FirstIssue) => boolean): readonly string[] => ids.filter((_, i) => p(first[i]!));
         const rejected = of((g) => g.action === "rejected");
@@ -157,6 +166,7 @@ test("(property) a later minor-only cycle's disputes are not investigated, and t
     ),
     { numRuns: 100 },
   );
+  assert.ok(clarifiesAgainDrawn > 0, "clarifiesAgain drawn");
 });
 
 /**
