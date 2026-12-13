@@ -1,6 +1,7 @@
 // Markdown rendering of the records (pure): the round in conversation.md, the decision lines, the question lists,
 // and the headings of the subjects (finding 27: the Store writes; it does not compose text).
 
+import { ROLE_DISPLAY } from "./agents.ts";
 import type { SubjectId } from "./artifacts.ts";
 import { figureFileOf } from "./figure.ts";
 import { attachedHeading, CONTEXT_BY_PROGRAM, decisionAbandonedLine, originLine, QUESTION_HISTORY_HEADING, questionTitle, TERMS_HEADING } from "./prompts.ts";
@@ -141,7 +142,7 @@ export const renderResponse = (response: PlannerResponse): string => {
     return `- **[${d.id}]** ${d.action}${dup}${rev}: ${d.rationale}${positionText(d)}${resolutionText(d.resolution)}${effect}`;
   });
   const self = response.self_corrections.map((s) => `- **Self-correction** (${s.new_action}, issue "${s.id}"): ${s.explanation}${positionText(s)}${resolutionText(s.resolution)}`);
-  const feedback = response.reviewer_feedback !== "" ? [`- **Feedback to the reviewer:** ${response.reviewer_feedback}`] : [];
+  const feedback = response.reviewer_feedback !== "" ? [`- **Feedback to ${ROLE_DISPLAY.reviewer.phrase}:** ${response.reviewer_feedback}`] : [];
   return `### ${words.IMPLEMENTER_NAME}\n\n${[...answers, ...self, ...feedback].join("\n")}\n\n`;
 };
 

@@ -9,6 +9,7 @@ import { blocksMarkdown, piecesText } from "../src/pieces.ts";
 import { attachedOf, type PresentedQuestion } from "../src/question.ts";
 import type { LogEntry } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 
 // Finding 27 / recommendation D: the Store writes; the text of the records is composed here.
 test("subject headings", () => {
@@ -413,4 +414,13 @@ test("renderRound shows Codex's statement per issue and Claude Code's per dispos
     renderRound("Question review", 1, listReview, listResponse),
     "## Question review, round 1\n\n### Reviewer\n\n- **[Q-R1-1]** (major, s) p\n  Evidence: e\n  Concern: scripted concern Remedy: scripted remedy\n\n### Implementer\n\n- **[Q-R1-1]** rejected: rationale Q-R1-1\n  Concern: scripted concern Remedy: scripted remedy\n\n",
   );
+});
+
+// Issue #280, W5-R2-3-1: the feedback label takes the reviewer's phrase from the one source of the role names.
+test("feedback label role", () => {
+  const text = renderResponse(respond([], { reviewer_feedback: "keep it short" }));
+  assert.ok(text.split("\n").includes(`- **Feedback to ${ROLE_DISPLAY.reviewer.phrase}:** keep it short`), text);
+  const body = text.split("\n").filter((line) => !line.startsWith("### ")).join("\n");
+  assert.doesNotMatch(body, /\b(codex|claude)\b/i);
+  assert.doesNotMatch(renderResponse(respond([], { reviewer_feedback: "" })), /Feedback to/);
 });
