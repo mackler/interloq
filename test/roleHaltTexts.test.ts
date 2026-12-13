@@ -2,8 +2,8 @@
 // reviewer; the Claude Code errors carry their agent, decoded as the implementer where an older record lacks it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type ClaudeAgent, CLAUDE_AGENTS, ROLE_DISPLAY, roleAndAgent, theRoleAndAgent } from "../src/agents.ts";
-import { AcceptedWithoutChange, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, decodeRunError, describe, ProjectChanged, RecordsChanged, ReviewedFileChanged } from "../src/errors.ts";
+import { AGENTS, type ClaudeAgent, CLAUDE_AGENTS, ROLE_DISPLAY, roleAndAgent, roleOf, theRoleAndAgent } from "../src/agents.ts";
+import { AcceptedWithoutChange, AgentReplyInvalid, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, decodeRunError, describe, ProjectChanged, RecordsChanged, ReviewedFileChanged } from "../src/errors.ts";
 import * as prompts from "../src/prompts.ts";
 import { type ExpectedRole, namesAgentBare, namesRole } from "./roleNamesFixtures.ts";
 
@@ -60,4 +60,35 @@ test("RecordsChanged decodes its agent", () => {
   const changed = [{ kind: "removed", path: "requirements.md" }];
   assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", changes: changed }), { _tag: "RecordsChanged", agent: "claude", changes: changed });
   assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", agent: "claudeReviewer", changes: changed }), { _tag: "RecordsChanged", agent: "claudeReviewer", changes: changed });
+  // Code review 3 (S30): the guard covers Claude Code's calls alone, so a recorded Codex agent does not decode.
+  assert.equal(decodeRunError({ _tag: "RecordsChanged", agent: "codex", changes: [] }), null);
+});
+
+// Code review 3 (S31): the texts the refactor of the halts' shared sentence must keep, written out as literals.
+test("halt texts kept by the refactor", () => {
+  assert.equal(
+    describe(new ProjectChanged({ during: "planning", fileLabel: null, changes: [] })),
+    "the project outside plan-review/ changed during a planning-phase call. Either the implementer changed it, or another process did (for example another session of the implementer (Claude Code) in the same project).",
+  );
+  const review = "the project or plan.json changed during a review. Either the reviewer changed it, or another process did.";
+  assert.equal(describe(new ProjectChanged({ during: "review", fileLabel: "plan.json", changes: [] })), review);
+  assert.equal(describe(new ReviewedFileChanged({ fileLabel: "plan.json", changes: [] })), review);
+  assert.equal(
+    describe(new RecordsChanged({ agent: "claude", changes: [] })),
+    "a record under plan-review/ changed during a read-only response of the implementer (a work response may not change any file). Either the implementer changed it, or another process did.",
+  );
+  assert.equal(
+    describe(new RecordsChanged({ agent: "claudeReviewer", changes: [] })),
+    "a record under plan-review/ changed during a review turn of the reviewer (Claude Code) (a review turn may not change any file). Either the reviewer changed it, or another process did.",
+  );
+});
+
+// Code review 3 (S34, W3-R5-5-1): a reply invalid twice names its agent's role, as src/review.ts builds the error.
+test("AgentReplyInvalid names the role of its agent", () => {
+  for (const a of AGENTS) {
+    const text = describe(new AgentReplyInvalid({ agent: theRoleAndAgent(a), issue: "schema mismatch", files: ["invalid-replies/a.json"] }));
+    assert.ok(namesRole(text, roleOf(a)), text);
+    assert.ok(text.includes(theRoleAndAgent(a)), text);
+    assert.ok(!namesAgentBare(text), text);
+  }
 });

@@ -46,7 +46,7 @@ import { type Mark, markedTabName, markGlyph, type Preferences } from "./notify.
 import { readPreferences, writePreferences } from "./storage.ts";
 import { AudioContextStub, NotificationStub, shownOf } from "./test-setup.ts";
 import { helloChain } from "./testChain.ts";
-import { FakeWebSocket, openApp, STARTED, stamp, TIME } from "./appHarness.ts";
+import { atWidth, FakeWebSocket, openApp, STARTED, stamp, TIME } from "./appHarness.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS, queueEdited } from "../../src/chain.ts";
 const ref = (text: string, id: string) => ({ text, ref: id, code: false });
 
@@ -1900,16 +1900,6 @@ describe("App and the draft", () => {
     });
 
     // Issue #204: the run's two vertical separators, in the wide layout alone, the widths remembered per browser.
-    const atWidth = async <A>(innerWidth: number, body: () => Promise<A>): Promise<A> => {
-      const width = window.innerWidth;
-      Object.defineProperty(window, "innerWidth", { configurable: true, value: innerWidth });
-      try {
-        return await body();
-      } finally {
-        Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-        localStorage.removeItem("interloq.columns");
-      }
-    };
     const separators = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[role=separator][data-column-resize]")];
     const railSeparator = (root: HTMLElement) => one(root, '[data-column-resize="rail"]');
 

@@ -773,7 +773,7 @@ test("S17: every question Interloq composes names the user as the one who decide
   }
 });
 
-test("S17: the options Interloq composes do not repeat what they share", () => {
+test("S17: the options Interloq composes do not repeat what they share (option descriptions lower case)", () => {
   const groups = [
     [prompts.PERMISSION_ALLOW_DESCRIPTION, prompts.PERMISSION_DENY_DESCRIPTION],
     Object.values(prompts.unchangedOptionDescriptions(false, "review")),
@@ -783,7 +783,7 @@ test("S17: the options Interloq composes do not repeat what they share", () => {
   ];
   for (const group of groups) {
     // Every description reads after the preamble: it starts in lower case and is a clause, not a sentence of its own.
-    for (const d of group) assert.match(d, /^([a-z]|The implementer |The reviewer )/, d);
+    for (const d of group) assert.match(d, /^[a-z]/, d);
     // What every option shares is described in none: "continues" for Claude Code, and the records kept apart from Stop.
     assert.ok(!group.every((d) => /continues/.test(d)), group.join(" | "));
   }

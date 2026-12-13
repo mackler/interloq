@@ -124,14 +124,14 @@ export const clarificationSays = (turn: TurnText): readonly string[] =>
   turn.kind === "summary_proposed" ? [`\n${turn.message}\n`, `${words.SUMMARY_PROPOSED_HEADING}\n\n${turn.summary}\n`] : [`\n${turn.message}\n`];
 
 
-/** Codex's half of a round (the page shows it as Codex's message). */
+/** The reviewer's half of a round (the page shows it as the reviewer's message). */
 export const renderReview = (review: Review): string =>
   `### ${words.REVIEWER_NAME}\n\n${review.issues.map((i) => `- **[${i.id}]** (${i.severity}, ${i.location}) ${i.problem}\n  Evidence: ${i.evidence}${positionText(i)}${isEffectIssue(i) ? `\n  ${words.reviewerEffectLine(i[WORK_EFFECT_FIELD])}` : ""}`).join("\n")}\n\n`;
 /** Issue #38: a position and a resolution in conversation.md, where the reply gives them. */
 const positionText = (p: Readonly<{ concern: string; remedy: string }>): string => (p.concern.trim() === "" && p.remedy.trim() === "" ? "" : `\n  ${words.positionLine(p.concern, p.remedy)}`);
 const resolutionText = (r: Readonly<{ text: string; changes: readonly string[] }> | null): string =>
   r === null ? "" : `\n  ${words.RESOLUTION_PROPOSED} ${r.text}${r.changes.length === 0 ? "" : ` It would change: ${r.changes.join("; ")}.`}`;
-/** Claude Code's half of a round. */
+/** The implementer's half of a round. */
 export const renderResponse = (response: PlannerResponse): string => {
   const answers = response.dispositions.map((d) => {
     const dup = d.duplicate_of !== "" ? ` (duplicate of ${d.duplicate_of})` : "";

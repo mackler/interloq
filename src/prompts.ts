@@ -3458,7 +3458,7 @@ export const UNCHANGED_ANSWERS = { retry: "r", proceed: "p", stop: "s" } as cons
 export const unchangedPrompt = `${UNCHANGED_ANSWERS.retry} = retry; ${UNCHANGED_ANSWERS.proceed} = proceed with the file unchanged; ${UNCHANGED_ANSWERS.stop} = stop the run > `;
 export function unchangedOptionDescriptions(clarification: boolean, pass: PassNoun): Readonly<{ retry: string; proceed: string; stop: string }> {
   return {
-    retry: clarification ? "another clarification is held on the accepted issues, so that the summary can be amended." : `${IMPLEMENTER_AT_START} gets one more corrective turn to apply the amendments it described or to change its answers to the issues.`,
+    retry: clarification ? "another clarification is held on the accepted issues, so that the summary can be amended." : `${IMPLEMENTER} gets one more corrective turn to apply the amendments it described or to change its answers to the issues.`,
     proceed: `the answers to the issues stand with the file unchanged, and the next cycle's ${pass} goes ahead.`,
     stop: "the run ends here, and no further cycle runs.",
   };
@@ -3506,7 +3506,7 @@ export function limitOptionDescriptions(proceed: string | null): Readonly<{ proc
   return {
     proceed: proceed === null ? "" : `the run ${proceed.replace(/^proceed\b/, "proceeds")}.`,
     stop: "the run ends here, and no further cycle runs.",
-    more: `${REVIEWER_AT_START} and ${IMPLEMENTER} continue for more cycles, whose number you enter after choosing this option.`,
+    more: `${REVIEWER} and ${IMPLEMENTER} continue for more cycles, whose number you enter after choosing this option.`,
   };
 }
 /** The question of the cycle limit for a decision. */

@@ -745,8 +745,9 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
 
     /**
      * The thread of a round's review (issue #165, requirements Q1): round 1 is the loop's first thread; a later round
-     * starts a new thread when a Codex turn of the round before it passed the limit, said on the page and written to
-     * conversation.md, asking nothing. The inputs counted start afresh with every round.
+     * starts a new session of the reviewer (Codex's thread or a Claude Code reviewer's session) when a turn of the round
+     * before it passed `reviewTurnInputLimit`, said on the page and written to conversation.md, asking nothing, the line
+     * naming that session's agent by its role. The inputs counted start afresh with every round.
      */
     const roundThread = (part: PartThread, round: number) =>
       Effect.gen(function* () {

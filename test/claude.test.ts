@@ -1289,7 +1289,7 @@ test("an execution call that costs more than costWarningUsd is warned about", as
 
 // Issue #280 (S16, W1-R1-3-4): the adapter passes its agent to costWarningLine, so a Claude Code reviewer's request is
 // warned about as the reviewer's.
-test("reviewer cost warning: a Claude Code reviewer's costly request is warned about naming the reviewer", async () => {
+test("reviewer cost warning: a Claude Code reviewer's costly request is warned about naming the reviewer (role names)", async () => {
   const fake = await planner([messages(init("s-review"), success({ questions_for_user: [] }, "", 1)), messages(init("s-review"), success({ questions_for_user: [] }, "", 7))], [], { costWarningUsd: 5 });
   const reviewer = await run(makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, agent: "claudeReviewer" }).pipe(Effect.provide(fake.deps)));
   await run(reviewer.planning("review the plan", schema));

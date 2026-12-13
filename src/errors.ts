@@ -4,7 +4,7 @@ import { Data, Effect, Result, Schema } from "effect";
 import { type Change, isOwnTemporary, renderChange } from "./snapshot.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { LimitRefusal, LimitReset } from "./limitReset.ts";
-import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, roleAndAgent, roleOf, theRoleAndAgent } from "./agents.ts";
+import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, type Role, roleAndAgent, roleOf, theRoleAndAgent } from "./agents.ts";
 import type { RateLimitReset } from "./trackerRateLimit.ts";
 import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
@@ -23,7 +23,7 @@ export class ReviewedFileChanged extends Data.TaggedError("ReviewedFileChanged")
  * `agent` is the agent whose call the records guard covered: the implementer's read-only call, or a Claude Code
  * reviewer's turn (issue #280).
  */
-export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly agent: Agent; readonly changes: readonly Change[] }> {}
+export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly agent: ClaudeAgent; readonly changes: readonly Change[] }> {}
 export class AcceptedWithoutChange extends Data.TaggedError("AcceptedWithoutChange")<{ readonly fileLabel: string; readonly accepted: number }> {}
 /**
  * A review or a response whose structure is invalid (decision Q3 of the functional design review). Since issue #151 the
@@ -352,11 +352,17 @@ const indent = (changes: readonly Change[]): string => changes.map((change) => `
 const recordsChangedLead = (agent: Agent): string => {
   switch (roleOf(agent)) {
     case "implementer":
-      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did.`;
+      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). ${eitherChanged("implementer", null)}`;
     case "reviewer":
-      return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agent)} (a review turn may not change any file). Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.`;
+      return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agent)} (a review turn may not change any file). ${eitherChanged("reviewer", null)}`;
   }
 };
+/** The sentence every halt of a guard closes with: the role whose call the guard covered, or another process. */
+const eitherChanged = (role: Role, example: string | null): string =>
+  `Either ${ROLE_DISPLAY[role].phrase} changed it, or another process did${example === null ? "" : ` (${example})`}.`;
+/** The halt of a change during a review, the project's or the reviewed file's. */
+const changedDuringReview = (fileLabel: string | null, changes: readonly Change[]): string =>
+  `the project or ${fileLabel} changed during a review. ${eitherChanged("reviewer", null)}${indent(changes)}`;
 /** The text that the program prints for an error. */
 export const describe = (error: RunErrorFields): string => {
   switch (error._tag) {
@@ -364,10 +370,10 @@ export const describe = (error: RunErrorFields): string => {
       return "stopped by the user";
     case "ProjectChanged":
       return error.during === "planning"
-        ? `the project outside plan-review/ changed during a planning-phase call. Either ${ROLE_DISPLAY.implementer.phrase} changed it, or another process did (for example another session of ${theRoleAndAgent("claude")} in the same project).${indent(error.changes)}`
-        : `the project or ${error.fileLabel} changed during a review. Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.${indent(error.changes)}`;
+        ? `the project outside plan-review/ changed during a planning-phase call. ${eitherChanged("implementer", `for example another session of ${theRoleAndAgent("claude")} in the same project`)}${indent(error.changes)}`
+        : changedDuringReview(error.fileLabel, error.changes);
     case "ReviewedFileChanged":
-      return `the project or ${error.fileLabel} changed during a review. Either ${ROLE_DISPLAY.reviewer.phrase} changed it, or another process did.${indent(error.changes)}`;
+      return changedDuringReview(error.fileLabel, error.changes);
     case "RecordsChanged":
       return `${recordsChangedLead(error.agent)}${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
     case "AcceptedWithoutChange":
@@ -482,7 +488,7 @@ const RunErrorData = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("UserStopped"), where: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("ProjectChanged"), during: Schema.Literals(["planning", "review"]), fileLabel: Schema.NullOr(Schema.String), changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("ReviewedFileChanged"), fileLabel: Schema.String, changes: Schema.Array(ChangeData) }),
-  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), agent: Schema.Literals(AGENTS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("claude" as const))), changes: Schema.Array(ChangeData) }),
+  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), agent: ClaudeAgentRecord, changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("AcceptedWithoutChange"), fileLabel: Schema.String, accepted: Schema.Number }),
   Schema.Struct({
     _tag: Schema.Literal("RoundInvalid"),

@@ -16,7 +16,7 @@
 </script>
 
 <article class="message {message.author}" data-author={message.author}>
-  <header class="m3-font-label-medium">{ROLE_DISPLAY[message.author].name}{#if message.heading !== null} · {message.heading}{/if}<time class="time m3-font-label-small" class:visually-hidden={!message.showTime} datetime={message.time} title={fullTime(message.time)}>{clockTime(message.time)}</time></header>
+  <header class="m3-font-label-medium">{ROLE_DISPLAY[message.author].name}{message.heading !== null ? ` · ${message.heading}` : ""}<time class="time m3-font-label-small" class:visually-hidden={!message.showTime} datetime={message.time} title={fullTime(message.time)}>{clockTime(message.time)}</time></header>
   {#if message.format === "markdown"}
     <div class="body markdown m3-font-body-medium">{@html render(message.body)}</div>
   {:else}

@@ -701,7 +701,8 @@ test("a Codex 429: the refusal's text is quoted in the wait line, with no separa
   const claude = await setup([]);
   const { attempt: claudeAttempt } = limitScripted([limitedBy(UNKNOWN, null), "ok"]);
   await exitOf(withTransportRetry("claude", "review", "the plan", claudeAttempt, Effect.void).pipe(withClock(steppingClock(START).clock)), claude.layer);
-  assert.ok(!claude.ui.said.some((l) => l.startsWith("Codex refused")), "a Claude limit said a Codex refusal");
+  assert.ok(prompts.limitRefusalLine("codex", M).includes(M));
+  assert.ok(!claude.ui.said.includes(prompts.limitRefusalLine("codex", M)), "a Claude limit said a Codex refusal");
 });
 
 // ---- Issue #243: the exhaustion question beside the call, which Interloq keeps trying ----

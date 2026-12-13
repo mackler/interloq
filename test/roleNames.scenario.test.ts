@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { Clock, Effect } from "effect";
 import { theRoleAndAgent } from "../src/agents.ts";
 import { program } from "../src/program.ts";
-import * as prompts from "../src/prompts.ts";
 import { ack, finished, issue, questionEntry, questionOf, respond, runRefinement, scriptedStart, steppingClock, summaryReply, tempRepo, testLayer, testWiring } from "./helpers.ts";
 import { namesAgentBare } from "./roleNamesFixtures.ts";
 
@@ -67,7 +66,6 @@ test("a plan writer's question is recorded as a question from the implementer", 
   const conversation = read(probe.dir, "conversation.md");
   assert.ok(conversation.includes("question from the implementer:"), conversation.slice(0, 3000));
   assert.ok(!conversation.includes("question from Claude Code"));
-  void prompts;
 });
 
 // Issue #280 (S16, W1-R1-3-9): the run's first planning call carries no question since issue #186, so the first reply of a

@@ -22,7 +22,9 @@ test("summarizeUsage: a Claude Code reviewer's sessions count apart from Claude 
   assert.equal(summary.costUsd, 1);
   assert.deepEqual([summary.reviewerCalls, summary.reviewerSessions, summary.reviewerCostUsd], [3, 2, 1]);
   assert.ok(renderUsage(summary, "u").includes(`${roleAndAgent("claudeReviewer")}: 3 calls in 2 sessions, total_cost_usd = 1.00`));
-  assert.doesNotMatch(renderUsage(summarizeUsage(only([claude("s-1", 1)])), "u"), /reviewer/);
+  const reviewerLine = `${roleAndAgent("claudeReviewer")}:`;
+  assert.ok(renderUsage(summary, "u").includes(reviewerLine));
+  assert.ok(!renderUsage(summarizeUsage(only([claude("s-1", 1)])), "u").includes(reviewerLine));
 });
 test("costWarningOf: a Claude Code reviewer's request is warned about by its own session", () => {
   assert.equal(costWarningOf([claude("s-1", 1), reviewer("r-1", 2), reviewer("r-1", 9)], "r-1", 5), 7);

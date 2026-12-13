@@ -24,4 +24,7 @@ test("placeholder and case", () => {
   assert.equal(namesRole("The reviewer said", "reviewer"), true);
   assert.equal(namesRole("Reviewer: x", "reviewer"), true);
   assert.equal(namesRole("by the reviewer", "reviewer"), true);
+  // Code review 3 (S34): regression assertions of S11's predicate, a placeholder never counting as a role.
+  assert.equal(namesRole("which \${REVIEWER} reviewed", "none"), false);
+  assert.equal(namesRole("the implementer and the reviewer \${X}", "both"), false);
 });

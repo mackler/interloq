@@ -384,9 +384,6 @@ test("the description of skip_if in the question list's prompt states each requi
   assert.ok(prompts.skipConditionRepairPrompt(problems).includes(prompts.SKIP_IF_FIELD));
 });
 
-// Issue #112: a disputed issue of the question list concerns how a question to the user is worded. It is not put to
-// the user: the issue raised again after a partial acceptance (the pause of 7 Oct 2026) goes to Claude Code's response,
-// conversation.md records it, and the review goes on to agree.
 // Code review 2 of issue #280 (W2-R5-3-1): the settled dispute line, found in what the page was told by its pause's
 // subject, equals its builder's output and goes on in lower case after its semicolon.
 const settledDisputeLine = (said: readonly string[], conversation: string, origin: PauseOrigin): string => {
@@ -400,28 +397,9 @@ const settledDisputeLine = (said: readonly string[], conversation: string, origi
   return line;
 };
 
-test("issue #112: an issue of the question list raised again after a partial acceptance is not put to the user", async () => {
-  const amended = questionEntry("Q1", "question Q1, amended?", [["A", "a"], ["B", "b"]], { context: "c", reason: "the codebase does not determine it", default_answer: "A" });
-  const { layer, probe } = testLayer(tempRepo(), {
-    answers: ["1"],
-    steps: [
-      { output: { questions: [q("Q1")] } },
-      { output: { ...respond([["Q-R1-1", "partially_accepted"]]), questions: [amended] } },
-      { output: { ...respond([["Q-R1-1", "rejected"]]), questions: [amended] } },
-    ],
-    closings: closing("# Requirements\n\nQ1: A"),
-    reviews: [{ issues: [issue("Q-R1-1", "a word needs explaining")] }, { issues: [issue("Q-R1-1", "a word still needs explaining")] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    execs: [finished],
-  });
-  await runRefinement(layer);
-  assert.ok(presentedQuestions(probe.ui).every((x) => x.origin.kind !== "pause"), JSON.stringify(presentedSubjects(probe.ui)));
-  const conversation = read(probe.dir, "conversation.md");
-  assert.match(conversation, new RegExp(`\\*\\*${prompts.WORDING_DISPUTE_HEADING}\\*\\* Question review: issue Q-R1-1, raised again`));
-  assert.ok(probe.ui.said.some((line) => /issue Q-R1-1, raised again/.test(line)));
-  assert.ok(!(await probe.loadLog("questions")).some((e) => e.action === "decided_by_user"));
-  assert.ok(probe.reviewer.prompts.some((p) => p === prompts.questionReviewPrompt(TEST_ROOT, 3, "continued")));
-});
-
+// Issue #112: a disputed issue of the question list concerns how a question to the user is worded. It is not put to
+// the user: the issue raised again after a partial acceptance (the pause of 7 Oct 2026) goes to Claude Code's response,
+// conversation.md records it, and the review goes on to agree.
 test("settled dispute line: issue #112: an issue of the question list raised again after a partial acceptance is not put to the user", async () => {
   const amended = questionEntry("Q1", "question Q1, amended?", [["A", "a"], ["B", "b"]], { context: "c", reason: "the codebase does not determine it", default_answer: "A" });
   const { layer, probe } = testLayer(tempRepo(), {
@@ -441,7 +419,8 @@ test("settled dispute line: issue #112: an issue of the question list raised aga
   assert.match(conversation, new RegExp(`\\*\\*${prompts.WORDING_DISPUTE_HEADING}\\*\\* Question review: issue Q-R1-1, raised again`));
   assert.ok(probe.ui.said.some((line) => /issue Q-R1-1, raised again/.test(line)));
   assert.ok(!(await probe.loadLog("questions")).some((e) => e.action === "decided_by_user"));
-  assert.ok(probe.reviewer.prompts.some((p) => p === prompts.questionReviewPrompt(TEST_ROOT, 3, "continued")));  settledDisputeLine(probe.ui.said, conversation, { pause: "reraised", id: "Q-R1-1" });
+  assert.ok(probe.reviewer.prompts.some((p) => p === prompts.questionReviewPrompt(TEST_ROOT, 3, "continued")));
+  settledDisputeLine(probe.ui.said, conversation, { pause: "reraised", id: "Q-R1-1" });
 });
 
 // Issue #156, the regression of the task: Codex asks for a question to be dropped because the task text answers it;
@@ -503,40 +482,6 @@ test("issue #156: a marked rejection that Codex does not raise again asks nothin
 });
 
 // P1-R1-3: a reversal settled while unmarked is asked when the corrective turn returns it rejected with the mark.
-test("issue #156: a reversal settled unmarked is put to the developer when the corrective turn marks it", async () => {
-  const amended = questionEntry("Q1", "question Q1, amended?", [["A", "a"], ["B", "b"]], { context: "c", reason: "the codebase does not determine it", default_answer: "A" });
-  const reversal = (action: "partially_accepted" | "rejected", mark: boolean) => ({
-    ...respond([]),
-    dispositions: respond([["Q-R2-1", action, mark]]).dispositions.map((d) => ({ ...d, reverses: "Q-R1-1", rationale: OTHER_READING })),
-    questions: [amended],
-  });
-  const { layer, probe } = testLayer(tempRepo(), {
-    answers: ["1", "1"],
-    steps: [
-      { output: { questions: [q("Q1")] } },
-      { output: { ...respond([["Q-R1-1", "accepted"]]), questions: [amended] } },
-      { output: reversal("partially_accepted", false) },
-      { output: reversal("rejected", true) },
-      // Issue #38: the investigation turn of the marked reversal, and the response to the review that raises it again.
-      { output: reversal("rejected", true) },
-      { output: reversal("rejected", true) },
-      { output: { questions: [amended] } },
-    ],
-    closings: closing("# Requirements\n\nQ1: A"),
-    reviews: [{ issues: [issue("Q-R1-1", "Q1 is unclear.")] }, { issues: [issue("Q-R2-1", DROP_Q1)] }, { issues: [issue("Q-R2-1", DROP_Q1)] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
-    config: { maxIdleRounds: 5 },
-    contexts: failedContext,
-    execs: [finished],
-  });
-  await runRefinement(layer);
-  const conversation = read(probe.dir, "conversation.md");
-  assert.match(conversation, new RegExp(`\\*\\*${prompts.WORDING_DISPUTE_HEADING}\\*\\* Question review: issue Q-R2-1 against the accepted correction for Q-R1-1`));
-  const reversals = pausesOf(probe.ui).filter((x) => x.origin.kind === "pause" && x.origin.pause === "reversal");
-  assert.equal(reversals.length, 1, JSON.stringify(presentedSubjects(probe.ui)));
-  assert.equal(piecesText(reversals[0]!.question), prompts.TASK_DISPUTE_QUESTION);
-  assert.deepEqual(reversals[0]!.context, { blocks: plainBlocks(prompts.taskDisputeContext("Question review")), by: "program" });
-});
-
 test("settled dispute line: issue #156: a reversal settled unmarked is put to the developer when the corrective turn marks it", async () => {
   const amended = questionEntry("Q1", "question Q1, amended?", [["A", "a"], ["B", "b"]], { context: "c", reason: "the codebase does not determine it", default_answer: "A" });
   const reversal = (action: "partially_accepted" | "rejected", mark: boolean) => ({
@@ -568,5 +513,7 @@ test("settled dispute line: issue #156: a reversal settled unmarked is put to th
   const reversals = pausesOf(probe.ui).filter((x) => x.origin.kind === "pause" && x.origin.pause === "reversal");
   assert.equal(reversals.length, 1, JSON.stringify(presentedSubjects(probe.ui)));
   assert.equal(piecesText(reversals[0]!.question), prompts.TASK_DISPUTE_QUESTION);
-  assert.deepEqual(reversals[0]!.context, { blocks: plainBlocks(prompts.taskDisputeContext("Question review")), by: "program" });  settledDisputeLine(probe.ui.said, conversation, { pause: "reversal", id: "Q-R2-1", reverses: "Q-R1-1" });
+  assert.deepEqual(reversals[0]!.context, { blocks: plainBlocks(prompts.taskDisputeContext("Question review")), by: "program" });
+  settledDisputeLine(probe.ui.said, conversation, { pause: "reversal", id: "Q-R2-1", reverses: "Q-R1-1" });
 });
+

@@ -97,3 +97,23 @@ test("(c) unknown settings: a permission request's explanations of its unknown s
   assert.ok(record.includes(ROLE_DISPLAY.implementer.phrase), record);
   assert.ok(!namesAgentBare(record), record);
 });
+
+// Code review 3 of issue #280 (S29): with the program's own options shown, each description continues the preamble in
+// lower case, and Retry's names the implementer.
+test("(d) unchanged options lower case: the program's options of the unchanged question begin in lower case", async () => {
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["P1-R1-1", "accepted"]]) }, { output: respond([["P1-R1-1", "accepted"]]) }],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [] }, { issues: [] }],
+    contexts: failingContexts(5),
+    execs: [finished],
+  });
+  await runTask(layer);
+  const q = presented(probe.ui.notified, "unchanged");
+  assert.ok(q !== undefined, "no unchanged question was presented");
+  assert.equal(q.context.by, "program");
+  const descriptions = q.options.map((o) => piecesText(o.description));
+  for (const d of descriptions) assert.match(d, /^[a-z]/, d);
+  const retry = q.options.find((o) => piecesText(o.label) === prompts.UNCHANGED_RETRY);
+  assert.ok(retry !== undefined, descriptions.join(" | "));
+  assert.ok(piecesText(retry.description).includes(ROLE_DISPLAY.implementer.phrase), piecesText(retry.description));
+});

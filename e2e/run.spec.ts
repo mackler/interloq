@@ -91,6 +91,10 @@ test.describe("the tests of the converge server, in order", () => {
     await expect.poll(() => list.locator("article[data-author]").evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute("data-author")))].sort())).toEqual(["implementer", "reviewer"]);
     await onSide(list.locator("article[data-author=implementer]").first(), list, "left");
     await onSide(list.locator("article[data-author=reviewer]").first(), list, "right");
+    // Code review 3 of issue #280 (S28): a message's header keeps the space before its separator.
+    const headers = await list.locator("article[data-author] header").allTextContents();
+    expect(headers.some((h) => h.includes(" · "))).toBe(true);
+    for (const h of headers) expect(h, "a message's header").not.toMatch(/\S·/);
     // Issue #15: each phase is a band opened by its label with the time it began; each kind of phase has its own tone.
     // Issue #22: the bands are the right panel's, where an execution phase writes nothing: the plan review (planning)
     // and the work review (work) are its bands.

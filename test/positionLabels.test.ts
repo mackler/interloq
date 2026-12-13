@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as prompts from "../src/prompts.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import type { PauseOrigin, QuestionOrigin } from "../src/question.ts";
 
 const pauseOf = (pause: prompts.DisputedPauseKind): PauseOrigin => {
@@ -53,7 +54,14 @@ test("the question of a disputed pause asks for an outcome, not for whose positi
     assert.match(q, /\?$/);
   }
   assert.equal(prompts.pauseQuestion(pauseOf("reraised"), "review"), "The reviewer has raised a point that the implementer does not accept in full. Which outcome do you want?");
-  assert.doesNotMatch(prompts.pauseQuestion(pauseOf("disputedSelfCorrection"), "review"), /as Codex asked|as Claude Code now holds/);
-  assert.doesNotMatch(prompts.TASK_DISPUTE_QUESTION, /Codex's or Claude Code's\?/);
+  const R = ROLE_DISPLAY.reviewer.phrase;
+  const I = ROLE_DISPLAY.implementer.phrase;
+  const whose = new RegExp(`as ${R} asked|as ${I} now holds`, "i");
+  const either = new RegExp(`${R}'s or ${I}'s\\?`, "i");
+  assert.match("Keep the correction as the reviewer asked", whose);
+  assert.match("Withdraw it as the implementer now holds", whose);
+  assert.match("Whose position stands, the reviewer's or the implementer's?", either);
+  for (const kind of prompts.DISPUTED_PAUSE_KINDS) assert.doesNotMatch(prompts.pauseQuestion(pauseOf(kind), "review"), whose);
+  assert.doesNotMatch(prompts.TASK_DISPUTE_QUESTION, either);
   assert.match(prompts.TASK_DISPUTE_QUESTION, /\?$/);
 });

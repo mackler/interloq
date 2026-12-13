@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
+import { theRoleAndAgent } from "../src/agents.ts";
 import {
   AcceptedWithoutChange,
   AgentReplyInvalid,
@@ -85,7 +86,7 @@ const samples: { readonly [K in RunError["_tag"]]: Extract<RunError, { _tag: K }
   ClaudeSessionTooLong: new ClaudeSessionTooLong({ message: "Prompt is too long", agent: "claude" }),
   CheckCommandInvalid: new CheckCommandInvalid({ problems: [{ _tag: "MissingScript", command: "npm run x", script: "x" }] }),
   CodexCallFailed: new CodexCallFailed({ message: "turn failed" }),
-  AgentReplyInvalid: new AgentReplyInvalid({ agent: "Codex", issue: "schema mismatch", files: ["invalid-replies/a.json"] }),
+  AgentReplyInvalid: new AgentReplyInvalid({ agent: theRoleAndAgent("codex"), issue: "schema mismatch", files: ["invalid-replies/a.json"] }),
   ConfigInvalid: new ConfigInvalid({ file: "/p/plan-review/config.json", path: "maxRounds", message: "Expected number" }),
   StateFileInvalid: new StateFileInvalid({ file: "issue-log.json", message: "unexpected end" }),
   FileSystemError: new FileSystemError({ operation: "write", path: "requirements.md", message: "EACCES" }),

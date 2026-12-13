@@ -102,7 +102,8 @@ export type UiEvent =
   /** The clarification begins; each interface renders its own help (finding 8 of docs/gui-review.md). */
   | Readonly<{ _tag: "ClarificationOpened"; heading: string; stage: ClarificationStage; total: number }>
   /**
-   * Claude Code's prose during an execution call, attributed as data (issue #5); the page shows it as Claude's message.
+   * The implementer's prose during an execution call, attributed as data (issue #5); the page shows it as the
+   * implementer's message.
    * Issue #40: `running` is the names of Claude Code's own processes of the same call (foreground Bash commands,
    * background tasks, Monitor watches) open when the message arrived, in the order the live panel registered them,
    * empty where none ran. It asserts only that the message was written while those had not ended.

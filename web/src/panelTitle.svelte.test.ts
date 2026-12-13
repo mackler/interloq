@@ -3,7 +3,7 @@
 import { type Component, flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, test } from "vitest";
 import { ROLE_DISPLAY } from "../../src/agents.ts";
-import { openApp, STARTED, stamp } from "./appHarness.ts";
+import { atWidth, openApp, STARTED, stamp } from "./appHarness.ts";
 
 let mounted: ReturnType<typeof mount>[] = [];
 const show = <P extends Record<string, any>>(component: Component<P>, props: P): HTMLElement => {
@@ -20,15 +20,6 @@ afterEach(() => {
   localStorage.clear();
 });
 const roles = `${ROLE_DISPLAY.implementer.name} and ${ROLE_DISPLAY.reviewer.name}`;
-const atWidth = async <A>(innerWidth: number, body: () => Promise<A>): Promise<A> => {
-  const width = window.innerWidth;
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: innerWidth });
-  try {
-    return await body();
-  } finally {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
-  }
-};
 
 test("the right panel's title names the implementer and the reviewer", async () => {
   const { root, ws } = await openApp(show);

@@ -56,7 +56,6 @@ const rows: readonly Row[] = [
   row("questionReadingLine", fc.constant(0), () => prompts.questionReadingLine, "reviewer"),
   row("unnecessaryLine", fc.tuple(free, free), ([i, r]) => prompts.unnecessaryLine(i, r), "implementer"),
   row("unexplainedChangeLine", fc.tuple(free, free, n), ([f, h, r]) => prompts.unexplainedChangeLine({ fileLabel: f, heading: h, round: r, added: 1, removed: 2 }), "both"),
-  ...origins.map(([o, role]) => row(`pauseSubject ${o.pause}`, fc.constant(0), () => prompts.pauseSubject(o), role)),
   ...origins.map(([o]) => row(`unmarkedDisputeLine ${o.pause}`, free, (h) => prompts.unmarkedDisputeLine(o, h), "both")),
   ...origins.map(([o]) => row(`noWorkEffectDisputeLine ${o.pause}`, fc.tuple(free, free, free), ([h, a, b]) => prompts.noWorkEffectDisputeLine(o, h, a, b), "both")),
   ...origins.map(([o]) => row(`disputeBesideLine ${o.pause}`, free, (h) => prompts.disputeBesideLine(o, h), "both")),

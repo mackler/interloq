@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { newThreadSentence, reviewPartLine, threadRestartLine } from "../src/prompts.ts";
+import { ROLE_DISPLAY } from "../src/agents.ts";
 import { subjectHeading } from "../src/render.ts";
 import { finished, issue, respond, runTask, tempRepo, testLayer, TEST_ROOT } from "./helpers.ts";
 
@@ -51,7 +52,10 @@ test("a loop whose turns stay under the limit keeps one thread", async () => {
   });
   assert.equal(await runTask(layer), 1);
   assert.deepEqual(probe.reviewer.callPhases, [1, 1, 2]);
-  assert.ok(!conversation(probe.dir).includes("starts a new Codex thread"));
+  // The fragment every restart line holds, shown to occur in the line itself, is absent.
+  const restart = `starts a new session of ${ROLE_DISPLAY.reviewer.phrase}`;
+  assert.ok(threadRestartLine(subjectHeading({ plan: 1 }), 2, 600_000, 500_000, "codex").includes(restart));
+  assert.ok(!conversation(probe.dir).includes(restart));
 });
 
 test("a configured limit: a new thread whose own turn passes it is replaced again", async () => {

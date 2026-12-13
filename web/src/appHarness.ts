@@ -51,3 +51,18 @@ export const openApp = async (show: Show): Promise<{ root: HTMLElement; ws: Fake
   ws.receive({ type: "hello", preparation: PREPARATION_VIEW_OFF, chain: helloChain, location: "/p", current: { refinement: [1], implementation: null }, incarnation: "a" });
   return { root, ws };
 };
+
+/**
+ * Runs `body` with the window `innerWidth` wide, restoring the width and removing the stored column widths after it, so
+ * a test of the run's separators starts from the defaults (issue #204).
+ */
+export const atWidth = async <A>(innerWidth: number, body: () => Promise<A>): Promise<A> => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: innerWidth });
+  try {
+    return await body();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    localStorage.removeItem("interloq.columns");
+  }
+};

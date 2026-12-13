@@ -1160,7 +1160,7 @@ describe("a replay of a question phase", () => {
 
 // Issue #1: each message carries the time its event was published; a time is shown when the author changes or more
 // than 2 minutes lie between a message and the one before it in the panel (decision Q3). Issue #22: the dashboard has
-// no timed list, so this is the "Claude and Codex" panel's.
+// no timed list, so this is the "Implementer and Reviewer" panel's.
 describe("the time of a message", () => {
   const review = notified({ _tag: "ReviewReceived", subject: { plan: 1 }, round: 1, review: { issues: [] }, counted: 0 });
   const response = notified({ _tag: "ResponseReceived", subject: { plan: 1 }, round: 1, response: { dispositions: [], self_corrections: [], reviewer_feedback: "", questions_for_user: [] } });
@@ -1234,7 +1234,7 @@ describe("the time of a message", () => {
   });
 });
 
-// Issue #15: each phase is a band in the "Claude and Codex" panel where it places a message, opened by a label with its
+// Issue #15: each phase is a band in the "Implementer and Reviewer" panel where it places a message, opened by a label with its
 // name and the time it began; the label's time counts as shown (G-R1-1). Issue #22: the dashboard has no bands.
 describe("phase bands", () => {
   const began = (phase: UiEvent extends infer E ? (E extends { _tag: "PhaseBegan"; phase: infer P } ? P : never) : never): RunEvent => notified({ _tag: "PhaseBegan", phase });
