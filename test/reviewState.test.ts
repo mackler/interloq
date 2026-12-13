@@ -78,7 +78,7 @@ const entry = (id: string, action: string, round = 1): LogEntry =>
 const response = (dispositions: [string, "accepted" | "rejected" | "partially_accepted" | "no_change_needed" | "clarification_requested"][], extra = {}): TestEvent => ({ kind: "ResponseDecoded", response: respond(dispositions, extra), costUsd: 0.1 });
 void noQuestions;
 
-test("Begin: round 1 starts with the Codex review and the initial observation is recorded", () => {
+test("Begin: round 1 starts with the Codex review and the initial observation is recorded (role names)", () => {
   const t = start();
   assert.match(says(t), /^\nPlanning phase 1, cycle 1: the reviewer review \.\.\.$/m);
   assert.doesNotMatch(says(t), /limit|round/);
@@ -103,7 +103,7 @@ test("a review with duplicate ids is refused by the review's validation before t
   assert.deepEqual(refused.failure.duplicateIssues, ["A"]);
 });
 
-test("a counted review saves the review, reports the count, and opens each reraised id beside the review before the response", () => {
+test("a counted review saves the review, reports the count, and opens each reraised id beside the review before the response (role names)", () => {
   const t = run(start({}, [entry("A", "rejected")]), { kind: "ReviewDecoded", review: { issues: [issue("A"), issue("B")] } });
   assert.ok(kinds(t).includes("SaveReview"));
   assert.match(says(t), /Issues: 2 total, 2 counted/);
@@ -150,7 +150,7 @@ test("accepted without a change of the file opens its question beside the review
   assert.match(describe(error), /plan\.md is unchanged/);
 });
 
-test("the disputed pauses are opened beside the review in the decided order; the planner's question is asked and leads to ApplyDecisions before the log", () => {
+test("the disputed pauses are opened beside the review in the decided order; the planner's question is asked and leads to ApplyDecisions before the log (role names)", () => {
   const log = [entry("C", "accepted"), entry("O", "rejected")];
   const dispositions = respond([["A", "clarification_requested"], ["B", "rejected"], ["N", "rejected"]]).dispositions.map((d) => (d.id === "B" ? { ...d, reverses: "C" } : d.id === "N" ? { ...d, duplicate_of: "O" } : d));
   const resp = { ...respond([]), dispositions, self_corrections: [{ id: "C", new_action: "rejected" as const, explanation: "x", concern: "c", remedy: "r", resolution: null }], questions_for_user: [questionOf({ context: "c", question: "Which?", terms: [], options: [] })] };
@@ -252,7 +252,7 @@ test("identical content names the round after which it was seen", () => {
   assert.ok(!kinds(round2).includes("AskDecision"));
 });
 
-test("idle rounds: a question beside the review after maxIdleRounds; an answer applies and is observed as a decision stage", () => {
+test("idle rounds: a question beside the review after maxIdleRounds; an answer applies and is observed as a decision stage (role names)", () => {
   const t = run(afterReview(), { kind: "ResponseDecoded", response: respond([["A", "rejected"]]), costUsd: null }, { kind: "FileObserved", hash: "h0", text: "" });
   const idle = run(start({ maxIdleRounds: 1 }), { kind: "ReviewDecoded", review: { issues: [issue("A")] } }, response([["A", "rejected"]]), { kind: "FileObserved", hash: "h0", text: "" });
   const [q] = besides(idle, "idle");
@@ -661,7 +661,7 @@ test("issue #112: an issue raised again is not asked when the agents settle disp
   assert.match(says(t), /issue A, raised again/);
 });
 
-test("issue #112: the four disputed pauses after a response are not asked when the agents settle disputes; the planner's question still is", () => {
+test("issue #112: the four disputed pauses after a response are not asked when the agents settle disputes; the planner's question still is (role names)", () => {
   const log = [entry("C", "accepted"), entry("O", "rejected"), entry("A", "clarification_requested")];
   const dispositions = respond([["A", "clarification_requested"], ["B", "rejected"], ["N", "rejected"]]).dispositions.map((d) => (d.id === "B" ? { ...d, reverses: "C" } : d.id === "N" ? { ...d, duplicate_of: "O" } : d));
   const resp = { ...respond([]), dispositions, self_corrections: [{ id: "C", new_action: "rejected" as const, explanation: "x", concern: "c", remedy: "r", resolution: null }] };

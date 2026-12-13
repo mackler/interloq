@@ -47,7 +47,7 @@ test("isDisputedPause holds for the disputed pauses alone", () => {
   for (const origin of others) assert.equal(prompts.isDisputedPause(origin), false, JSON.stringify(origin));
 });
 
-test("the question of a disputed pause asks for an outcome, not for whose position stands", () => {
+test("the question of a disputed pause asks for an outcome, not for whose position stands (role names)", () => {
   for (const kind of prompts.DISPUTED_PAUSE_KINDS) {
     const q = prompts.pauseQuestion(pauseOf(kind), "review");
     assert.doesNotMatch(q, /Whose position/);

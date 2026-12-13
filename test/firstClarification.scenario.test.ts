@@ -65,7 +65,7 @@ test("1: the next agreed question is presented before Claude Code replies to the
   assert.ok(promptIndex(sent, answered("Q1", "A")) > 0, "Q1's answer was not sent after the opening");
 });
 
-test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before Q3", timeout, async () => {
+test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before Q3 (role names)", timeout, async () => {
   const l = late();
   const replies: PlanningStep[] = [{ output: ack() }, { output: ack("Noted.", { follow_ups: [followUpOf("F1", "Which kind?", ["X", "Y"])] }), gate: presented(l.ui, "Q2") }];
   // Q2 is answered only after the reply with the follow-up arrived while Q2 was on the page.

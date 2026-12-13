@@ -177,7 +177,7 @@ test("an action not sent because the page is no longer connected, with the answe
 
 // Issue #14: the user reads "cycle", never "round", at the limit; the agents' prompts and the records keep "round".
 // S8: the counts are in the question (limitQuestion), the hint says only how to answer.
-test("the cycle limit's question and hints, in the hints and in the page, speak of cycles", () => {
+test("the cycle limit's question and hints, in the hints and in the page, speak of cycles (role names)", () => {
   assert.equal(prompts.limitQuestion("Planning phase 1", 5), "Planning phase 1 has completed 5 cycles and the reviewer still raises points. The review goes on meanwhile; your answer applies when the current cycle ends. How do you want the run to continue?");
   assert.match(prompts.limitPrompt, /more cycles/);
   assert.match(prompts.limitNoProceedPrompt, /more cycles/);
@@ -186,7 +186,7 @@ test("the cycle limit's question and hints, in the hints and in the page, speak 
   assert.equal(prompts.pagePromptText("limitNoProceed", prompts.limitNoProceedPrompt), "Add cycles, or stop the run.");
 });
 
-test("the status lines of the phases name Gather Requirements and Implementation", () => {
+test("the status lines of the phases name Gather Requirements and Implementation (role names)", () => {
   assert.equal(prompts.questionListLine, "Gather Requirements: the implementer formulates the question list ...");
   assert.equal(prompts.implementationBeganLine("Implementation 2", "auto"), "\nImplementation 2: the implementer implements the plan (permission mode auto) ...");
   assert.equal(prompts.implementationEndedLine("Implementation", "finished"), "\nImplementation ended with status: finished");
@@ -773,7 +773,7 @@ test("S17: every question Interloq composes names the user as the one who decide
   }
 });
 
-test("S17: the options Interloq composes do not repeat what they share (option descriptions lower case)", () => {
+test("S17: the options Interloq composes do not repeat what they share (option descriptions lower case) (role names)", () => {
   const groups = [
     [prompts.PERMISSION_ALLOW_DESCRIPTION, prompts.PERMISSION_DENY_DESCRIPTION],
     Object.values(prompts.unchangedOptionDescriptions(false, "review")),
@@ -1094,7 +1094,7 @@ test("issue #156: the corrective prompt names the mark, and correctiveValidation
   test("the plan review's new thread carries the step check criterion", () => {
     assert.ok(prompts.planReviewPrompt(TEST_ROOT, 1, 3, false, NO_STEP_CHECKS, "new").includes(prompts.STEP_CHECK_REVIEW_CRITERION));
   });
-  test("threadRestartLine names the heading, the round, the turn's input, the limit and the setting", () => {
+  test("threadRestartLine names the heading, the round, the turn's input, the limit and the setting (role names)", () => {
     const line = prompts.threadRestartLine("Plan review", 4, 826_111, 500_000, "codex");
     for (const part of ["Plan review", "826,111", "500,000", "reviewTurnInputLimit", "round 4"]) assert.ok(line.includes(part), `the line lacks ${part}`);
   });

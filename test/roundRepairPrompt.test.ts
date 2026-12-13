@@ -41,7 +41,7 @@ test("the repair prompt of each field of RoundInvalid states what the validation
   }
 });
 
-test("the motivating case: a missing disposition is named as the halt names it", () => {
+test("the motivating case: a missing disposition is named as the halt names it (role names)", () => {
   const error = invalidOf({ missing: ["Q-R1-1"] });
   assert.ok(roundRepairPrompt(error, ["Q-R1-1"]).includes("The implementer returned no disposition for: Q-R1-1"));
 });

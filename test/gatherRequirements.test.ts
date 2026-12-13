@@ -14,7 +14,7 @@ const q = (id: string, defaultAnswer = "A"): QuestionEntry => questionEntry(id, 
 const answered = (id: string, option: string) => `The user answers agreed question ${id} with the option ${JSON.stringify(option)}.`;
 const read = (dir: string, name: string): string => fs.readFileSync(path.join(dir, name), "utf8");
 
-test("a turn that is complete with a blank summary continues the conversation instead of proposing a summary", async () => {
+test("a turn that is complete with a blank summary continues the conversation instead of proposing a summary (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     answers: ["A", "more"],
     steps: [{ output: { questions: [q("Q1")] } }],

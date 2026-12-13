@@ -445,7 +445,7 @@ test("(17) S21: an edit made in place and undone by a second batch: cycle 5's li
 });
 
 // Issue #269, S22 (W2-R1-S13-1): a later cycle in a new thread carries the clause allowing a correction made in place to be raised again.
-test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input limit, and each part's prompt carries the reraise clause once", async () => {
+test("(18) S22: cycle 3 starts new threads after cycle 2's turns pass the input limit, and each part's prompt carries the reraise clause once (role names)", async () => {
   const ref: { project: string } = { project: "" };
   const A = "W1-R1-1-1";
   const { probe, code } = runProgram({

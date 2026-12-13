@@ -18,7 +18,7 @@ const START = Date.UTC(2026, 8, 30, 5, 32);
 const RESET = START + 9_000_000;
 const UNTIL = RESET + USAGE_LIMIT_MARGIN_SECONDS * 1000;
 
-test("a plan write that hits a five-hour limit waits until it lifts, resumes, and the run finishes; the wait is recorded and printed", async () => {
+test("a plan write that hits a five-hour limit waits until it lifts, resumes, and the run finishes; the wait is recorded and printed (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [{ limit: { reset: { kind: "instant", atMs: RESET }, limitType: "five_hour" } }, { output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [] }],
@@ -64,7 +64,7 @@ test("issue #179: during the wait, usage.jsonl holds the began line and checkpoi
   assert.ok(decoded.subject !== "" && decoded.stage !== undefined);
 });
 
-test("issue #179: a wait that runs out clears the note, ends with the end line, and leaves the summary unchanged", async () => {
+test("issue #179: a wait that runs out clears the note, ends with the end line, and leaves the summary unchanged (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), weekly);
   const { clock } = steppingClock(START);
   const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));

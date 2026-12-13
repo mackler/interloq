@@ -8,7 +8,7 @@ import type { UnexplainedChange } from "../src/prompts.ts";
 
 const run206: UnexplainedChange = { fileLabel: "plan.json", heading: "Planning phase 2", round: 1, added: 1, removed: 1 };
 
-test("the line names the file, the cycle, the counts, that nothing was accepted, and the next cycle's review", () => {
+test("the line names the file, the cycle, the counts, that nothing was accepted, and the next cycle's review (role names)", () => {
   const line = unexplainedChangeLine(run206);
   assert.ok(line.includes("plan.json"), line);
   assert.ok(line.includes(cycleHeading("Planning phase 2", 1)), line);

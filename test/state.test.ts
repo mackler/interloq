@@ -196,7 +196,7 @@ test("readCheckpoint accepts a checkpoint with a waiting note and one with none"
   assert.equal(cleared?.waiting, null);
 });
 
-test("the records: decisions, feedback, usage and the invalid-reply files", async () => {
+test("the records: decisions, feedback, usage and the invalid-reply files (role names)", async () => {
   const s = await initialised();
   await Effect.runPromise(s.appendDecision({ subject: "issue A", id: null, decision: "keep it", phase: 1, round: 1 }));
   await Effect.runPromise(s.recordFeedback({ plan: 1 }, 2, "too strict"));
@@ -364,7 +364,7 @@ test("the snapshot decodes git's porcelain v2 records and reads the working tree
   assert.ok(commands[0].includes("--porcelain=v2") && commands[0].includes("-z") && commands[0].includes("--untracked-files=all"), commands[0].join(" "));
 });
 
-test("usageSummary reports the running total of each Claude Code session, not the sum of the calls", async () => {
+test("usageSummary reports the running total of each Claude Code session, not the sum of the calls (role names)", async () => {
   // The Agent SDK's total_cost_usd is cumulative for a session, and a resumed session continues from
   // its saved total, so every call of one session reports the total so far (observed in the run of 25 Sep 2026).
   const s = await initialised();

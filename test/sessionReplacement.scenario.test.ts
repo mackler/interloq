@@ -51,7 +51,7 @@ test("(a) a first plan's validation repair refused on its continued session is m
   assert.deepEqual(probe.ui.asked, []);
 });
 
-test("(b) the replayed request refused again halts with 1", async () => {
+test("(b) the replayed request refused again halts with 1 (role names)", async () => {
   const { probe, code } = run({ steps: [{ output: { ...noQuestions, plan: duplicated } }, { sessionTooLong: TOO_LONG }, { sessionTooLong: TOO_LONG }] });
   assert.equal(await code, 1);
   assert.ok(probe.ui.said.some((l) => l.includes(`HALTED: ${prompts.sessionTooLongText("claude", TOO_LONG)}`)), probe.ui.said.join("\n"));

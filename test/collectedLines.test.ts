@@ -8,7 +8,7 @@ import type { IssueId } from "../src/round.ts";
 
 const one: CollectedIssue = { id: "W1-R1-S1-1" as IssueId, round: 1, scope: "work", made: null, withoutReview: false };
 
-test("the leave line names the issue, its cycle and the return to planning, as the requirements' example", () => {
+test("the leave line names the issue, its cycle and the return to planning, as the requirements' example (role names)", () => {
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [one]), "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) and raised none in cycle 2; Interloq returns to planning to carry it out.");
   assert.equal(
     prompts.recordsAmendedLine("Work review 1", 2, [{ ...one, scope: "records", made: null, withoutReview: false }]),
@@ -52,7 +52,7 @@ test("the withdrawn line names each id and its cycle, and that Interloq did not 
 });
 
 // Issue #269: the lines of corrections made in place, and the leave line's clause naming those already made.
-test("the in-place lines and the leave line's made clause, as the plan words them", () => {
+test("the in-place lines and the leave line's made clause, as the plan words them (role names)", () => {
   const check: CollectedIssue = { ...one, scope: "check" };
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 2, [check]),
@@ -80,7 +80,7 @@ test("the in-place lines (property) name every id with its cycle and the ending 
 });
 
 // Issue #273: the batch lines follow the batch, in three cases, and a closing round is named as raising no counted issue.
-test("the batch lines in their three cases, the all-reviewed case unchanged", () => {
+test("the batch lines in their three cases, the all-reviewed case unchanged (role names)", () => {
   const reviewed: CollectedIssue = { ...one, id: "W1-R1-1" as IssueId, scope: "records" };
   const exempt: CollectedIssue = { ...one, id: "W1-R3-1" as IssueId, round: 3, scope: "records", withoutReview: true };
   assert.equal(

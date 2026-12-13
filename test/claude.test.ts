@@ -158,7 +158,7 @@ test("a planning call denies every tool other than an edit or a question", async
 });
 
 // The model that serves the session is announced once, and again when it changes.
-test("the model reported by Claude Code's init message is said once per change (model line)", async () => {
+test("the model reported by Claude Code's init message is said once per change (model line) (role names)", async () => {
   const fake = await planner([
     messages(init("s-1", "claude-test-1"), success({})),
     messages(init("s-1", "claude-test-1"), success({})),
@@ -231,7 +231,7 @@ test("the execution call passes the agent JSON Schema of ExecReport as outputFor
   assert.deepEqual(fake.sdk.calls[0].options.outputFormat, { type: "json_schema", schema: agentJsonSchema(S.ExecReport) });
 });
 
-test("execution AskUserQuestion is a stop: needs_input with the answer, even without a report", async () => {
+test("execution AskUserQuestion is a stop: needs_input with the answer, even without a report (role names)", async () => {
   const questions = [{ question: "A or B?", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] }];
   const denials: (PermissionResult | null)[] = [];
   const script: Script = (call) => (async function* () {
@@ -479,7 +479,7 @@ test("two questions with identical text are answered separately; the later answe
 // Plan step 1.7 (decision Q5): the adapter reports its activity; the run says its lines for the clarification only.
 const activity = (ui: ScriptedUi) => ui.notified.filter((e) => e._tag === "AgentCallStarted" || e._tag === "ToolUsed" || e._tag === "AgentCallEnded" || e._tag === "QuestionPresented");
 
-test("a planning call notifies its start, every tool use other than StructuredOutput, and its end", async () => {
+test("a planning call notifies its start, every tool use other than StructuredOutput, and its end (role names)", async () => {
   const fake = await planner([messages(init(), assistantTool("Read", { file_path: "/x" }), assistantTool("Grep", { pattern: "foo" }), assistantTool("StructuredOutput", {}), success({ questions_for_user: [] }))]);
   await run(fake.planner.planning("write the plan", schema, "planning"));
   assert.deepEqual(activity(fake.ui), [

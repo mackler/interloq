@@ -101,7 +101,7 @@ test("S7: every ask is preceded by the presentation of its question, and every k
   }
 });
 
-test("S11: a pause reaches the user as prose: no line said and no question shown carries JSON (issue #19)", async () => {
+test("S11: a pause reaches the user as prose: no line said and no question shown carries JSON (issue #19) (role names)", async () => {
   const { layer, probe } = implementationScenario();
   await runTask(layer);
   const pause = presentedQuestions(probe.ui).find((q) => q.origin.kind === "pause");
@@ -117,7 +117,7 @@ test("S11: a pause reaches the user as prose: no line said and no question shown
 
 // S12 (decision Q1): every question the program composes is explained by a context call, which the user reads as an
 // agent's paragraph; the program's fixed question and options stand as the program wrote them.
-test("S12: a pause, the cycle limit and the unchanged pause are presented with the context call's paragraph and terms", async () => {
+test("S12: a pause, the cycle limit and the unchanged pause are presented with the context call's paragraph and terms (role names)", async () => {
   const context = [{ kind: "paragraph" as const, pieces: [term("Codex", "c"), ...plain(", the reviewing agent, checks the plan that Claude Code, the planning agent, writes; this happens now, before the plan is carried out, so that the plan is right.")] }];
   const explanations = [{ id: "c", term: "Codex", senses: ["An AI agent that reviews the work."] }];
   const pause = implementationScenario();

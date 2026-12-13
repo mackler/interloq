@@ -100,7 +100,7 @@ test("faults beyond the retries, then Retry again, then success: the backoff res
   assert.deepEqual(ui.notified.filter((e) => e._tag === "TransportRetrying").map((e) => (e._tag === "TransportRetrying" ? e.attempt : 0)), [1, 2, 1]);
 });
 
-test("faults beyond the retries, then Stop: AgentUnreachable with the agent, the attempts and the last fault", async () => {
+test("faults beyond the retries, then Stop: AgentUnreachable with the agent, the attempts and the last fault (role names)", async () => {
   const { layer, conversation } = await setup([{ beside: prompts.TRANSPORT_ANSWERS.stop }]);
   const { calls, attempt } = scripted(["fault", "fault", "fault"]);
   const error = errorOf(await exitOf(withTransportRetry("codex", "review", "the review", attempt, Effect.void), layer));
@@ -251,7 +251,7 @@ test("a usage limit with a reset: one wait until the reset plus the margin, noti
   assert.equal(waits[0]?.until, new Date(until).toISOString());
 });
 
-test("the wait lines name the limit and the instant it lifts in UTC, and the time waited", () => {
+test("the wait lines name the limit and the instant it lifts in UTC, and the time waited (role names)", () => {
   const until = Date.UTC(2026, 8, 30, 8, 11);
   assert.equal(prompts.usageLimitWaitLine("claude", "five_hour", { kind: "reset", assumedZone: null }, until, null), "Implementer (Claude Code): five-hour session limit reached; Interloq waits until 2026-09-30 08:11 UTC, then continues");
   assert.equal(prompts.usageLimitLiftedLine("claude", "five_hour", 9_060_000), "Implementer (Claude Code): the usage limit has lifted after 2:31:00; continuing");
@@ -669,7 +669,7 @@ for (const kind of ["ask", "fail", "background"] as const) {
 
 // Issue #233: a Codex 429 is waited out like a Claude Code limit with no known end, the refusal's own text said first.
 import { CODEX_RATE_LIMIT_TYPE } from "../src/limitReset.ts";
-test("texts: Codex's rate limit is named as such, and Claude's texts are unchanged", () => {
+test("texts: Codex's rate limit is named as such, and Claude's texts are unchanged (role names)", () => {
   assert.equal(prompts.limitName(CODEX_RATE_LIMIT_TYPE), "rate limit (429 Too Many Requests)");
   assert.match(prompts.usageLimitWaitLine("codex", CODEX_RATE_LIMIT_TYPE, { kind: "noKnownEnd", attempt: 1, passed: null }, START, "M"), /^Reviewer \(Codex\): rate limit \(429 Too Many Requests\) reached; its message did not match a form Interloq reads, so Interloq does not know when the limit ends: "M"\. /);
   assert.equal(prompts.usageLimitTryingAgainLine("codex", CODEX_RATE_LIMIT_TYPE), "Reviewer (Codex): trying again after the wait for the rate limit (429 Too Many Requests)");

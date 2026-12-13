@@ -52,7 +52,7 @@ import { ABANDONED_EXIT_CODE, abandonedRecord, defectRecord, durationText, ended
 const word = endedOutcome(1);
 const prefix = `**${word.charAt(0).toUpperCase()}${word.slice(1)} (exit code 1):** `;
 
-test("a halt's, a defect's and the server fault's records carry the code and its word, and their text unchanged", () => {
+test("a halt's, a defect's and the server fault's records carry the code and its word, and their text unchanged (role names)", () => {
   fc.assert(
     fc.property(fc.string(), (text) => {
       const halt = haltRecord(text);

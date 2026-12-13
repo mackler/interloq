@@ -45,7 +45,7 @@ test("(a) a continuing phase's second call refused is resumed in a new session w
   assert.ok(read(probe.dir, "conversation.md").includes("was too long (Prompt is too long)"));
 });
 
-test("(b) the replacement refused again, as a first request, halts with 1", async () => {
+test("(b) the replacement refused again, as a first request, halts with 1 (role names)", async () => {
   const { code, probe } = await run({
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [] }],

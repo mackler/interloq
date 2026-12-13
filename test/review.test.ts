@@ -170,7 +170,7 @@ test("(f) a planning call that faults and then succeeds: the same prompt again, 
   assert.ok(probe.ui.notified.some((e) => e._tag === "TransportRetrying" && e.agent === "claude"));
 });
 
-test("(k) Stop at the exhaustion pause halts with AgentUnreachable, and the checkpoint is the last committed transition", async () => {
+test("(k) Stop at the exhaustion pause halts with AgentUnreachable, and the checkpoint is the last committed transition (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [], fault: issue26 }, { issues: [], fault: issue26 }],

@@ -78,7 +78,7 @@ test("(b) a code review's step part whose thread cannot be resumed gets a new th
   assert.deepEqual(probe.ui.asked, []);
 });
 
-test("(c) a new thread's first turn that fails with the resume text halts: it resumed nothing", async () => {
+test("(c) a new thread's first turn that fails with the resume text halts: it resumed nothing (role names)", async () => {
   const { store } = capturing();
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
@@ -127,7 +127,7 @@ test("(e) a schema repair turn whose thread cannot be resumed: a new thread gets
   assert.deepEqual(probe.ui.asked, []);
 });
 
-test("(f) the replaced thread's inputs are not counted: the next round continues the new thread", async () => {
+test("(f) the replaced thread's inputs are not counted: the next round continues the new thread (role names)", async () => {
   const { store } = capturing();
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
@@ -177,7 +177,7 @@ const repeatedRefusals = [
 ];
 const isTransportQuestion = (e: UiEvent): boolean => e._tag === "QuestionPresented" && e.question.origin.kind === "transport" && e.question.origin.agent === "codex";
 
-test("(h) a fault and a refused resume on every replacement spend one transport budget and reach the exhaustion question; Stop ends the run 1", async () => {
+test("(h) a fault and a refused resume on every replacement spend one transport budget and reach the exhaustion question; Stop ends the run 1 (role names)", async () => {
   const { store } = capturing();
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),

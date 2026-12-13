@@ -200,7 +200,7 @@ test("a dispute unanswered at the run's end is withdrawn and recorded as settled
   assert.equal(item?.state, "implemented");
 });
 
-test("W9-R1-1: a dispute withdrawn unanswered at the run's end is recorded even when an answer in the same withdrawal causes a revision", async () => {
+test("W9-R1-1: a dispute withdrawn unanswered at the run's end is recorded even when an answer in the same withdrawal causes a revision (role names)", async () => {
   const events: RunEvent[] = [];
   const ui = await Effect.runPromise(makeWebUi((e) => Effect.sync(() => void events.push(e))));
   const beside = () => events.flatMap((e) => (e._tag === "Asked" && e.beside !== null ? [e.prompt] : []));

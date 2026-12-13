@@ -84,7 +84,7 @@ for (const c of RESPONSE_CASES) {
   });
 }
 
-test("a missing disposition is named in the halt after the second failure", async () => {
+test("a missing disposition is named in the halt after the second failure (role names)", async () => {
   const refused = respond([["A", "accepted"]]);
   const { layer } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: refused, plan: "v2" }, { output: refused, plan: "v2" }],
@@ -218,7 +218,7 @@ for (const c of REVIEW_CASES) {
   });
 }
 
-test("one validation repair turn per call: a reply that fails the questions' rules and then the round's validation halts", async () => {
+test("one validation repair turn per call: a reply that fails the questions' rules and then the round's validation halts (role names)", async () => {
   const badQuestion = { context: [], history: [], question: [{ text: "Which?", ref: "t9", code: false }], explanations: [], options: [] };
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["A", "accepted"]], { questions_for_user: [badQuestion] }), plan: "v2" }, { output: respond([]), plan: "v2" }],

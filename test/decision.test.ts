@@ -545,7 +545,7 @@ test("a relayed question in the shape gives the analysis its context paragraph, 
   assert.deepEqual(Object.keys(recorded).sort(), ["decision", "label", "options", "phase", "question", "version"]);
 });
 
-test("an agreed question gives the analysis its reviewed context, reason and terms; a pause its details", async () => {
+test("an agreed question gives the analysis its reviewed context, reason and terms; a pause its details (role names)", async () => {
   const { turnDraft } = await import("../src/conversation.ts");
   const { normalizeTurn } = await import("../src/schemaNormalize.ts");
   const agreed = questionEntry("Q1", "Which database?", question.options.map((o) => [o.label, o.description] as const), { context: "The service stores orders in a database.", reason: "the schema depends on it", default_answer: "SQLite" });

@@ -87,7 +87,7 @@ test("(3) with no fallback configured, the refusal is waited out as before", asy
   assert.equal(sleeps.length, 1);
 });
 
-test("(4) a Claude Code reviewer's session refused as too long after its first turn is replaced, the turn repeated", async () => {
+test("(4) a Claude Code reviewer's session refused as too long after its first turn is replaced, the turn repeated (role names)", async () => {
   const { code, probe } = await runWiring({
     reviewer: { model: "claude-sonnet-5-5[1m]" },
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["P1-R1-1", "accepted"]]), plan: "v2" }],
@@ -98,7 +98,7 @@ test("(4) a Claude Code reviewer's session refused as too long after its first t
   assert.ok(probe.ui.said.some((l) => l.includes("of the reviewer (Claude Code) is too long") && l.includes("too long")), probe.ui.said.join("\n"));
 });
 
-test("(4b) a Claude Code reviewer's first turn refused as too long halts the run", async () => {
+test("(4b) a Claude Code reviewer's first turn refused as too long halts the run (role names)", async () => {
   const { code, probe } = await runWiring({ reviewer: { model: "claude-sonnet-5-5[1m]" }, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], sessionTooLong: true }], execs: [finished] });
   assert.equal(code, 1);
   assert.ok(read(probe.dir, "conversation.md").includes(`**Halted (exit code 1):** ${prompts.sessionTooLongText("claudeReviewer", "Prompt is too long")}`), read(probe.dir, "conversation.md"));

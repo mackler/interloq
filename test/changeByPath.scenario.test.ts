@@ -44,7 +44,7 @@ test("(a) the response refused as its new session's first request is made once m
   assert.ok(read(probe.dir, "conversation.md").includes(line));
 });
 
-test("(b) the by-path try refused too halts with 1", async () => {
+test("(b) the by-path try refused too halts with 1 (role names)", async () => {
   const { code, probe } = await run({
     steps: [{ output: noQuestions, plan: "v1" }, { sessionTooLong: TOO_LONG }, { sessionTooLong: TOO_LONG }],
     reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }],
@@ -93,7 +93,7 @@ test("(d) a by-path response followed by an investigation turn refused on its se
   assert.equal(code, 0, read(probe.dir, "conversation.md").slice(-2000));
 });
 
-test("(c2) a validation repair turn refused after the embedded response decoded makes no by-path try; the renewed request replays the response and its reply; 1", async () => {
+test("(c2) a validation repair turn refused after the embedded response decoded makes no by-path try; the renewed request replays the response and its reply; 1 (role names)", async () => {
   const { code, probe } = await run({
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([]) }, { sessionTooLong: TOO_LONG }, { sessionTooLong: TOO_LONG }],
     reviews: [{ issues: [] }, { issues: [issue("W1-R1-1")] }],

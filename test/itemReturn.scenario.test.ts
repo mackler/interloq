@@ -32,7 +32,7 @@ const runWith = (wiring: Wiring, probe: WiringProbe, claim?: Effect.Effect<boole
 /** A halt in the first planning call: the session is too long, after the item was labeled and the baseline written. */
 const haltsAtPlanning: TestOptions = { steps: [{ sessionTooLong: "Prompt is too long" }] };
 
-test("(a) a halt with no commit labels the item refined, says the line and writes it before the halt's record", async () => {
+test("(a) a halt with no commit labels the item refined, says the line and writes it before the halt's record (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), haltsAtPlanning);
   assert.equal(await runWith(wiring, probe), 1);
   assert.equal(await stateOf(probe), "refined");
@@ -267,7 +267,7 @@ const concludedCodeAndParking = (concluded: Ref.Ref<Option.Option<Conclusion>>) 
   return c === null ? null : { code: exitCodeOfEnding(c.ending), parked: c.parked };
 };
 
-test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the halt's record is written, the code stays 1", heldTimeout, async () => {
+test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the halt's record is written, the code stays 1 (role names)", heldTimeout, async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 3 } });
@@ -286,7 +286,7 @@ test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the
   assert.ok(!record.includes("**Interrupted by the user.**"), record);
 });
 
-test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable throughout: itemNotReturnedLine, then the halt's record, code 1", heldTimeout, async () => {
+test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable throughout: itemNotReturnedLine, then the halt's record, code 1 (role names)", heldTimeout, async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   for (let i = 0; i < 4; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 1, trackerRetryDelaySeconds: 3 } });

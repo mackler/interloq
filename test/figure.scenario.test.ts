@@ -118,7 +118,7 @@ test("a planner question's pictures are written to the files conversation.md lin
   assertLinksResolve(probe.dir, [NARROW, WIDE]);
 });
 
-test("the agreed question list and the terms link pictures whose files exist", async () => {
+test("the agreed question list and the terms link pictures whose files exist (role names)", async () => {
   const { agreed, entry } = visualTerms();
   const { layer, probe } = testLayer(tempRepo(), { answers: ["1"], steps: [{ output: { questions: [agreed] } }], terms: [{ output: { entries: [entry] } }], closings: [{ output: summaryReply("# Requirements\n\nNarrow.") }], reviews: [{ issues: [] }, { issues: [] }] });
   await runRefinement(layer);

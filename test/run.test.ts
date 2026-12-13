@@ -61,7 +61,7 @@ test("a rejected issue raised again produces one prompt", async () => {
 });
 
 // Issue #31, Q6: the measurement is in the issue log and the reviewer's prompt, never in what the user is shown.
-test("a pause shows the log entries without file_change, while issue-log.json keeps it", async () => {
+test("a pause shows the log entries without file_change, while issue-log.json keeps it (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     answers: ["keep the rejection"],
     // Issue #38: B is asked after its investigation, when Codex raises it a third time.
@@ -236,7 +236,7 @@ test("0 at the round limit stops with RoundLimitStop", async () => {
   await runFails(layer, "RoundLimitStop", /stopped by the user at the cycle limit of Planning phase 1/);
 });
 
-test("a missing disposition, after its repair turn, stops with RoundInvalid naming the id", async () => {
+test("a missing disposition, after its repair turn, stops with RoundInvalid naming the id (role names)", async () => {
   const { layer } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["A", "accepted"]]), plan: "v2" }, { output: respond([["A", "accepted"]]), plan: "v2" }],
     reviews: [{ issues: [issue("A"), issue("B")] }],
@@ -251,7 +251,7 @@ test("a plan write without a plan gets the schema repair turn, and a second one 
   assert.equal(probe.planner.prompts.length, 2);
 });
 
-test("Codex changing the reviewed file stops with ReviewedFileChanged", async () => {
+test("Codex changing the reviewed file stops with ReviewedFileChanged (role names)", async () => {
   const { layer } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [issue("A")], plan: "changed by the reviewer" }],
@@ -325,7 +325,7 @@ test("a missing disposition still halts after its repair turn, as RoundInvalid, 
 });
 
 // Finding 5 of docs/functional-design-review.md: the extra-rounds answer accepted integers beyond safe range.
-test("at the round limit, an integer beyond the safe range is an invalid answer and stops; a small one adds rounds", async () => {
+test("at the round limit, an integer beyond the safe range is an invalid answer and stops; a small one adds rounds (role names)", async () => {
   const huge = testLayer(tempRepo(), {
     answers: [{ beside: "99999999999999999999" }],
     steps: [{ output: noQuestions, plan: "v1" }, { output: respond([["A", "accepted"]]), plan: "v2" }],
@@ -458,7 +458,7 @@ test("a plan that breaks the id rule gets one validation repair turn, and a seco
   await runFails(layer, "PlanInvalid", /S1/);
 });
 
-test("Codex changing plan.json during its turn stops with ReviewedFileChanged naming plan.json", async () => {
+test("Codex changing plan.json during its turn stops with ReviewedFileChanged naming plan.json (role names)", async () => {
   const { layer } = testLayer(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], plan: "changed by Codex" }] });
   await runFails(layer, "ReviewedFileChanged", /plan\.json changed during a review/);
 });
@@ -626,7 +626,7 @@ test("the seam of the phase names: the phase lines open with phaseName's names",
 
 // Issue #26 (S20): an execution call whose retries are exhausted and stopped halts the run with AgentUnreachable; the end
 // handling of behavior 4 runs once, so a started step is unfinished in plan.json.
-test("an execution that ends in AgentUnreachable halts the run, and a started step is unfinished", async () => {
+test("an execution that ends in AgentUnreachable halts the run, and a started step is unfinished (role names)", async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [] }],

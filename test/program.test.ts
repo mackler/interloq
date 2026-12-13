@@ -63,7 +63,7 @@ const assertTail = (probe: WiringProbe, mode: RunMode = "implementation"): void 
   assert.match(lines.at(-3) ?? "", /^Run time: /);
 };
 
-test("a finished run prints the plan path and exits 0", async () => {
+test("a finished run prints the plan path and exits 0 (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] });
   assert.equal(await runProgram(probe, wiring), 0);
   assert.match(said(probe), /The implementer reports that the task is finished after 1 implementation phase\(s\)\./);
@@ -72,7 +72,7 @@ test("a finished run prints the plan path and exits 0", async () => {
   assertTail(probe);
 });
 
-test("a halt prints HALTED and the reason, the session id and the usage, and exits 1", async () => {
+test("a halt prints HALTED and the reason, the session id and the usage, and exits 1 (role names)", async () => {
   // Issue #6 (F1): a plan write without the plan, twice, halts after the repair turn.
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions }, { output: noQuestions }] });
   assert.equal(await runProgram(probe, wiring), 1);
@@ -81,7 +81,7 @@ test("a halt prints HALTED and the reason, the session id and the usage, and exi
   assertHaltRecorded(probe);
 });
 
-test("the project directory of the start is used, and the config of that project applies", async () => {
+test("the project directory of the start is used, and the config of that project applies (role names)", async () => {
   const repo = tempRepo();
   const { wiring, probe } = testWiring(repo, { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], config: { maxRounds: 3 } });
   assert.equal(await runProgram(probe, wiring), 0);
@@ -285,7 +285,7 @@ test("Stop at the cycle limit, confirmed, stays a halt with exit code 1; decline
 });
 
 // Issue #68 (P1-R1-1): an interrupted wait for a usage limit is recorded as actually spent before the summary is printed.
-test("interrupt one minute into a weekly usage-limit wait: the summary printed reports one minute waited, not a week", async () => {
+test("interrupt one minute into a weekly usage-limit wait: the summary printed reports one minute waited, not a week (role names)", async () => {
   const START = Date.UTC(2026, 8, 30, 5, 32);
   const WEEK = 7 * 24 * 3_600_000;
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ limit: { reset: { kind: "instant", atMs: START + WEEK }, limitType: "seven_day" } }] });
@@ -310,7 +310,7 @@ test("interrupt one minute into a weekly usage-limit wait: the summary printed r
 
 // Issue #122: every phase of an implementation run has a session of its own, so its end names no main session; the
 // usage line counts each phase's session. A refinement run keeps one session, which its end names.
-test("issue #122: a run of two iterations ends with the implementation's sessions line, and the usage counts each phase's session", async () => {
+test("issue #122: a run of two iterations ends with the implementation's sessions line, and the usage counts each phase's session (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1", usage: true }, { output: noQuestions, plan: "v2", usage: true }],
     reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
@@ -406,7 +406,7 @@ test("a project without a configured tracker halts the run with 1 before any age
 });
 
 // Issue #122: a Claude Code request refused because its session is too long halts with 1 and names the cause.
-test("a plan write refused because the session is too long halts with 1, naming the session as the cause", async () => {
+test("a plan write refused because the session is too long halts with 1, naming the session as the cause (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ sessionTooLong: "Prompt is too long" }] });
   assert.equal(await runProgram(probe, wiring), 1);
   assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`), said(probe));
@@ -417,7 +417,7 @@ test("a plan write refused because the session is too long halts with 1, naming 
   assertHaltRecorded(probe);
 });
 
-test("an execution refused because the session is too long halts with 1, with no work review and no question", async () => {
+test("an execution refused because the session is too long halts with 1, with no work review and no question (role names)", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }], execScripts: [{ sessionTooLong: "Prompt is too long" }] });
   assert.equal(await runProgram(probe, wiring), 1);
   assert.ok(said(probe).includes(`HALTED: ${sessionTooLongText("claude", "Prompt is too long")}`), said(probe));
@@ -447,7 +447,7 @@ test("issue #193: a tracker step refused at the start (TrackerStepFailed) halts 
   assertHaltRecorded(probe);
 });
 
-test("issue #193: a halt whose record cannot be written still ends with 1 and says HALTED", async () => {
+test("issue #193: a halt whose record cannot be written still ends with 1 and says HALTED (role names)", async () => {
   let records = (): string => assert.fail("the records directory is not known");
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [

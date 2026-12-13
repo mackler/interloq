@@ -15,7 +15,7 @@ test("subject headings", () => {
   assert.deepEqual([subjectHeading("questions"), subjectHeading("requirements"), subjectHeading({ plan: 3 })], ["Question review", "Requirements review", "Planning phase 3"]);
 });
 
-test("renderRound lists the issues, the dispositions with their references, the self-corrections and the feedback", () => {
+test("renderRound lists the issues, the dispositions with their references, the self-corrections and the feedback (role names)", () => {
   // As a subject without the statement of issue #183 decodes them: its schemas drop work_effect.
   const review = Schema.decodeUnknownSync(S.Review)({ issues: [issue("A"), issue("B")] });
   const base = Schema.decodeUnknownSync(S.PlannerResponse)(respond([["A", "accepted"], ["B", "rejected"]]));
@@ -47,13 +47,13 @@ test("renderFeedback and renderQuestions", () => {
 });
 
 // Plan step 1.5: the lines said for a clarification turn, shared with the page's reducer (4.2).
-test("clarificationSays gives the lines of a continuing turn and of a proposed summary", () => {
+test("clarificationSays gives the lines of a continuing turn and of a proposed summary (role names)", () => {
   assert.deepEqual(clarificationSays({ kind: "continuing", message: "Hello" }), ["\nHello\n"]);
   assert.deepEqual(clarificationSays({ kind: "summary_proposed", message: "Done.", summary: "# R" }), ["\nDone.\n", "Summary proposed by the implementer:\n\n# R\n"]);
 });
 
 // Plan step 1.6: the page shows the two halves of a round as two messages; conversation.md keeps the whole.
-test("renderRound is the heading followed by renderReview and renderResponse", () => {
+test("renderRound is the heading followed by renderReview and renderResponse (role names)", () => {
   const review = { issues: [issue("A"), issue("B")] };
   const response = respond([["A", "accepted"], ["B", "rejected"]], { reviewer_feedback: "thanks" });
   assert.equal(renderRound("Planning phase 1", 2, review, response), "## Planning phase 1, round 2\n\n" + renderReview(review) + renderResponse(response));
@@ -122,7 +122,7 @@ test("conversation.md records a question under its displayed number with the rec
 
 // S11 (issue #19): a pause's facts are prose, never JSON: the issue's problem and evidence, each earlier disposition
 // and its rationale in words, and no empty fields.
-test("pauseProse writes every kind of pause as prose, without the record's field names or empty fields", async () => {
+test("pauseProse writes every kind of pause as prose, without the record's field names or empty fields (role names)", async () => {
   const { pauseProse } = await import("../src/render.ts");
   const earlier = [
     { id: "P1-R1-1", phase: 1, round: 1, source: "review" as const, severity: "major" as const, location: "S3", problem: "The plan omits the migration.", evidence: "Step S3 writes the table\nbut never migrates it.", action: "rejected" as const, rationale: "The migration is in S4.", duplicate_of: null, reverses: null, reviewer_position: null, planner_position: null, resolution: null, investigations: [], superseded: true, file_change: null, task_dispute: false, work_effects: null },
@@ -393,7 +393,7 @@ test("pauseProse states each agent's stated effect on the work where the facts c
 });
 
 // Issue #183: conversation.md shows each agent's statement of an issue's effect on the work where the reply carries it.
-test("renderRound shows Codex's statement per issue and Claude Code's per disposition not accepted; a question-list round as before", async () => {
+test("renderRound shows Codex's statement per issue and Claude Code's per disposition not accepted; a question-list round as before (role names)", async () => {
   const prompts = await import("../src/prompts.ts");
   const review = Schema.decodeUnknownSync(S.EffectReview)({ issues: [{ ...issue("A"), work_effect: { kind: "differs", difference: "README.md stays unwrapped" } }, { ...issue("B"), work_effect: { kind: "none" } }] });
   const response = Schema.decodeUnknownSync(S.WorkResponse)(respond([], { dispositions: [
