@@ -34,7 +34,7 @@ const origins: readonly [QuestionOrigin, ExpectedRole, ExpectedRole][] = [
   [{ kind: "transport", agent: "codex", what: "a review", attempts: 3, fault: "x" }, "reviewer", "both"],
   [{ kind: "transport", agent: "claude", what: "a planning call", attempts: 3, fault: "x" }, "implementer", "both"],
   [{ kind: "tracker", tracker: "GitHub", what: "reading item 1", attempts: 3, fault: "x" }, "none", "none"],
-  [{ kind: "suiteStopped", command: "npm test", suite: 2, stops: 2, reason: "x" }, "none", "none"],
+  [{ kind: "suiteStopped", command: "npm test", suite: 2, stops: 2, reason: "x" }, "none", "both"],
 ];
 const originName = (o: QuestionOrigin): string => (o.kind === "pause" ? `pause ${o.pause}` : o.kind === "transport" ? `transport ${o.agent}` : o.kind);
 type Row = Readonly<{ name: string; text: string; role: ExpectedRole }>;
