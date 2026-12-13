@@ -460,6 +460,8 @@ export class ScriptedPlanner implements PlannerShape {
     this.execs = [...execs];
     this.execScripts = [...execScripts];
   }
+  /** Issue #288: planning steps served to the call whose prompt includes their `match`, ahead of `steps` and never consumed. */
+  stepsByPrompt: readonly PromptKeyed<PlanningStep>[] = [];
   /** The prompts and the scripted replies of the calls about the terms (S17), apart from the others. */
   readonly termsPrompts: string[] = [];
   terms: PlanningStep[] = [];
@@ -588,7 +590,7 @@ export class ScriptedPlanner implements PlannerShape {
       this.prompts.push(prompt);
       this.schemas.push(schema);
       this.capabilities.push(capability);
-      const step = this.steps.shift();
+      const step = byPrompt(this.stepsByPrompt, prompt) ?? this.steps.shift();
       if (!step) return Effect.die(new Error(`no scripted planning step for: ${prompt.slice(0, 60)}`));
       step.onCall?.();
       if (step.hang) {
@@ -757,6 +759,10 @@ const replyOf = (step: ReviewStep): ScriptedTurn => {
   return { text: step.raw ?? JSON.stringify({ issues: step.issues.map((i) => withIssuePosition(withIssueEffect(i))) }), inputTokens: step.inputTokens ?? null, fault: step.fault ?? null, faultCode: step.faultCode ?? null, failure: step.failure === undefined ? null : typeof step.failure === "string" ? plainFailure(step.failure) : step.failure, failureReset: step.failureReset ?? null, sessionTooLong: step.sessionTooLong ?? false };
 };
 
+/** Issue #288: a scripted step served to every turn or call whose prompt includes `match`, never consumed. */
+export type PromptKeyed<T> = Readonly<{ match: string; step: T }>;
+const byPrompt = <T>(entries: readonly PromptKeyed<T>[], prompt: string): T | undefined => entries.find((e) => prompt.includes(e.match))?.step;
+
 export class ScriptedReviewer implements ReviewerShape {
   phases = 0;
   readonly prompts: string[] = [];
@@ -813,7 +819,7 @@ export class ScriptedReviewer implements ReviewerShape {
           const key = source === "fallback" ? null : partOf(prompt);
           const thread = turns > 0 ? sessionId : null;
           turns += 1;
-          const taken = source === "fallback" ? this.fallbackGated().pipe(Effect.andThen(Effect.sync(() => this.fallbackTurn(prompt)))) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : this.partGated(key).pipe(Effect.andThen(Effect.sync(() => this.partTurn(prompt, key))));
+          const taken = source === "fallback" ? this.fallbackGated().pipe(Effect.andThen(Effect.sync(() => this.fallbackTurn(prompt)))) : key === null ? this.gated(prompt).pipe(Effect.andThen(Effect.sync(() => this.turn(prompt, phase)))) : this.partGated(key, prompt).pipe(Effect.andThen(Effect.sync(() => this.partTurn(prompt, key))));
           return taken.pipe(Effect.map((reply) => ({ ...reply, thread })));
         }).pipe(
           Effect.flatMap((reply): ReturnType<ReviewSession["review"]> =>
@@ -845,9 +851,13 @@ export class ScriptedReviewer implements ReviewerShape {
     if (step.editRecord !== undefined) fs.appendFileSync(path.join(this.state.records(), step.editRecord), "edited by the reviewer\n");
     return replyOf(step);
   }
+  /** Issue #288: review steps served to the turn whose prompt includes their `match`, ahead of every queue and never consumed. */
+  reviewsByPrompt: readonly PromptKeyed<ReviewStep>[] = [];
   /** The next review's gate, waited for interruptibly before the turn is taken (issue #153); none for a terms review. */
   private gated(prompt: string): Effect.Effect<void> {
     return Effect.suspend(() => {
+      const keyed = byPrompt(this.reviewsByPrompt, prompt);
+      if (keyed !== undefined) return keyed.gate === undefined ? Effect.void : Effect.callback<void>((resume) => void keyed.gate!().then(() => resume(Effect.void)));
       const gate = prompt.includes(`/${pathOf({ kind: "terms" })}`) || prompt.includes(UPDATE_MARKER) || prompt.includes(QUESTION_READING_MARKER) ? undefined : this.reviews[0]?.gate;
       return gate === undefined ? Effect.void : Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void)));
     });
@@ -859,9 +869,9 @@ export class ScriptedReviewer implements ReviewerShape {
    * Issue #264 (W4-R1-S35-1): a step part's next review's gate, waited for interruptibly before its turn is taken, inside
    * its call's announcement where the step asks for one.
    */
-  private partGated(key: string): Effect.Effect<void> {
+  private partGated(key: string, prompt: string): Effect.Effect<void> {
     return Effect.suspend(() => {
-      const step = this.partReviews[key]?.[0];
+      const step = byPrompt(this.reviewsByPrompt, prompt) ?? this.partReviews[key]?.[0];
       const gate = step?.gate;
       const held = gate === undefined ? Effect.void : Effect.callback<void>((resume) => void gate().then(() => resume(Effect.void)));
       const ui = this.ui;
@@ -879,7 +889,7 @@ export class ScriptedReviewer implements ReviewerShape {
   readonly partPrompts: string[] = [];
   private partTurn(prompt: string, key: string): ScriptedTurn {
     this.partPrompts.push(prompt);
-    const step = this.partReviews[key]?.shift() ?? { issues: [] };
+    const step = byPrompt(this.reviewsByPrompt, prompt) ?? this.partReviews[key]?.shift() ?? { issues: [] };
     // Issue #280 (S13): a part's turn may write a record too, as a fallback turn does.
     if (step.editRecord !== undefined) fs.appendFileSync(path.join(this.state.records(), step.editRecord), "edited by the reviewer\n");
     return replyOf(step);
@@ -900,7 +910,7 @@ export class ScriptedReviewer implements ReviewerShape {
     (prompt.includes(UPDATE_MARKER) ? this.checkPrompts : reading ? this.readingPrompts : this.prompts).push(prompt);
     if (!reading) this.callPhases.push(phase);
     const terms = prompt.includes(`/${pathOf({ kind: "terms" })}`);
-    const step = prompt.includes(UPDATE_MARKER) ? (this.updateChecks.shift() ?? { issues: [] }) : reading ? (this.readings.shift() ?? { issues: [] }) : terms ? (this.termsReviews.shift() ?? { issues: [] }) : this.reviews.shift();
+    const step = byPrompt(this.reviewsByPrompt, prompt) ?? (prompt.includes(UPDATE_MARKER) ? (this.updateChecks.shift() ?? { issues: [] }) : reading ? (this.readings.shift() ?? { issues: [] }) : terms ? (this.termsReviews.shift() ?? { issues: [] }) : this.reviews.shift());
     if (!step) throw new Error("no scripted review");
     if (step.plan !== undefined) fs.writeFileSync(planFileOf(this.state), step.plan);
     if (step.touchProject) fs.appendFileSync(path.join(this.state.project, "a.txt"), "codex\n");
@@ -1068,7 +1078,7 @@ export class ScriptedSuite implements SuiteRunnerShape {
 }
 
 /** `store` wraps the live store of the test layer (a test that changes the project between the agents' calls). */
-export type TestOptions = { answers?: readonly ScriptedAnswer[]; steps?: PlanningStep[]; /** Issue #184: the first clarification's replies, and its closing replies (the summary). */ replies?: PlanningStep[]; closings?: PlanningStep[]; /** The replies of the context calls (S9), in order. */ contexts?: PlanningStep[]; /** The replies of the calls about the terms and their reviews (S17). */ terms?: PlanningStep[]; termsReviews?: ReviewStep[]; /** Issue #216: the checks of Bring Up to Date. */ updateChecks?: ReviewStep[]; /** Issue #166: the readings of the agreed questions' last sentences. */ readings?: ReviewStep[]; /** Issue #252: the reviews of a code review's step parts, by part key. */ partReviews?: Record<string, ReviewStep[]>; /** The confirmation before an answer ends the run, as the page's dialog asks it (S24, S25). */ confirmEnds?: boolean; /** Issue #276: the configured reviewer is the Claude Code reviewer with this model (its sessions named claudeReviewer). */ reviewer?: Readonly<{ model: string }>; /** Issue #276: a scripted fallback reviewer's reviews; with them, the configuration names a fallback reviewer. */ fallbackReviews?: ReviewStep[]; reviews?: ReviewStep[]; execs?: ExecCallOutcome[]; execScripts?: readonly ExecScript[]; config?: Partial<Config>; platform?: Layer.Layer<Platform>; store?: (store: StoreShape) => StoreShape; /** Issue #243, W9-R1-1: a wrapper of the run's OpenQuestions service (testWiring alone). */ openQuestions?: (openQuestions: OpenQuestionsShape) => OpenQuestionsShape; /** Issue #153: a Ui in place of the ScriptedUi (the real web Ui of a seam test); the Decider and the planner's call events use it too. */ ui?: UiShape; /** Issue #261: a wrapper of the ScriptedUi (testWiring alone), which the probe still records through. */ wrapUi?: (ui: UiShape) => UiShape; /** The project's tracker (issue #120): a fake, or null for none configured (NoTracker); by default a fake holding scriptedItem. */ tracker?: FakeTracker | null; /** The run's mode as testLayer provides it (issue #120; by default implementation), which the planning guard reads. */ mode?: RunMode; /** The whole suite's results, in order (issue #162); a gated one is held (issue #40). */ suite?: ReadonlyArray<ScriptedSuiteResult>; /** Issue #39: the counts file each suite run writes, or null for none, in order. */ suiteReports?: ReadonlyArray<string | null> };
+export type TestOptions = { answers?: readonly ScriptedAnswer[]; steps?: PlanningStep[]; /** Issue #184: the first clarification's replies, and its closing replies (the summary). */ replies?: PlanningStep[]; closings?: PlanningStep[]; /** The replies of the context calls (S9), in order. */ contexts?: PlanningStep[]; /** The replies of the calls about the terms and their reviews (S17). */ terms?: PlanningStep[]; termsReviews?: ReviewStep[]; /** Issue #216: the checks of Bring Up to Date. */ updateChecks?: ReviewStep[]; /** Issue #166: the readings of the agreed questions' last sentences. */ readings?: ReviewStep[]; /** Issue #252: the reviews of a code review's step parts, by part key. */ partReviews?: Record<string, ReviewStep[]>; /** Issue #288: review steps served to the turn whose prompt includes their `match`, ahead of every queue and never consumed. */ reviewsByPrompt?: readonly PromptKeyed<ReviewStep>[]; /** Issue #288: planning steps served to the call whose prompt includes their `match`, ahead of `steps` and never consumed. */ stepsByPrompt?: readonly PromptKeyed<PlanningStep>[]; /** The confirmation before an answer ends the run, as the page's dialog asks it (S24, S25). */ confirmEnds?: boolean; /** Issue #276: the configured reviewer is the Claude Code reviewer with this model (its sessions named claudeReviewer). */ reviewer?: Readonly<{ model: string }>; /** Issue #276: a scripted fallback reviewer's reviews; with them, the configuration names a fallback reviewer. */ fallbackReviews?: ReviewStep[]; reviews?: ReviewStep[]; execs?: ExecCallOutcome[]; execScripts?: readonly ExecScript[]; config?: Partial<Config>; platform?: Layer.Layer<Platform>; store?: (store: StoreShape) => StoreShape; /** Issue #243, W9-R1-1: a wrapper of the run's OpenQuestions service (testWiring alone). */ openQuestions?: (openQuestions: OpenQuestionsShape) => OpenQuestionsShape; /** Issue #153: a Ui in place of the ScriptedUi (the real web Ui of a seam test); the Decider and the planner's call events use it too. */ ui?: UiShape; /** Issue #261: a wrapper of the ScriptedUi (testWiring alone), which the probe still records through. */ wrapUi?: (ui: UiShape) => UiShape; /** The project's tracker (issue #120): a fake, or null for none configured (NoTracker); by default a fake holding scriptedItem. */ tracker?: FakeTracker | null; /** The run's mode as testLayer provides it (issue #120; by default implementation), which the planning guard reads. */ mode?: RunMode; /** The whole suite's results, in order (issue #162); a gated one is held (issue #40). */ suite?: ReadonlyArray<ScriptedSuiteResult>; /** Issue #39: the counts file each suite run writes, or null for none, in order. */ suiteReports?: ReadonlyArray<string | null> };
 
 /**
  * The live platform with a file system whose writes and renames can fail: `shouldFail(method, count)` is asked
@@ -1152,6 +1162,8 @@ export function testLayer(repo: string, options: TestOptions = {}): { layer: Lay
   reviewer.updateChecks = [...(options.updateChecks ?? [])];
   reviewer.readings = [...(options.readings ?? [])];
   reviewer.partReviews = Object.fromEntries(Object.entries(options.partReviews ?? {}).map(([k, v]) => [k, [...v]]));
+  reviewer.reviewsByPrompt = options.reviewsByPrompt ?? [];
+  planner.stepsByPrompt = options.stepsByPrompt ?? [];
   const wrap = options.store ?? ((s: StoreShape) => s);
   const store = Layer.effect(Store, makeStore(repo, TEST_ROOT, config.ignorePaths).pipe(Effect.map(wrap))).pipe(Layer.provide(options.platform ?? platformLayer));
   // Issue #120: the project's tracker, a fake holding the scripted item (unrefined, as a refinement run finds it).
@@ -1279,6 +1291,8 @@ export function testWiring(repo: string, options: TestOptions = {}): { wiring: W
   reviewer.updateChecks = [...(options.updateChecks ?? [])];
   reviewer.readings = [...(options.readings ?? [])];
   reviewer.partReviews = Object.fromEntries(Object.entries(options.partReviews ?? {}).map(([k, v]) => [k, [...v]]));
+  reviewer.reviewsByPrompt = options.reviewsByPrompt ?? [];
+  planner.stepsByPrompt = options.stepsByPrompt ?? [];
   const tracker = options.tracker === undefined ? fakeTrackerOf([scriptedItem]) : options.tracker;
   const suite = new ScriptedSuite(options.suite ?? [], options.suiteReports ?? []);
   const wiring: Wiring = {

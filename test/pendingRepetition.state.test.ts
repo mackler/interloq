@@ -33,10 +33,15 @@ const reviewOf = (...specs: Spec[]): TestEvent => ({
   },
 });
 type Answer = readonly [id: string, action: Action, scope: S.CorrectionScope, duplicateOf?: string];
-const answer = (...pairs: Answer[]): TestEvent => ({
+type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error"];
+const answerWith = (selfCorrections: readonly SelfCorrection[], ...pairs: Answer[]): TestEvent => ({
   kind: "ResponseDecoded",
-  response: respond([], { dispositions: pairs.map(([id, action, scope, dup]) => ({ id, action, rationale: "r", duplicate_of: dup ?? "", reverses: "", concern: "c", remedy: "m", resolution: null, [S.CORRECTION_SCOPE_FIELD]: scope })) as never }),
+  response: respond([], {
+    dispositions: pairs.map(([id, action, scope, dup]) => ({ id, action, rationale: "r", duplicate_of: dup ?? "", reverses: "", concern: "c", remedy: "m", resolution: null, [S.CORRECTION_SCOPE_FIELD]: scope })) as never,
+    self_corrections: selfCorrections.map(([id, new_action]) => ({ id, new_action, explanation: "e", concern: "c", remedy: "m", resolution: null })),
+  }),
 });
+const answer = (...pairs: Answer[]): TestEvent => answerWith([], ...pairs);
 const observed: TestEvent = { kind: "FileObserved", hash: "h0", text: "" };
 /** The steps a test does not script: an investigation turn repeating the response, an observation, the boundary. */
 const settle = (t: Transition, response: TestEvent): Transition => {
@@ -113,14 +118,19 @@ test("(property) cycle 2 goes on exactly where some counted issue is not an acce
     fc.property(
       fc.array(fc.constantFrom<S.CorrectionScope>("work", "trivial", "records"), { minLength: 1, maxLength: 3 }).filter((ss) => ss.includes("work")),
       fc.array(fc.record({ kind: fc.constantFrom<Kind>("repeat", "partial", "rejected", "fresh"), target: fc.nat() }), { minLength: 1, maxLength: 4 }),
-      (scopes, issues) => {
+      fc.option(fc.constantFrom<"accepted" | "plan_error">("accepted", "plan_error")),
+      (scopes, issues, selfAction) => {
         const ids = cycleOneIds.slice(0, scopes.length);
         let t = cycle(begin(), reviewOf(...ids.map((id, i): Spec => [id, scopes[i]!, "differs"])), answer(...ids.map((id, i): Answer => [id, "accepted", scopes[i]!])));
         assert.equal(reviewerRound(t), 2);
         const raised = issues.map((g, i) => ({ ...g, id: `W1-R2-${i + 1}`, of: ids[g.target % ids.length]! }));
-        const reply = answer(...raised.map((g): Answer => (g.kind === "fresh" ? [g.id, "accepted", "work"] : [g.id, g.kind === "repeat" ? "accepted" : g.kind === "partial" ? "partially_accepted" : "rejected", "work", g.of])));
+        // An effective self-correction of an id cycle 2 does not review: a cycle-1 id no cycle-2 issue repeats, else a
+        // generated id (validateRound turns "" with plan_error into W1-S2-1).
+        const unrepeated = ids.find((id) => !raised.some((g) => g.kind !== "fresh" && g.of === id));
+        const selfCorrections: readonly SelfCorrection[] = selfAction === null ? [] : [unrepeated === undefined ? ["", "plan_error"] : [unrepeated, selfAction]];
+        const reply = answerWith(selfCorrections, ...raised.map((g): Answer => (g.kind === "fresh" ? [g.id, "accepted", "work"] : [g.id, g.kind === "repeat" ? "accepted" : g.kind === "partial" ? "partially_accepted" : "rejected", "work", g.of])));
         t = cycle(t, reviewOf(...raised.map((g): Spec => [g.id, "work", "differs"])), reply);
-        const goesOn = raised.some((g) => g.kind === "rejected" || g.kind === "fresh");
+        const goesOn = raised.some((g) => g.kind === "rejected" || g.kind === "fresh") || selfAction !== null;
         if (goesOn) assert.equal(reviewerRound(t), 3, JSON.stringify(last(t)));
         else {
           assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
