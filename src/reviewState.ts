@@ -15,7 +15,7 @@ import type { Config, CorrectionScope, FileChange, Investigation, LogEntry, Plan
 import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
-import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf, uncountedIds } from "./correctionScope.ts";
+import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf, pendingRepetitions, type Repetition, uncountedIds } from "./correctionScope.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -286,6 +286,13 @@ export type RoundInProgress = Readonly<{
    * the review's agreement (uncountedIds of src/correctionScope.ts); empty for a loop that does not collect.
    */
   uncounted: ReadonlySet<string>;
+  /**
+   * Issue #288: the ids of this round's review that count toward the review's agreement (the severity rule's, less
+   * `uncounted`), from which a cycle whose counted issues are all repetitions of pending corrections is told apart.
+   */
+  counted: ReadonlySet<string>;
+  /** Issue #288: the repetitions of pending corrections a cycle that ended on them named; empty otherwise. */
+  repetitions: readonly Repetition[];
 }>;
 
 /** Issue #273: which parts of a code review a cycle calls. */
@@ -335,7 +342,7 @@ export type Transition = Readonly<{ state: ReviewState; commands: readonly Revie
 /** Issue #269, S19: one kind an id was given in the review. */
 export type IdKind = Readonly<{ id: string; scope: CorrectionScope }>;
 
-const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set() };
+const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set(), counted: new Set(), repetitions: [] };
 
 /**
  * Issue #243: `continueFrom`, a loop of the same subject that ran before in this phase: this loop continues its round
@@ -672,14 +679,14 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
   const withdrawnLines = withdrawn.length === 0 ? [] : recorded(prompts.correctionsWithdrawnLine(s.setup.heading, withdrawn));
   if (left.length === 0) {
     const made = madeOf(s.collected);
-    const madeLines = made.length === 0 ? [] : recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, n, made));
+    const madeLines = made.length === 0 ? [] : recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, n, made, s.current.repetitions));
     return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...madeLines, checkpoint(s, "reviewed"), ...finished(s, "converged")]);
   }
   // Issue #273 (Q3): the batch, divided into the corrections the next cycle reviews and those made without review.
   const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left) });
   if (left.every((c) => c.scope === "records"))
-    return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left)), batch, { kind: "AmendRecords", round: n, issues: left }] };
-  return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left)), batch, { kind: "CorrectInPlace", round: n, issues: left }] };
+    return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left, s.current.repetitions)), batch, { kind: "AmendRecords", round: n, issues: left }] };
+  return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left, s.current.repetitions)), batch, { kind: "CorrectInPlace", round: n, issues: left }] };
 };
 
 /**
@@ -970,7 +977,8 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
   const counts = (i: Review["issues"][number]): boolean => log.countedIssues({ issues: [i] }, countMinor) === 1;
   const counted = review.issues.filter((i) => counts(i) && !exempted.has(i.id)).length;
   const uncounted = new Set(review.issues.filter((i) => counts(i) && exempted.has(i.id)).map((i) => i.id));
-  const state: ReviewState = { ...s, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated, uncounted } };
+  const countedIds = new Set(review.issues.filter((i) => counts(i) && !exempted.has(i.id)).map((i) => i.id));
+  const state: ReviewState = { ...s, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated, uncounted, counted: countedIds } };
   const before: ReviewCommand[] = [
     { kind: "SaveReview", round: n, review },
     { kind: "SaveRound", record: { kind: "no_response", subject: s.setup.dirName, phase: s.setup.phase, round: n, reconstructed: false, review: validated } },
@@ -1001,13 +1009,14 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
 
 /**
  * Issue #273: whether the round in progress is a closing round: its review counted nothing toward the agreement, but
- * raised issues set apart from the count, which Claude Code must accept before the review can end.
+ * raised issues set apart from the count, which Claude Code must accept before the review can end (endsAtResponse,
+ * which also ends a round of repetitions, issue #288).
  */
 const isClosingRound = (s: ReviewState): boolean => s.counts.at(-1) === 0 && s.current.uncounted.size > 0;
 
 /**
- * The end of the loop at a review with no counted issue, shared by a review with none and a closing round (issue
- * #273): agreement, the leave for planning, or, once the answers open beside the review are read, the corrections that
+ * The end of the loop at a review with no counted issue, shared by a review with none, a closing round (issue #273)
+ * and a round whose counted issues were all repetitions of pending corrections (issue #288): agreement, the leave for planning, or, once the answers open beside the review are read, the corrections that
  * are not work made in place (issues #267 and #269), so a withdrawn or disputed correction is never made.
  */
 const endWithNoCountedIssue = (s: ReviewState, n: number, head: readonly ReviewCommand[]): Transition => {
@@ -1189,7 +1198,7 @@ const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result
     ? { kind: "finish", result: "converged", lines: [{ kind: "Converse", markdown: prompts.reviewConvergedMarkdown(s.setup.heading, n, s.setup.fileLabel, prompts.passNoun(s.setup.subject)) }] }
     : pendingOf(s.collected).some((c) => c.scope === "work")
       ? // Issue #269: once planning is incurred every accepted correction goes into it, those made in place named as made.
-        { kind: "finish", result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, pendingOf(s.collected), madeOf(s.collected))) }
+        { kind: "finish", result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, pendingOf(s.collected), madeOf(s.collected), s.current.repetitions)) }
       : // Issues #267 and #269: no reviewConvergedMarkdown block, whose text says the review raised nothing; correctOrFinish decides.
         { kind: "correct" };
 
@@ -1288,7 +1297,8 @@ const finishRound = (s: ReviewState, hash: string, stage: Stage, before: readonl
   const { accepted, selfCount } = roundCounts(s);
   const idle = accepted === 0 && selfCount === 0 ? s.idle + 1 : 0;
   const state: ReviewState = { ...s, observations: [...s.observations, { round: s.round, stage, hash }], idle };
-  if (isClosingRound(state) && closes(state)) return endWithNoCountedIssue(state, s.round, before);
+  const repetitions = endsAtResponse(state);
+  if (repetitions !== null) return endWithNoCountedIssue({ ...state, current: { ...state.current, repetitions } }, s.round, before);
   if (idle < maxIdleRounds) return withBefore(startRound(state), before);
   const reset: ReviewState = { ...state, idle: 0 };
   if (isOpen(s, "idle")) return withBefore(startRound(reset), [...before, ...extension(s, "idle", "again")]);
@@ -1297,20 +1307,33 @@ const finishRound = (s: ReviewState, hash: string, stage: Stage, before: readonl
   return withBefore(startRound(opened), [...before, ...extension(s, "idle", "asked"), open]);
 };
 /**
- * Issue #273: a closing round ends the review only where its response collected every uncounted issue as a correction
- * made without review and every correction it accepted was made without review; otherwise Codex looks again in the next
- * cycle.
+ * Whether a collecting loop's round ends the review at its response, as one with no counted issue does, and with which
+ * repetitions; null where the review goes on. Issue #273: a closing round ends it only where its response collected
+ * every uncounted issue as a correction made without review and every correction it accepted was made without review.
+ * Issue #288: a round whose every counted issue the response accepted as a repetition of a correction still pending
+ * ends it too, whatever uncounted issues it also raised, those of issue #273 collected without review. An effective
+ * self-correction of an id not reviewed this round keeps the review going in both cases, since a review with no
+ * counted issue has no response and so no self-correction; otherwise Codex looks again in the next cycle.
  */
-const closes = (s: ReviewState): boolean => {
-  const round = s.current.round!;
+const endsAtResponse = (s: ReviewState): readonly Repetition[] | null => {
+  const round = s.current.round;
+  if (s.setup.onAcceptance !== "collect" || round === null) return null;
   const accepted = round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string);
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
   const selfs = round.selfCorrections.some((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error"));
   const withoutReview = (id: string): boolean => s.collected.some((c) => c.id === id && c.made === null && c.withoutReview);
-  // W1-R1-2-1: every accepted id is judged against the set collectedAfter reads, so an uncounted issue that never
-  // counted by severity, accepted beside the closing round's, does not keep the review going.
-  const uncounted: ReadonlySet<string> = uncountedIds(round.review, s.reportCorrected);
-  return !selfs && [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id)) && accepted.every((id) => uncounted.has(id) && withoutReview(id));
+  const uncountedCollected = [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id));
+  if (selfs || !uncountedCollected) return null;
+  const repetitions = pendingRepetitions(round, s.collected);
+  if (repetitions.length === 0) {
+    // W1-R1-2-1: every accepted id is judged against the set collectedAfter reads, so an uncounted issue that never
+    // counted by severity, accepted beside the closing round's, does not keep the review going.
+    const uncounted: ReadonlySet<string> = uncountedIds(round.review, s.reportCorrected);
+    return isClosingRound(s) && accepted.every((id) => uncounted.has(id) && withoutReview(id)) ? [] : null;
+  }
+  const repeated = new Set<string>(repetitions.map((r) => r.id));
+  // Every counted issue is a repetition; so every other accepted issue counts toward nothing (P1-R1-1).
+  return [...s.current.counted].every((id) => repeated.has(id)) ? repetitions : null;
 };
 const withBefore = (t: Transition, before: readonly ReviewCommand[]): Transition => (before.length === 0 ? t : { state: t.state, commands: [...before, ...t.commands] });
 

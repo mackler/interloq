@@ -1,6 +1,6 @@
 // Where an accepted correction of the code review lands (issue #267). Pure.
 
-import type { IssueId, ValidatedDisposition, ValidatedIssue, ValidatedReview } from "./round.ts";
+import type { IssueId, ValidatedDisposition, ValidatedIssue, ValidatedReview, ValidatedRound } from "./round.ts";
 import type { CorrectionScope, InPlaceOutcome, LogEntry } from "./schema.ts";
 
 /** Issue #267: what an amendment of an execution's report can do wrong, in the order recordsAmendmentValidation reports it. */
@@ -133,3 +133,16 @@ export const reopenedAfterLoop = (made: readonly MadeInPlace[], pending: readonl
 /** Issue #269, S34: whether an id is a correction made in place and not pending again, the exemption an applying answer ends. */
 export const isMadeNotPending = (made: readonly Readonly<{ id: string }>[], pending: readonly Readonly<{ id: string }>[], id: string): boolean =>
   made.some((m) => m.id === id) && !pending.some((p) => p.id === id);
+
+/** Issue #288: an issue the implementer accepted as a repetition (`duplicate_of`) of a correction already collected and still pending. */
+export type Repetition = Readonly<{ id: IssueId; of: IssueId }>;
+/**
+ * Issue #288: the accepting dispositions (accepted or partially_accepted) of `round` whose validated `duplicateOf` names
+ * a correction of `collected` that is pending (`made === null`) and was first accepted in an earlier cycle, in
+ * disposition order. A correction made in place and not accepted again since has no pending entry, so its repetition
+ * is not one of these and still counts.
+ */
+export const pendingRepetitions = (round: ValidatedRound, collected: readonly CollectedIssue[]): readonly Repetition[] =>
+  round.dispositions.flatMap((d) =>
+    ACCEPTING.has(d.action) && d.duplicateOf !== null && collected.some((c) => c.id === d.duplicateOf && c.made === null && c.round < round.round) ? [{ id: d.id, of: d.duplicateOf }] : [],
+  );

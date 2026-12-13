@@ -17,7 +17,7 @@ export type { PassNoun } from "./question.ts";
 import type { Skipped, SkipProblem, TurnProblem } from "./premises.ts";
 import type { RunMode } from "./runMode.ts";
 import type { FindingProblem, ClarificationFinding, WrittenFinding } from "./requirementsFindings.ts";
-import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, type MadeInPlace, overriddenSelfCorrection, type PendingCorrection } from "./correctionScope.ts";
+import { type AmendmentProblem, type CollectedIssue, type InPlaceProblem, type MadeInPlace, overriddenSelfCorrection, type PendingCorrection, type Repetition } from "./correctionScope.ts";
 import type { ItemState } from "./tracker.ts";
 import type { NamedEnd } from "./claudeEvents.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
@@ -1394,8 +1394,8 @@ const acceptedText = (issues: readonly CollectedIssue[]): string => `accepted ${
  * issue #273: a closing round is named as raising no counted issue, and the corrections made in place are split by
  * whether a cycle reviewed them.
  */
-export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[], made: readonly CollectedIssue[] = []): string =>
-  `${heading} ${acceptedText(issues)} and ${endingClause(round, issues)}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${madeClause(made.filter((m) => !m.withoutReview), "already made in place and reviewed")}${madeClause(made.filter((m) => m.withoutReview), "made in place without review")}`;
+export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[], made: readonly CollectedIssue[] = [], repetitions: readonly Repetition[] = []): string =>
+  `${heading} ${acceptedText(issues)} and ${endingClause(round, issues, repetitions)}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${madeClause(made.filter((m) => !m.withoutReview), "already made in place and reviewed")}${madeClause(made.filter((m) => m.withoutReview), "made in place without review")}`;
 /** Issue #273, W1-R5-1: a sentence naming corrections made in place, none where the list is empty. */
 const madeClause = (made: readonly CollectedIssue[], what: string): string =>
   made.length === 0 ? "" : ` ${madeText(made)} ${made.length === 1 ? "was" : "were"} ${what}.`;
@@ -1403,14 +1403,14 @@ const madeClause = (made: readonly CollectedIssue[], what: string): string =>
  * Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended
  * without a new plan; issue #269: the next cycle reviews the amendment, except the corrections issue #273 makes without review.
  */
-export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues)}; ${IMPLEMENTER} amends the report${batchClause(batchOf(round, issues), "it")}`;
+export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[] = []): string =>
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues, repetitions)}; ${IMPLEMENTER} amends the report${batchClause(batchOf(round, issues), "it")}`;
 /** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session. */
-export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[]): string =>
-  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues)}; ${IMPLEMENTER} makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
+export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[] = []): string =>
+  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues, repetitions)}; ${IMPLEMENTER} makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
 /** Issue #269: a collecting code review whose corrections were all made in place converges without a new plan. */
-export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[]): string =>
-  `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and ${endingClause(round, made)}; Interloq goes on without a new plan.`;
+export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[], repetitions: readonly Repetition[] = []): string =>
+  `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and ${endingClause(round, made, repetitions)}; Interloq goes on without a new plan.`;
 /**
  * Issue #273: a batch of corrections made in place at the end of cycle `round`, divided into those the next cycle
  * reviews and those made without review. The reviewing cycle is always `round + 1`, derived wherever `reviewed` is not empty.
@@ -1441,10 +1441,13 @@ const batchClause = (batch: BatchCase, pronoun: "it" | "them"): string =>
       : `; cycle ${batch.round + 1} reviews ${batch.reviewed.join(", ")}, and ${batch.withoutReview.join(", ")} ${batch.withoutReview.length === 1 ? "is" : "are"} made without review.`;
 /**
  * Issue #273: how a line names its own cycle. A cycle that raised an issue made without review was a closing round: it
- * raised no counted issue, but not none.
+ * raised no counted issue, but not none. Issue #288: a cycle whose counted issues were all repetitions of corrections
+ * already collected names them, and claims nothing about any uncounted issue it also raised.
  */
-const endingClause = (round: number, issues: readonly CollectedIssue[]): string =>
-  issues.some((i) => i.round === round && i.withoutReview) ? `raised no counted issue in cycle ${round}` : `raised none in cycle ${round}`;
+const endingClause = (round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[]): string =>
+  repetitions.length > 0
+    ? `raised no counted issue in cycle ${round} other than repetitions of corrections already collected (${repetitions.map((r) => `${r.id} repeats ${r.of}`).join(", ")})`
+    : issues.some((i) => i.round === round && i.withoutReview) ? `raised no counted issue in cycle ${round}` : `raised none in cycle ${round}`;
 /** Issue #267: records-only corrections whose rejected self-correction followed their acceptance, so no amendment records them. */
 export const correctionsWithdrawnLine = (heading: string, issues: readonly CollectedIssue[]): string =>
   `${heading}: the correction${issues.length === 1 ? "" : "s"} of ${cycleGroups(issues)} ${issues.length === 1 ? "was" : "were"} withdrawn before the amendment, so Interloq did not record ${issues.length === 1 ? "it" : "them"}.`;
