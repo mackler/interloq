@@ -31,12 +31,12 @@ const reviewOf = (...specs: Spec[]): TestEvent => ({
     issues: specs.map(([id, scope, effect, severity]) => ({ ...issue(id), severity: severity ?? "major", [S.CORRECTION_SCOPE_FIELD]: scope, [S.WORK_EFFECT_FIELD]: effect === "none" ? { kind: "none" } : { kind: "differs", difference: "d" } }) as Review["issues"][number]),
   },
 });
-type Answer = readonly [id: string, action: Action, scope: S.CorrectionScope, duplicateOf?: string];
+type Answer = readonly [id: string, action: Action, scope: S.CorrectionScope, duplicateOf?: string, reverses?: string];
 type SelfCorrection = readonly [id: string, newAction: "accepted" | "plan_error"];
 const answerWith = (selfCorrections: readonly SelfCorrection[], ...pairs: Answer[]): TestEvent => ({
   kind: "ResponseDecoded",
   response: respond([], {
-    dispositions: pairs.map(([id, action, scope, dup]) => ({ id, action, rationale: "r", duplicate_of: dup ?? "", reverses: "", concern: "c", remedy: "m", resolution: null, [S.CORRECTION_SCOPE_FIELD]: scope })) as never,
+    dispositions: pairs.map(([id, action, scope, dup, rev]) => ({ id, action, rationale: "r", duplicate_of: dup ?? "", reverses: rev ?? "", concern: "c", remedy: "m", resolution: null, [S.CORRECTION_SCOPE_FIELD]: scope })) as never,
     self_corrections: selfCorrections.map(([id, new_action]) => ({ id, new_action, explanation: "e", concern: "c", remedy: "m", resolution: null })),
   }),
 });
@@ -137,4 +137,68 @@ test("(k) a later cycle's minor records issues made without review converge, the
   t = settle(advance(t.state, { kind: "RecordsAmended" }), observed);
   assert.deepEqual(last(t), { kind: "Finish", result: "converged" });
   assert.ok(said(t).includes("W1-R2-1, W1-R2-2 were collected"), said(t));
+});
+
+/**
+ * W1-R1-2-1: drives a cycle's response by hand, answering each command in order and keeping every command, so a
+ * CallInvestigation is visible (settle answers it silently). Stops at Finish or the next CallReviewer.
+ */
+const drive = (t: Transition, response: TestEvent): Readonly<{ end: Transition; commands: readonly ReviewCommand[] }> => {
+  let next = advance(t.state, response);
+  const commands: ReviewCommand[] = [...next.commands];
+  for (let i = 0; i < 20; i++) {
+    const c = last(next);
+    if (c.kind === "Finish" || c.kind === "CallReviewer") break;
+    if (c.kind === "CallInvestigation") next = advance(next.state, { ...(response as object), kind: "InvestigationDecoded" } as never);
+    else if (c.kind === "ObserveFile") next = advance(next.state, observed);
+    else if (c.kind === "AwaitBoundary") next = advance(next.state, { kind: "BoundaryReached", answers: [] });
+    else break;
+    commands.push(...next.commands);
+  }
+  return { end: next, commands };
+};
+const cycleTwo = (one: Transition, review: TestEvent, response: TestEvent) => drive(advance(one.state, review), response);
+const endsWithoutInvestigation = (r: ReturnType<typeof drive>, opened: ReadonlySet<string>): void => {
+  assert.ok(!r.commands.some((c) => c.kind === "CallInvestigation"), JSON.stringify(r.commands.map((c) => c.kind)));
+  assert.deepEqual(last(r.end), { kind: "Finish", result: "revise" });
+  assert.ok(!r.commands.some((c) => c.kind === "CallReviewer"), "no cycle 3");
+  assert.ok(!r.commands.some((c) => c.kind === "CloseBeside" && opened.has(c.key as string)), "no entry of cycle 1 closed");
+  assert.ok(r.end.state.collected.some((c) => c.id === "W1-R1-1" && c.made === null), "the major correction pending");
+};
+const openedIn = (t: Transition): ReadonlySet<string> => new Set(t.state.beside.map((b) => b.key as string));
+
+/** Cycle 1 of (l): a major issue accepted as work and a minor issue rejected. */
+const disputeOne = (): Transition => cycle(begin(), reviewOf(["W1-R1-1", "work", "differs"], ["W1-R1-2", "work", "differs", "minor"]), answer(["W1-R1-1", "accepted", "work"], ["W1-R1-2", "rejected", "work"]));
+const repetitionAnswer = answer(["W1-R2-1", "rejected", "work", "W1-R1-2"]);
+
+test("(l) a later minor-only cycle whose response repeats a rejected issue under a new id is not investigated", () => {
+  const one = disputeOne();
+  endsWithoutInvestigation(cycleTwo(one, reviewOf(["W1-R2-1", "work", "differs", "minor"]), repetitionAnswer), openedIn(one));
+});
+
+test("(m) a later minor-only cycle whose response reverses an accepted correction is not investigated", () => {
+  const one = cycle(begin(), reviewOf(["W1-R1-1", "work", "differs"], ["W1-R1-2", "work", "differs", "minor"]), answer(["W1-R1-1", "accepted", "work"], ["W1-R1-2", "accepted", "work"]));
+  endsWithoutInvestigation(cycleTwo(one, reviewOf(["W1-R2-1", "work", "differs", "minor"]), answer(["W1-R2-1", "rejected", "work", "", "W1-R1-2"])), openedIn(one));
+});
+
+test("(n) a later minor-only cycle whose response requests a clarification a second time is not investigated", () => {
+  const one = cycle(begin(), reviewOf(["W1-R1-1", "work", "differs"], ["W1-R1-2", "work", "differs", "minor"]), answer(["W1-R1-1", "accepted", "work"], ["W1-R1-2", "clarification_requested", "work"]));
+  endsWithoutInvestigation(cycleTwo(one, reviewOf(["W1-R1-2", "work", "differs", "minor"]), answer(["W1-R1-2", "clarification_requested", "work"])), openedIn(one));
+});
+
+test("(o) with an effective self-correction beside, the repetition is still investigated", () => {
+  const r = cycleTwo(disputeOne(), reviewOf(["W1-R2-1", "work", "differs", "minor"]), answerWith([["W1-R1-1", "plan_error"]], ["W1-R2-1", "rejected", "work", "W1-R1-2"]));
+  assert.ok(r.commands.some((c) => c.kind === "CallInvestigation"), JSON.stringify(r.commands.map((c) => c.kind)));
+});
+
+test("(p) with an uncounted records issue not accepted beside, the repetition is still investigated", () => {
+  const r = cycleTwo(disputeOne(), reviewOf(["W1-R2-1", "work", "differs", "minor"], ["W1-R2-2", "records", "none"]), answer(["W1-R2-1", "rejected", "work", "W1-R1-2"], ["W1-R2-2", "rejected", "records"]));
+  assert.ok(r.commands.some((c) => c.kind === "CallInvestigation"), JSON.stringify(r.commands.map((c) => c.kind)));
+});
+
+test("(q) the round's log records no investigation for the repetition the review ended on", () => {
+  const r = cycleTwo(disputeOne(), reviewOf(["W1-R2-1", "work", "differs", "minor"]), repetitionAnswer);
+  const entries = r.end.state.log.filter((e) => e.id === "W1-R2-1");
+  assert.ok(entries.length > 0);
+  for (const e of entries) assert.deepEqual("investigations" in e ? e.investigations : [], [], JSON.stringify(e));
 });

@@ -25,8 +25,8 @@ const raised = (id: string, scope: S.CorrectionScope, effect: "none" | "differs"
   [S.CORRECTION_SCOPE_FIELD]: scope,
   [S.WORK_EFFECT_FIELD]: effect === "none" ? { kind: "none" } : { kind: "differs", difference: "the test would differ" },
 });
-const disposition = (id: string, scope: S.CorrectionScope, action: "accepted" | "rejected" = "accepted") =>
-  ({ id, action, rationale: `it is right (${id})`, duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
+const disposition = (id: string, scope: S.CorrectionScope, action: "accepted" | "rejected" = "accepted", duplicateOf = "") =>
+  ({ id, action, rationale: `it is right (${id})`, duplicate_of: duplicateOf, reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never;
 const response = (...dispositions: readonly never[]): PlanningStep => ({ output: respond([], { dispositions }) });
 
 /** #280's table: the minor issues of cycles 3 to 6, all raised in stage 1's part. */
@@ -130,4 +130,33 @@ test("(d) a later cycle's minor issues all rejected: the review converges at cyc
     .find((l) => l.includes("W1-R2-1-1") && l.includes("W1-R2-1-2") && l.includes("were not accepted") && l.includes("only in its first cycle"));
   assert.ok(line !== undefined, conversation.slice(-3000));
   assert.ok(line.trimEnd().endsWith("; nothing is left to correct."), line);
+});
+
+const INVESTIGATION_OPENING = "Your reply just given leaves disagreements on ";
+test("(c) a later minor-only cycle whose response repeats a rejected issue under a new id ends the review with no investigation turn", async () => {
+  const cycleTwo = response(disposition("W1-R2-1-1", "work", "rejected", "W1-R1-1-1"));
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    config,
+    suite: [passed, passed],
+    execs: [finished, finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}],
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition("W1-R1-1", "work"), disposition("W1-R1-1-1", "work", "rejected")),
+      cycleTwo,
+      { output: noQuestions },
+    ],
+    // The old code's investigation turn, scripted so that it runs to its end.
+    stepsByPrompt: [{ match: INVESTIGATION_OPENING, step: cycleTwo }],
+    reviews: [{ issues: [] }, { issues: [raised("W1-R1-1", "work", "differs", "major")] }, { issues: [] }, { issues: [] }, { issues: [] }],
+    partReviews: { "stage-1": [{ issues: [raised("W1-R1-1-1", "work", "differs")] }, { issues: [raised("W1-R2-1-1", "work", "differs")] }, { issues: [] }] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.equal(code, 0, conversation.slice(-3000));
+  assert.ok(!exists(probe.dir, "work-review-1/cc-2-investigation-1.json"), "no investigation turn's reply");
+  assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes(INVESTIGATION_OPENING)), "no investigation prompt");
+  assert.ok(!exists(probe.dir, "work-review-1/review-3.json"), "no cycle 3");
+  assert.ok(exists(probe.dir, "planning-2"), "planning phase 2");
 });

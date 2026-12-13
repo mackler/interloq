@@ -1128,6 +1128,14 @@ const followReply = (investigatingNow: ReadonlyMap<string, readonly Investigatio
   return map;
 };
 
+/** Whether the review ends at this response, the round not yet logged: cycleEndOf over the collection logStep will make. */
+const endsWithResponse = (s: ReviewState, round: ValidatedRound): boolean => {
+  const now: ReviewState = { ...s, current: { ...s.current, round } };
+  if (!isClosingRound(now)) return false;
+  const { collected } = collectedAfter(s.collected, s.kinds, round, s.current.validatedReview, s.reportCorrected);
+  return cycleEndOf(now, round, collected) !== null;
+};
+
 const onResponseDecoded = (s: ReviewState, response: PlannerResponse, round: ValidatedRound, costUsd: number | null, mode: ReplyMode = "response"): Transition => {
   const { heading, phase } = s.setup;
   const n = s.round;
@@ -1144,9 +1152,12 @@ const onResponseDecoded = (s: ReviewState, response: PlannerResponse, round: Val
   const pauses = all.filter((a) => !s.current.asked.includes(a.key ?? "") && (!s.current.settled.includes(a.key ?? "") || !settles(s.setup.disputesSettledBy, a)) && !records.has(ownId(a) ?? "\u0000"));
   const { asked: toAsk, settledAsks, settled } = askedOrSettled(withCost, pauses);
   const keysOf = (asks: readonly Ask[]): readonly string[] => asks.map((a) => a.key ?? "");
-  const freshAsks = toAsk.filter((a) => fresh(withCost, a));
+  // Issue #287, W1-R1-2-1: a later cycle that ends the review at this response through its minor issues set apart
+  // investigates none of the disputes this response raises; those already investigated are opened as now.
+  const endsHere = s.setup.onAcceptance === "collect" && s.current.minor.size > 0 && endsWithResponse(withCost, round);
+  const freshAsks = endsHere ? [] : toAsk.filter((a) => fresh(withCost, a));
   // Issue #38: a dispute not yet investigated has its investigation turn first, and nothing of this reply is asked.
-  const asked = freshAsks.length > 0 ? [] : toAsk;
+  const asked = endsHere ? toAsk.filter((a) => !fresh(withCost, a)) : freshAsks.length > 0 ? [] : toAsk;
   // Issue #243: a disputed pause is opened beside the review; only Claude Code's own questions are asked and waited for.
   const planner = asked.filter((a) => a.asks.kind === "planner");
   const disputes = openDisputes(withCost, asked.filter((a) => a.asks.kind === "pause"));
@@ -1340,16 +1351,21 @@ const finishRound = (s: ReviewState, hash: string, stage: Stage, before: readonl
  * a round after the review's first whose counted issues are none but which raised minor issues, set apart from its
  * count, ends it at its response whatever their dispositions, naming them (`CycleEnd.minor`).
  */
-const endsAtResponse = (s: ReviewState): CycleEnd | null => {
-  const round = s.current.round;
-  if (s.setup.onAcceptance !== "collect" || round === null) return null;
+const endsAtResponse = (s: ReviewState): CycleEnd | null => (s.current.round === null ? null : cycleEndOf(s, s.current.round, s.collected));
+/**
+ * The body of endsAtResponse over a round and the corrections collected after it, so that onResponseDecoded can decide,
+ * before the round is logged, whether the review ends at this response (issue #287, W1-R1-2-1): it computes the
+ * collection logStep will make, so the two decisions cannot disagree.
+ */
+const cycleEndOf = (s: ReviewState, round: ValidatedRound, collectedNow: readonly CollectedIssue[]): CycleEnd | null => {
+  if (s.setup.onAcceptance !== "collect") return null;
   const accepted = round.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string);
   const reviewed = new Set<string>(round.review.issues.map((i) => i.id));
   const selfs = round.selfCorrections.some((sc) => !reviewed.has(sc.id) && (sc.newAction === "accepted" || sc.newAction === "plan_error"));
-  const withoutReview = (id: string): boolean => s.collected.some((c) => c.id === id && c.made === null && c.withoutReview);
+  const withoutReview = (id: string): boolean => collectedNow.some((c) => c.id === id && c.made === null && c.withoutReview);
   const uncountedCollected = [...s.current.uncounted].every((id) => accepted.includes(id) && withoutReview(id));
   if (selfs || !uncountedCollected) return null;
-  const repetitions = pendingRepetitions(round, s.collected);
+  const repetitions = pendingRepetitions(round, collectedNow);
   const minorIds = round.review.issues.map((i) => i.id as string).filter((id) => s.current.minor.has(id));
   const minor: prompts.SetApartMinor = { collected: minorIds.filter((id) => accepted.includes(id)), notAccepted: minorIds.filter((id) => !accepted.includes(id)) };
   if (repetitions.length === 0) {
