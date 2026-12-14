@@ -179,14 +179,17 @@ const fellBackGate = () => {
   });
   return { gate: () => opened, onStart: () => open() };
 };
+/** A step's gate that opens `release` when its request reaches the scripted reviewer and then waits for `held`. */
+const releaseThenHold = (release: { onStart: () => void }, held: { gate: () => Promise<void> }) => () => (release.onStart(), held.gate());
 
 test("(j) a stage part refused after the whole part fell back goes to the fallback with its full request", async () => {
   const held = fellBackGate();
-  // The whole part is declined only once the stage part's first request was refused, so the switch comes mid-escalation.
-  const stageRefused = fellBackGate();
+  // The whole part is declined only once the stage part's second request reaches Codex, after its first refusal was
+  // handled, so the switch comes mid-escalation; that second request is held until the whole part's fallback turn starts.
+  const stageSent = fellBackGate();
   const { wiring, probe } = testWiring(
     tempRepo(),
-    codeReview({ stage: [{ ...full, onCall: stageRefused.onStart }, { ...full, gate: held.gate }], whole: [{ ...declined, gate: stageRefused.gate }], fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }] }),
+    codeReview({ stage: [full, { ...full, gate: releaseThenHold(stageSent, held) }], whole: [{ ...declined, gate: stageSent.gate }], fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }] }),
   );
   const code = await runProgram(wiring, probe.project);
   assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
@@ -204,7 +207,7 @@ test("(k) a stage part's refused resume after the whole part fell back goes to t
   // The whole part is declined only once the stage part's request is with Codex, so the switch comes during that request.
   const stageSent = fellBackGate();
   const { wiring, probe } = testWiring(tempRepo(), codeReview({
-    stage: [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: RESUME_REFUSED, gate: () => (stageSent.onStart(), held.gate()) }],
+    stage: [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: RESUME_REFUSED, gate: releaseThenHold(stageSent, held) }],
     whole: [{ issues: [] }, { ...declined, gate: stageSent.gate }],
     fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
     secondCycle: true,
@@ -228,7 +231,7 @@ test("(l) a stage part's transport retry after the whole part fell back goes to 
   // The whole part is declined only once the stage part's request is with Codex, so the switch comes during that request.
   const stageSent = fellBackGate();
   const { wiring, probe } = testWiring(tempRepo(), codeReview({
-    stage: [{ issues: [], fault: "connection reset", gate: () => (stageSent.onStart(), held.gate()) }, { issues: [] }],
+    stage: [{ issues: [], fault: "connection reset", gate: releaseThenHold(stageSent, held) }, { issues: [] }],
     whole: [{ ...declined, gate: stageSent.gate }],
     fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
   }));
