@@ -1481,3 +1481,25 @@ test("issue #278: an append to usage.jsonl completes while a journaled write of 
   await run(Fiber.join(writing));
   assert.ok(appended, "the append to usage.jsonl waited behind the held write");
 });
+
+// Issue #265: Interloq's own lines in conversation.md, written by two fibers at once, never trip the records guard.
+test("issue #265: two fibers appending to conversation.md at once while a guard's mark is held report nothing", async () => {
+  const repo = tempRepo();
+  const hold = holdOf();
+  const store = await heldStoreOf(repo, heldPlatform("writeFile", (p) => p.endsWith(`${path.sep}conversation.md`), "before", hold));
+  await run(store.init("task"));
+  const baseline = await run(store.recordsBaseline());
+  hold.armed = true;
+  const first = Effect.runFork(store.converse("the review loop's line\n\n"));
+  await hold.entered;
+  const second = Effect.runFork(store.converse("the context call's line\n\n"));
+  const third = Effect.runFork(store.converseEntry(null, "an aggregate line\n\n"));
+  await realSleep(50);
+  hold.release();
+  await run(Fiber.join(first));
+  await run(Fiber.join(second));
+  await run(Fiber.join(third));
+  assert.deepEqual(await run(store.recordsChangedSince(baseline)), []);
+  const text = conversationOf(repo);
+  for (const line of ["the review loop's line", "the context call's line", "an aggregate line"]) assert.ok(text.includes(line), text);
+});
