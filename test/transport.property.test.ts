@@ -285,3 +285,16 @@ test("property: the resume refusal anywhere on a resumed turn is resumeFailed", 
     { numRuns: 200 },
   );
 });
+
+// Issue #268: a full context window is recognized whatever surrounds it, and a refused credential beside it stays permanent.
+const contextNoise = fc.string({ maxLength: 40 }).filter((s) => !/\d{3}|unauthori|invalid|log|model|exist|access|schema|plan|resume|list_turns|context/i.test(s));
+test("property: a message naming a full context window is contextFull, and permanent beside a 401 (issue #268)", () => {
+  fc.assert(
+    fc.property(contextNoise, contextNoise, fc.boolean(), (before, after, resumed) => {
+      const message = `${before} Codex ran out of room in the model's context window. ${after}`;
+      assert.deepEqual(classifyCodex(message, null, undefined, resumed), { kind: "contextFull" });
+      assert.deepEqual(classifyCodex(`${message} HTTP 401 Unauthorized`, null, undefined, resumed), { kind: "permanent" });
+    }),
+    { numRuns: 200 },
+  );
+});

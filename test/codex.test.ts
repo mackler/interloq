@@ -5,7 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import type { ThreadEvent, TurnOptions } from "@openai/codex-sdk";
 import { Cause, Effect, Exit, Fiber, Layer, Option } from "effect";
-import { makeCodexReviewer } from "../src/codex.ts";
+import { makeCodexReviewer, turnFailure } from "../src/codex.ts";
+import { CONTEXT_FULL_261 } from "./contextFull261.ts";
 import { describe, type RunError, type UsageLimited } from "../src/errors.ts";
 import type { AgentSdk } from "../src/sdk.ts";
 import { agentJsonSchema } from "../src/jsonSchema.ts";
@@ -392,4 +393,13 @@ test("issue #264: a turn refused with a stated time to try again is UsageLimited
   assert.equal(await resetOfReview("UTC"), "2026-11-11T10:03:00.000Z");
   assert.equal(await resetOfReview("Europe/Berlin"), "2026-11-11T09:03:00.000Z");
   assert.equal(await resetOfReview("Mars/Olympus"), "unknown");
+});
+
+test("a turn refused for a full context window fails with CodexContextFull, naming the thread it resumed (issue #268)", () => {
+  const resumed = turnFailure(plainFailure(CONTEXT_FULL_261), null, { kind: "unknown" }, "thread-1");
+  assert.equal(resumed._tag, "CodexContextFull");
+  assert.equal((resumed as { thread: string | null }).thread, "thread-1");
+  const first = turnFailure(plainFailure(CONTEXT_FULL_261), null, { kind: "unknown" }, null);
+  assert.equal(first._tag, "CodexContextFull");
+  assert.equal((first as { thread: string | null }).thread, null);
 });

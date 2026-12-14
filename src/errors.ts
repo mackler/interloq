@@ -68,6 +68,13 @@ export class CodexCallFailed extends Data.TaggedError("CodexCallFailed")<{ reado
  */
 export class CodexThreadNotResumable extends Data.TaggedError("CodexThreadNotResumable")<{ readonly thread: string; readonly message: string }> {}
 /**
+ * Issue #268: a Codex turn refused because its thread's context window is full (`contextFull` of src/transport.ts),
+ * with Codex's message. `thread` is the thread the refused turn resumed, null for a thread's first turn (a thread that
+ * held nothing earlier). Not a RunError: the review loop starts a new thread or escalates (`contextFullStep` of
+ * src/contextFull.ts).
+ */
+export class CodexContextFull extends Data.TaggedError("CodexContextFull")<{ readonly thread: string | null; readonly message: string }> {}
+/**
  * Issue #276: a Claude Code reviewer's request refused as too long for its session, on a session that had answered
  * before. Not a RunError: the review loop ends that session and repeats the turn in a new one, as for a Codex thread that
  * cannot be resumed. A request refused so on a session's first turn is ClaudeSessionTooLong, which halts.

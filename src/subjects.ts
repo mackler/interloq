@@ -435,7 +435,7 @@ export const stagePartsOf = (plan: S.RecordedPlan, recordOf: (step: string) => p
  */
 export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null): Subject<S.WorkResponse, PlanWrite> {
   const id = { work: phase };
-  const promptOf = (part: prompts.ReviewPart) => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, thread, part, sinceOf(since));
+  const promptOf = (part: prompts.ReviewPart, detail: prompts.StageDetail = "embedded") => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, thread, part, sinceOf(since), detail);
   /**
    * Issues #267 and #269: what a batch made in place is given: the phase's log entries, and the report as
    * execution-<k>/result.json holds it (W1-R1-S3-2), not the outcome this subject was built with.
@@ -524,7 +524,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
         const at = reports.findIndex((entries) => entries !== null && entries.some((r) => r.step === step));
         return at < 0 ? null : { phase: phase - at, testFirst: (reports[at] ?? []).filter((r) => r.step === step) };
       };
-      return Option.match(plan, { onNone: () => [prompts.WHOLE_PART], onSome: (p) => stagePartsOf(p, recordOf) }).map((part) => ({ part, prompt: promptOf(part) }));
+      return Option.match(plan, { onNone: () => [prompts.WHOLE_PART], onSome: (p) => stagePartsOf(p, recordOf) }).map((part) => ({ part, prompt: promptOf(part), shortened: part._tag === "Stage" ? promptOf(part, "byReference") : null }));
     }),
     prepare: Effect.gen(function* () {
       const store = yield* Store;

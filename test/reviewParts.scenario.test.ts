@@ -16,7 +16,7 @@ import { issue, respond, scriptedRecordedPlan, type TestOptions, TEST_ROOT, temp
 const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
 // Issue #282: a part is a stage; step Sn's stage is stage n here.
 const step = (id: string): prompts.ReviewPart => ({ _tag: "Stage", number: Number(id.slice(1)), title: "t", steps: [{ id, label: `label ${id}`, text: `text ${id}`, record: null }] });
-const partPrompt = (part: prompts.ReviewPart): ReviewPartPrompt => ({ part, prompt: (_root, round, thread) => `${prompts.reviewPartLine(part)}\nreview round ${round} in a ${thread} thread` });
+const partPrompt = (part: prompts.ReviewPart): ReviewPartPrompt => ({ part, prompt: (_root, round, thread) => `${prompts.reviewPartLine(part)}\nreview round ${round} in a ${thread} thread`, shortened: null });
 const parts: readonly ReviewPartPrompt[] = [partPrompt(WHOLE), partPrompt(step("S1")), partPrompt(step("S2"))];
 const subject = { ...workSubject("task", 1, false, workExecution, NO_STEP_CHECKS, null), reviewParts: Effect.succeed(parts) };
 

@@ -6,7 +6,7 @@ import { Context, Effect } from "effect";
 import type { Brand, Fiber, Option, Schema, Scope } from "effect";
 import type { Answered, DisputeOwner, OpenDispute, Withdrawn } from "./openDisputes.ts";
 import type { BesideKey } from "./reviewState.ts";
-import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, PlannerSessionTooLong, CodexThreadNotResumable, ReviewSessionTooLong, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
+import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, PlannerSessionTooLong, CodexThreadNotResumable, CodexContextFull, ReviewSessionTooLong, TrackerAuthRefused, TrackerBodyInvalid, TrackerItemNotFound, TrackerRateLimited, TrackerRequestRefused, TrackerStateAmbiguous, TrackerUnreachable, FileSystemError, GitError, RunError, StateFileInvalid, TransportFault, UsageLimited, UserStopped, NoAnswer } from "./errors.ts";
 import type { RunRoot, SubjectId } from "./artifacts.ts";
 import type { Figure } from "./figure.ts";
 import type { RunMode } from "./runMode.ts";
@@ -192,7 +192,7 @@ export interface ReviewSession {
   readonly agent: Agent;
   readonly model: string | null;
   /** One review turn. Returns the reply with the turn's input tokens; the caller decodes the text. */
-  review(prompt: string, schema: ReviewSchema): Effect.Effect<ReviewReply, ReviewerError | TransportFault | UsageLimited | CodexThreadNotResumable | ReviewSessionTooLong>;
+  review(prompt: string, schema: ReviewSchema): Effect.Effect<ReviewReply, ReviewerError | TransportFault | UsageLimited | CodexThreadNotResumable | CodexContextFull | ReviewSessionTooLong>;
 }
 export interface ReviewerShape {
   /** Starts a new thread and returns the session bound to it. Called at the start of every review loop. A start failure is a typed error (finding 11). */

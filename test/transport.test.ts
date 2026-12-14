@@ -5,6 +5,7 @@ import { Result } from "effect";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, instantOfLocal, type LimitReset, timeOfDayIn, timeZoneOf } from "../src/limitReset.ts";
 import { codexFailureMessage, exitText, recordedFailureText } from "../src/codexArgs.ts";
 import { HALT, HALTED_TEXT, RECORDED_HALTED_TEXT } from "./codexHalt270.ts";
+import { CONTEXT_FULL_261 } from "./contextFull261.ts";
 
 const isRetried = (failure: ClaudeFailure | null): boolean => classifyClaude(failure).kind === "transport";
 
@@ -362,4 +363,31 @@ test("issue #264: with no zone known nothing is read, and the CLI's exit text ne
   assert.deepEqual(classifyCodex(REFUSAL_261, null, { kind: "unknown" }, false, null), { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_USAGE_LIMIT_TYPE });
   const fromExit = classifyCodex({ kind: "recorded", cause: "You've hit your usage limit.", exit: "Codex Exec exited with code 1: try again at Nov 11th, 2026 10:03 AM." }, null, { kind: "unknown" }, false, UTC_ZONE);
   assert.deepEqual(fromExit, { kind: "limited", reset: { kind: "unknown" }, limitType: CODEX_USAGE_LIMIT_TYPE });
+});
+
+test("full context window (issue #268): the #261 halt is contextFull on any turn", () => {
+  assert.deepEqual(classifyCodex(CONTEXT_FULL_261, null, undefined, true), { kind: "contextFull" });
+  assert.deepEqual(classifyCodex(CONTEXT_FULL_261, null, undefined, false), { kind: "contextFull" });
+});
+
+test("full context window (issue #268): read from a recorded cause", () => {
+  const recorded = recordedFailureText("Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.", exitText({ code: 1, signal: null }, "Reading prompt from stdin...") ?? "");
+  assert.deepEqual(classifyCodex(recorded, null, undefined, true), { kind: "contextFull" });
+  assert.deepEqual(classifyCodex("context window exceeded"), { kind: "contextFull" });
+});
+
+test("full context window (issue #268): the compaction log line and other compaction failures are not a full window", () => {
+  assert.deepEqual(classifyCodex("Context window exceeded while compacting; removing oldest history item. Error: stream closed"), { kind: "permanent" });
+  assert.notDeepEqual(classifyCodex("Error running remote compact task: remote compaction v2 stream closed before response.completed"), { kind: "contextFull" });
+});
+
+test("full context window (issue #268): a refused credential stays permanent", () => {
+  assert.deepEqual(classifyCodex(`${CONTEXT_FULL_261} HTTP 401 Unauthorized`, null, undefined, true), { kind: "permanent" });
+  assert.deepEqual(classifyCodex(`${CONTEXT_FULL_261} unauthorized`, null, undefined, false), { kind: "permanent" });
+});
+
+test("full context window (issue #268): a refused resume wins on a resumed turn alone", () => {
+  const both = `${CONTEXT_FULL_261} thread/resume failed: list_turns is not supported yet`;
+  assert.deepEqual(classifyCodex(both, null, undefined, true), { kind: "resumeFailed" });
+  assert.deepEqual(classifyCodex(both, null, undefined, false), { kind: "contextFull" });
 });

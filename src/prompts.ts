@@ -1,5 +1,6 @@
 // Prompt texts. All paths are relative to the project directory.
 
+import type { ContextFullStep } from "./contextFull.ts";
 import type { PreparationCause } from "./preparedComments.ts";
 import type { PreparationStatus } from "./preparationSwitch.ts";
 import { pathOf, RECORDS_DIR, recordPath, type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
@@ -162,6 +163,22 @@ export const threadRestartLine = (heading: string, round: number, inputTokens: n
  */
 export const threadResumeFailedLine = (heading: string, round: number, thread: string, message: string, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: ${theRoleAndAgent("codex")} could not resume thread ${thread} (${message.trim()}); round ${round} starts a new thread of ${theRoleAndAgent("codex")}, which reads the issue log instead of the earlier conversation.`;
+/**
+ * Issue #268: the line said and written when a Codex turn is refused because its thread's context window is full, naming
+ * the escalation's step the round takes (`contextFullStep` of src/contextFull.ts); `thread` null for a new thread's
+ * first request.
+ */
+const CONTEXT_FULL_CLAUSES: Readonly<Record<Exclude<ContextFullStep, "halt">, string>> = {
+  newThread: `starts a new thread of ${theRoleAndAgent("codex")}, which reads the issue log instead of the earlier conversation.`,
+  anotherThread: "tries once more in another new thread with the same request.",
+  shorterRequest: `tries a new thread with a shorter request, which names the stage's steps by id for ${theRoleAndAgent("codex")} to read in the plan and the run's records.`,
+  fallback: "goes to the fallback reviewer.",
+};
+export const contextFullLine = (heading: string, round: number, thread: string | null, message: string, step: Exclude<ContextFullStep, "halt">, part: ReviewPart | null = null): string =>
+  `${heading}${partSuffix(part)}: the context window of ${thread === null ? "a new thread" : `thread ${thread}`} of ${theRoleAndAgent("codex")} is full (${message.trim()}); round ${round} ${CONTEXT_FULL_CLAUSES[step]}`;
+/** Issue #268: the halt's text where the escalation ends: Codex's message and the count of new threads refused on their first request. */
+export const contextFullHaltText = (message: string, firstRefusals: number): string =>
+  `${message.trim()} (the context window was full on the first request of ${firstRefusals} new ${firstRefusals === 1 ? "thread" : "threads"} of ${theRoleAndAgent("codex")}, and no fallback reviewer could take the review)`;
 /**
  * Issue #276 (requirements Q1): Codex declined a request of a check or review for a limit, and the fallback reviewer
  * makes the rest of it; the next check or review starts with Codex again.
@@ -2284,8 +2301,26 @@ export const sincePreviousText = (root: RunRoot, phase: number, since: SinceRevi
   since === null
     ? ""
     : `${runDir(root)}/${pathOf({ kind: "changesSince", phase })} is the change from the state of the project code review ${since.review} last read to the current project. Check the code those changes touched for defects they introduced, as well as the whole for anything missed.`;
-/** `part` and `since` (issue #252): the part of the cycle this request reviews, and the earlier code review whose change since is given. */
-export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, thread: ReviewThread, part: ReviewPart, since: SinceReview): string {
+/**
+ * Issue #268 (decision Q1, step 2): how a stage part's request gives its steps: `embedded`, each step's text and test-first
+ * record copied in; `byReference`, once a new thread refused the embedded request for a full context window, each step
+ * named by its id, its text and record read in plan.json and the run's records.
+ */
+export type StageDetail = "embedded" | "byReference";
+/** Issue #268: why a stage part's request names its steps by id, and what the review reads before judging each. */
+export const STAGE_STEPS_BY_REFERENCE_SENTENCE =
+  "This request names the steps by id because the full request did not fit your context window: before judging a step, read its text in the plan and its test-first record in the file named for it.";
+/** A stage's step as the embedded request gives it: its text and its test-first record. */
+const stepEmbedded = (step: StageStep): string => `Step ${step.id} (${step.label}). Its text in the plan:\n${step.text}\n${stepRecordText(step)}`;
+/** Issue #268: a stage's step as the by-reference request names it. */
+const stepByReference = (root: RunRoot, step: StageStep): string =>
+  `Step ${step.id} (${step.label}): read its text in ${recordPath(root, { kind: "planFile" })} under that id. ${
+    step.record === null
+      ? `No execution phase reported a test-first record for step ${step.id}.`
+      : `Its test-first record is the entry for step ${step.id} in test_first of ${recordPath(root, { kind: "execution", phase: step.record.phase })}.`
+  }`;
+/** `part` and `since` (issue #252): the part of the cycle this request reviews, and the earlier code review whose change since is given; `detail` (issue #268) how a stage part gives its steps, ignored for the whole part. */
+export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, thread: ReviewThread, part: ReviewPart, since: SinceReview, detail: StageDetail = "embedded"): string {
   const prefix = `W${phase}`;
   const log = pathOf({ kind: "log", subject: { work: phase } });
   const changes = pathOf({ kind: "changes", phase });
@@ -2293,10 +2328,10 @@ export function workReviewPrompt(root: RunRoot, phase: number, round: number, wi
 ${laterRound(root, changes, log, prefix, round, part)}
 ${laterCycleCompleteness("work")}`;
   // S22: a later round in a new thread gets the first round's instructions, so it is told here that a correction made in place may be raised again.
-  const first = () => `${workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, part, since)}${round > 1 && thread === "new" ? `\n${MADE_IN_PLACE_RERAISE}` : ""}`;
+  const first = () => `${workReviewFirst(root, { phase, prefix, log, changes }, round, withRequirements, part, since, detail)}${round > 1 && thread === "new" ? `\n${MADE_IN_PLACE_RERAISE}` : ""}`;
   return `${reviewPartLine(part)}\n${byThread(round, thread, log, root, later, first)}`;
 }
-function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix: string; log: string; changes: string }>, round: number, withRequirements: boolean, part: ReviewPart, since: SinceReview): string {
+function workReviewFirst(root: RunRoot, names: Readonly<{ phase: number; prefix: string; log: string; changes: string }>, round: number, withRequirements: boolean, part: ReviewPart, since: SinceReview, detail: StageDetail): string {
   const { phase, prefix, log, changes } = names;
   const requirements = withRequirements
     ? `${runDir(root)}/requirements.md contains the user's confirmed answers and decisions. Raise an issue when the work contradicts it or omits something it requires of a completed step.\n`
@@ -2317,9 +2352,10 @@ Raise an issue for work that does not implement a completed step, contradicts th
 Put the file path, with a line number where it helps, in the location field.
 ${shared}`;
   }
-  const steps = part.steps.map((st) => `Step ${st.id} (${st.label}). Its text in the plan:
-${st.text}
-${stepRecordText(st)}`).join("\n");
+  const steps =
+    detail === "byReference"
+      ? `${STAGE_STEPS_BY_REFERENCE_SENTENCE}\n${part.steps.map((st) => stepByReference(root, st)).join("\n")}`
+      : part.steps.map(stepEmbedded).join("\n");
   return `${opening}This request reviews the completed steps of stage ${part.number} (${part.title}): ${part.steps.map((st) => st.id).join(", ")}.
 ${steps}
 Review every hunk of ${runDir(root)}/${changes} that implements or touches these steps against their texts, ${runDir(root)}/plan.json and the requirements, opening any file you need and following a defect into other code that shares its lifecycle.

@@ -2,7 +2,7 @@
 
 import type { ThreadEvent } from "@openai/codex-sdk";
 import { Effect, Exit, Layer, Ref } from "effect";
-import { CodexCallFailed, CodexThreadNotResumable, limitRefusedBy, TransportFault, type UsageLimited } from "./errors.ts";
+import { CodexCallFailed, CodexContextFull, CodexThreadNotResumable, limitRefusedBy, TransportFault, type UsageLimited } from "./errors.ts";
 import { type LimitReset, timeZoneOf, type TimeZoneName } from "./limitReset.ts";
 import { Result } from "effect";
 import { classifiedText, type CodexFailureText, codexFailureMessage, plainFailure, RecordedFailure, UnreadableEvent } from "./codexArgs.ts";
@@ -19,12 +19,13 @@ const failedWith = (e: unknown): CodexCallFailed => new CodexCallFailed({ messag
  * a wait can fix (a 429 or a rate limit, issue #233; a model at capacity, a usage limit or a quota, issue #251), with
  * its limit type and the reset Codex's session file recorded, waited out like a Claude Code limit;
  * CodexThreadNotResumable for a turn on the resumed thread `thread` that the CLI refused to resume (issue #262), which the
- * review loop replaces by a new thread; CodexCallFailed otherwise. Issue #270: where Codex recorded a cause, that cause
+ * review loop replaces by a new thread; CodexContextFull for a turn refused for a full context window (issue #268), naming
+ * the thread it resumed or null; CodexCallFailed otherwise. Issue #270: where Codex recorded a cause, that cause
  * alone is classified and alone gives a transport fault's network code (beside the thrown value's own code), the CLI's
  * exit text staying in the message as evidence. Issue #264: `zone`, the zone the Codex CLI writes its local times in, in
  * which a usage limit's or a quota's stated time to try again is read; null reads none. Exported so that the scripted reviewer of the tests fails a turn by this mapping.
  */
-export const turnFailure = (failure: CodexFailureText, code: string | null = null, reset: LimitReset = { kind: "unknown" }, thread: string | null = null, zone: TimeZoneName | null = null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable => {
+export const turnFailure = (failure: CodexFailureText, code: string | null = null, reset: LimitReset = { kind: "unknown" }, thread: string | null = null, zone: TimeZoneName | null = null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable | CodexContextFull => {
   const message = codexFailureMessage(failure);
   const kind = classifyCodex(failure, code, reset, thread !== null, zone);
   switch (kind.kind) {
@@ -34,13 +35,15 @@ export const turnFailure = (failure: CodexFailureText, code: string | null = nul
       return limitRefusedBy("codex", message, kind);
     case "resumeFailed":
       return thread === null ? new CodexCallFailed({ message }) : new CodexThreadNotResumable({ thread, message });
+    case "contextFull":
+      return new CodexContextFull({ thread, message });
     case "permanent":
       return new CodexCallFailed({ message });
   }
 };
 const UNKNOWN_RESET: LimitReset = { kind: "unknown" };
 /** A thrown value's text, with its code where the text does not name it (W1-R1-2), and the reset Codex's session file recorded (issue #251). */
-const turnFailedWith = (e: unknown, thread: string | null, zone: TimeZoneName | null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable => {
+const turnFailedWith = (e: unknown, thread: string | null, zone: TimeZoneName | null): CodexCallFailed | TransportFault | UsageLimited | CodexThreadNotResumable | CodexContextFull => {
   const code = errorCode(e);
   const message = typeof e === "object" && e !== null ? (e as { message?: unknown }).message : undefined;
   const text = typeof message === "string" ? message : typeof e === "object" && e !== null ? "" : String(e);

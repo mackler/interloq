@@ -2,11 +2,12 @@
 // rounds end when a review contains no counted issue or when the user chooses to proceed.
 // The procedure is applied to three subjects: the question list, the requirements, and the plan.
 
+import { contextFullStep } from "./contextFull.ts";
 import { Effect, Fiber, Ref, Result, Schema } from "effect";
 import { type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
 import { type Agent, theRoleAndAgent } from "./agents.ts";
 import { guardedCallOf, type GuardedCall } from "./guardedCall.ts";
-import { AgentReplyInvalid, ClaudeSessionTooLong, type PlannerSessionTooLong, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
+import { AgentReplyInvalid, ClaudeSessionTooLong, type PlannerSessionTooLong, CodexCallFailed, type CodexContextFull, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
 import type { LoopResult } from "./uiEvents.ts";
 import { largestInput, threadAfter, type ReviewThread } from "./reviewThread.ts";
 import { attachedOf, pauseOriginOf, type Question, taskDisputeOf, type QuestionOrigin, validateQuestions } from "./question.ts";
@@ -152,7 +153,13 @@ const bothChecks =
     return Result.isFailure(a) ? a : second(a.success.value);
   };
 /** Issue #252: a part of a code review's cycle with its prompt for a round and the thread it is sent to. */
-export type ReviewPartPrompt = Readonly<{ part: prompts.ReviewPart; prompt: (root: RunRoot, round: number, thread: ReviewThread) => string }>;
+/**
+ * `shortened` (issue #268, decision Q1 step 2): the part's shorter request, which a new thread is given after the full one
+ * filled its context window on a first request; a code review's stage part alone has one, every other part null.
+ */
+/** Issue #268: whether a part's request is its full one or its shorter one (`ReviewPartPrompt.shortened`). */
+type RequestDetail = "full" | "shortened";
+export type ReviewPartPrompt = Readonly<{ part: prompts.ReviewPart; prompt: (root: RunRoot, round: number, thread: ReviewThread) => string; shortened: ((root: RunRoot, round: number, thread: ReviewThread) => string) | null }>;
 const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], number>> = { minor: 0, major: 1, blocking: 2 };
 /**
  * Issue #252: the parts' reviews of one cycle merged, in part order. An id already in the log as the cycle began is kept
@@ -604,12 +611,12 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     // turn's input passes reviewTurnInputLimit, after which the next round starts a new thread.
     // Issue #252: the parts of each cycle, resolved once, since the plan does not change during a code review; each part
     // holds its own thread and the input tokens of its current round's turns (issue #165).
-    const partPrompts: readonly ReviewPartPrompt[] = subject.reviewParts === null ? [{ part: { _tag: "Whole" }, prompt: subject.reviewPrompt }] : yield* subject.reviewParts;
+    const partPrompts: readonly ReviewPartPrompt[] = subject.reviewParts === null ? [{ part: { _tag: "Whole" }, prompt: subject.reviewPrompt, shortened: null }] : yield* subject.reviewParts;
     /** One part a cycle: its raw reply in review-<n>.json and its restart line naming no part, as before issue #252. */
     const single = partPrompts.length === 1;
-    type PartThread = Readonly<{ part: prompts.ReviewPart; prompt: ReviewPartPrompt["prompt"]; key: string; session: Ref.Ref<ReviewSession>; inputs: Ref.Ref<readonly (number | null)[]> }>;
+    type PartThread = Readonly<{ part: prompts.ReviewPart; prompt: ReviewPartPrompt["prompt"]; shortened: ReviewPartPrompt["shortened"]; key: string; session: Ref.Ref<ReviewSession>; inputs: Ref.Ref<readonly (number | null)[]> }>;
     const parts: PartThread[] = [];
-    for (const p of partPrompts) parts.push({ part: p.part, prompt: p.prompt, key: prompts.reviewPartKey(p.part), session: yield* Ref.make(yield* reviewer.startPhase), inputs: yield* Ref.make<readonly (number | null)[]>([]) });
+    for (const p of partPrompts) parts.push({ part: p.part, prompt: p.prompt, shortened: p.shortened, key: prompts.reviewPartKey(p.part), session: yield* Ref.make(yield* reviewer.startPhase), inputs: yield* Ref.make<readonly (number | null)[]>([]) });
     /**
      * The document this loop last showed (issue #86). It is shown before every review, so a loop's first proposal is on
      * the page before Codex's first review and the diff shown is the one Codex reviews, and after every step that may
@@ -637,8 +644,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const reviewProjectGuarded = guardsReviewProject((yield* RunKind).mode);
     /** A round's review prompt for a part in a thread, with the previous response's unexplained change after it (issue #208). */
     /** Issue #269: and the cycle's note after it, the corrections made in place at the previous cycle's end. */
-    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null, note: string | null): string => {
-      const base = part.prompt(store.root, round, thread);
+    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null, note: string | null, detail: RequestDetail = "full"): string => {
+      const base = (detail === "shortened" && part.shortened !== null ? part.shortened : part.prompt)(store.root, round, thread);
       const withUnexplained = unexplained === null ? base : `${base}\n\n${prompts.unexplainedChangeReviewNote(unexplained)}`;
       return note === null ? withUnexplained : `${withUnexplained}\n\n${note}`;
     };
@@ -681,6 +688,12 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      * new thread's inputs are counted afresh. A transport fault on the new thread ends the attempt, so the retry's count
      * and its recovery span every replacement, and its next attempt sends the new-thread prompt on the replacement. A new
      * thread's first turn resumes nothing, so its failure is classified as any first turn's, which bounds the replacements.
+     * Issue #268: a turn refused because its thread's context window is full takes the step `contextFullStep` gives,
+     * asking nothing: on a thread that held earlier turns a new thread with the new-thread prompt; on a new thread's first
+     * request one more new thread, a stage part's shorter request (kept for the rest of this logical turn, every later
+     * replacement included), the fallback reviewer, and then a halt naming the cause. The first-turn refusals end in a
+     * halt after at most three; a refusal on a thread that held a turn needs a turn on the replacement, and so a transport
+     * fault on it in between, bounded by the logical turn's one transport retry budget.
      */
     const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null) =>
       Effect.gen(function* () {
@@ -712,7 +725,18 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           }
         });
         const current = yield* Ref.make(text);
-        const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
+        // Issue #268: the first-turn full-window refusals of this logical turn, and the request's detail, across its transport retries.
+        const firstRefusals = yield* Ref.make(0);
+        const detail = yield* Ref.make<RequestDetail>("full");
+        /** A new session for the part, its inputs counted afresh, the line said and written, and the round's new-thread prompt in the request's current detail. */
+        const replaced = (line: string) =>
+          Effect.gen(function* () {
+            yield* Ref.set(thread.session, yield* newSession);
+            yield* Ref.set(thread.inputs, []);
+            yield* sayAndWrite(line);
+            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note, yield* Ref.get(detail)));
+          });
+        const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | CodexContextFull | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
           Effect.gen(function* () {
             const session = yield* Ref.get(thread.session);
             const reply = yield* Effect.result(session.review(yield* Ref.get(current), subject.reviewSchema));
@@ -726,17 +750,33 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                 yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
                 return yield* turn;
               }
+              const shownPart = single ? null : thread.part;
+              if (failure._tag === "CodexContextFull") {
+                const heldEarlier = failure.thread !== null;
+                const refusals = yield* Ref.get(firstRefusals);
+                const step = contextFullStep({ heldEarlier, firstRefusals: refusals, shortenable: thread.shortened !== null, fallback: reviewer.fallback !== null });
+                if (!heldEarlier) yield* Ref.set(firstRefusals, refusals + 1);
+                if (step === "halt") return yield* Effect.fail(new CodexCallFailed({ message: prompts.contextFullHaltText(failure.message, refusals + 1) }));
+                const line = prompts.contextFullLine(heading, round, failure.thread, failure.message, step, shownPart);
+                if (step === "fallback") {
+                  yield* Ref.set(detail, "full");
+                  yield* sayAndWrite(line);
+                  yield* toFallback(thread, round, failure.message);
+                  yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+                  return yield* turn;
+                }
+                if (step === "shorterRequest") yield* Ref.set(detail, "shortened");
+                yield* replaced(line);
+                return yield* turn;
+              }
               if (failure._tag !== "CodexThreadNotResumable" && failure._tag !== "ReviewSessionTooLong") return yield* Effect.fail(failure);
-              yield* Ref.set(thread.session, yield* newSession);
-              yield* Ref.set(thread.inputs, []);
               // Issue #276: a Claude Code reviewer's session refused as too long after its first turn is replaced as a
               // thread that cannot be resumed is (issue #262), its line naming the cause.
-              yield* sayAndWrite(
+              yield* replaced(
                 failure._tag === "CodexThreadNotResumable"
-                  ? prompts.threadResumeFailedLine(heading, round, failure.thread, failure.message, single ? null : thread.part)
-                  : prompts.reviewSessionTooLongLine(heading, round, failure.session, failure.message, single ? null : thread.part),
+                  ? prompts.threadResumeFailedLine(heading, round, failure.thread, failure.message, shownPart)
+                  : prompts.reviewSessionTooLongLine(heading, round, failure.session, failure.message, shownPart),
               );
-              yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
               return yield* turn;
             }
             const accepted = reply.success;
