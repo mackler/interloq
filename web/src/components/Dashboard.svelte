@@ -189,8 +189,8 @@
   .claude { background: var(--m3c-secondary-container); color: var(--m3c-on-secondary-container); }
   /* Issue #40: a statement of what the program observed, not an error; it wraps on its own, whatever its ancestors set.
      Its reduced emphasis is a color role, never an opacity (issue #109; W1-R1-3).
-     Issue #256: its color is the message's text mixed toward the message's surface, since --m3c-on-surface-variant fell to
-     a contrast of 4.45 on the vibrant scheme's secondary container. */
+     Issue #256: its color is 90 % of the message's text color mixed with 10 % of the message's surface color, since
+     --m3c-on-surface-variant fell to a contrast of 4.45 on the vibrant scheme's secondary container. */
   .running { margin-top: 0.375rem; font-size: 0.75rem; line-height: 1rem; overflow-wrap: anywhere; color: color-mix(in oklab, var(--m3c-on-secondary-container) 90%, var(--m3c-secondary-container)); }
   .running p { margin: 0; }
   .running ul { margin: 0.125rem 0 0; padding-left: 1.25rem; }

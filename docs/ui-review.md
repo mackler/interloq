@@ -560,5 +560,5 @@ default) for an answer, after which the run stops waiting for it.
   on-error text of ConfirmEndDialog's confirming button on the error color, of the answer countdown's text, and of its indicator against its track and background, each at its WCAG threshold (4.5 for
   text, 3 for the indicator); no pair is held to a floor below it.
 - **The running-commands note (issue #256).** The note under the implementer's message naming the commands still running
-  changed from `on-surface-variant` to the message's text (`on-secondary-container`) mixed 90 % toward its surface, because
+  changed from `on-surface-variant` to 90 % of the message's text color (`on-secondary-container`) mixed with 10 % of its surface color (`secondary-container`), because
   its contrast fell to 4.45 under the vibrant scheme; layout test L46 now measures it in both schemes (4.98 light, 5.22 dark).
