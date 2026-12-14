@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { theRoleAndAgent } from "../src/agents.ts";
 import fc from "fast-check";
-import { threadResumeFailedLine } from "../src/prompts.ts";
+import { resumeRefusedToFallbackLine, threadResumeFailedLine } from "../src/prompts.ts";
 
 const MESSAGE = "thread/resume failed: list_turns is not supported yet (code -32601)";
 
@@ -26,4 +26,14 @@ test("property: the line contains the thread id and the message trimmed", () => 
     }),
     { numRuns: 200 },
   );
+});
+
+test("after the loop fell back, the line says the round goes to the fallback reviewer, naming no new thread (W1-R1-1)", () => {
+  const stage = { _tag: "Stage", number: 1, title: "t", steps: [{ id: "S1", label: "l", text: "x", record: null }] } as const;
+  const line = resumeRefusedToFallbackLine("Code review", 3, "thread-b", `  ${MESSAGE}\n`, stage);
+  assert.ok(line.startsWith("Code review (stage 1): "), line);
+  assert.ok(line.includes("thread-b") && line.includes(`(${MESSAGE})`) && line.includes("round 3 goes to the fallback reviewer"), line);
+  assert.ok(!line.includes("starts a new thread"), line);
+  assert.ok(!line.replaceAll(theRoleAndAgent("codex"), "").includes("Codex"), line);
+  assert.ok(resumeRefusedToFallbackLine("Plan review", 1, "t", MESSAGE).startsWith("Plan review: "));
 });

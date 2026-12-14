@@ -9,7 +9,7 @@ import { Effect } from "effect";
 import { recordPath, type RunRoot } from "../src/artifacts.ts";
 import type { ContextFullStep } from "../src/contextFull.ts";
 import { program } from "../src/program.ts";
-import { contextFullHaltText, contextFullLine, newThreadSentence, reviewPartLine, sessionTooLongText, type ReviewPart } from "../src/prompts.ts";
+import { contextFullHaltText, contextFullLine, newThreadSentence, resumeRefusedToFallbackLine, reviewPartLine, sessionTooLongText, STAGE_STEPS_BY_REFERENCE_SENTENCE, threadResumeFailedLine, type ReviewPart } from "../src/prompts.ts";
 import { subjectHeading } from "../src/render.ts";
 import type { StoreShape } from "../src/services.ts";
 import { fakeTrackerOf, finished, issue, respond, scriptedItem, scriptedStart, tempRepo, testWiring, type ReviewStep } from "./helpers.ts";
@@ -164,4 +164,74 @@ test("(i) the shorter request is kept across a transport fault and the replaceme
   const last = probe.reviewer.partPrompts.at(-1)!;
   assert.ok(last.includes(recordPath(captured.root!, { kind: "planFile" })) && !last.includes(STEP_TEXT), last.slice(0, 600));
   assert.deepEqual(probe.ui.asked, []);
+});
+
+// W1-R1-1, W1-R1-3-1: once another part moved the loop to the fallback reviewer, no request of a part goes to Codex, and
+// the fallback is given the full request, the line naming the fallback.
+const USAGE_LIMIT = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again later.";
+const declined: ReviewStep = { issues: [], failure: USAGE_LIMIT };
+const RESUME_REFUSED = "Codex Exec exited with code 1: Reading prompt from stdin...\nError: thread/resume: thread/resume failed: list_turns is not supported yet (code -32601)";
+/** A gate that opens once the first fallback turn begins, the whole part having fallen back. */
+const fellBackGate = () => {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { gate: () => opened, onStart: () => open() };
+};
+
+test("(j) a stage part refused after the whole part fell back goes to the fallback with its full request", async () => {
+  const held = fellBackGate();
+  // The whole part is declined only once the stage part's first request was refused, so the switch comes mid-escalation.
+  const stageRefused = fellBackGate();
+  const { wiring, probe } = testWiring(
+    tempRepo(),
+    codeReview({ stage: [{ ...full, onCall: stageRefused.onStart }, { ...full, gate: held.gate }], whole: [{ ...declined, gate: stageRefused.gate }], fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }] }),
+  );
+  const code = await runProgram(wiring, probe.project);
+  assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
+  assert.deepEqual(probe.ui.asked, []);
+  assert.deepEqual(stepsSaid(probe.ui.said), ["anotherThread", "fallback"]);
+  assert.equal(probe.reviewer.partPrompts.length, 2, "no further Codex request of the stage part");
+  const stagePrompts = probe.reviewer.fallbackPrompts.filter((p) => p.startsWith(reviewPartLine(STAGE)));
+  assert.equal(stagePrompts.length, 1);
+  assert.ok(stagePrompts[0]!.includes(STEP_TEXT) && !stagePrompts[0]!.includes(STAGE_STEPS_BY_REFERENCE_SENTENCE), stagePrompts[0]!.slice(0, 600));
+  assert.equal(probe.ui.said.filter((l) => l.includes(`declined (${USAGE_LIMIT})`)).length, 1, "the switch said once");
+});
+
+test("(k) a stage part's refused resume after the whole part fell back goes to the fallback, its line naming the fallback", async () => {
+  const held = fellBackGate();
+  const { wiring, probe } = testWiring(tempRepo(), codeReview({
+    stage: [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: RESUME_REFUSED, gate: held.gate }],
+    whole: [{ issues: [] }, declined],
+    fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
+    secondCycle: true,
+  }));
+  const code = await runProgram(wiring, probe.project);
+  assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
+  assert.deepEqual(probe.ui.asked, []);
+  const line = probe.ui.said.find((l) => l.includes("could not resume thread"));
+  assert.ok(line !== undefined, probe.ui.said.join("\n"));
+  const thread = /thread (scripted-thread-\d+)/.exec(line!)![1]!;
+  assert.equal(line, resumeRefusedToFallbackLine(WORK, 2, thread, RESUME_REFUSED, STAGE));
+  assert.ok(!probe.ui.said.includes(threadResumeFailedLine(WORK, 2, thread, RESUME_REFUSED, STAGE)));
+  assert.ok(conversation(probe.dir).includes(line!));
+  const stagePrompts = probe.reviewer.fallbackPrompts.filter((p) => p.startsWith(reviewPartLine(STAGE)));
+  assert.equal(stagePrompts.length, 1);
+  assert.ok(stagePrompts[0]!.includes(STEP_TEXT), stagePrompts[0]!.slice(0, 600));
+});
+
+test("(l) a stage part's transport retry after the whole part fell back goes to the fallback with the full request", async () => {
+  const held = fellBackGate();
+  const { wiring, probe } = testWiring(tempRepo(), codeReview({
+    stage: [{ issues: [], fault: "connection reset", gate: held.gate }, { issues: [] }],
+    whole: [declined],
+    fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
+  }));
+  const code = await runProgram(wiring, probe.project);
+  assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
+  assert.equal(probe.reviewer.partPrompts.length, 1, "the retry is not sent to Codex");
+  const stagePrompts = probe.reviewer.fallbackPrompts.filter((p) => p.startsWith(reviewPartLine(STAGE)));
+  assert.equal(stagePrompts.length, 1);
+  assert.ok(stagePrompts[0]!.includes(STEP_TEXT), stagePrompts[0]!.slice(0, 600));
 });

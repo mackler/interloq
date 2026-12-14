@@ -693,7 +693,10 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      * request one more new thread, a stage part's shorter request (kept for the rest of this logical turn, every later
      * replacement included), the fallback reviewer, and then a halt naming the cause. The first-turn refusals end in a
      * halt after at most three; a refusal on a thread that held a turn needs a turn on the replacement, and so a transport
-     * fault on it in between, bounded by the logical turn's one transport retry budget.
+     * fault on it in between, bounded by the logical turn's one transport retry budget. Once the loop fell back to the
+     * fallback reviewer, through this part or another, no request of the part goes to Codex: a Codex refusal received
+     * after the switch is not escalated, and the part's next attempt moves to the fallback; the fallback is never given a
+     * shortened request (W1-R1-1, W1-R1-3-1).
      */
     const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null) =>
       Effect.gen(function* () {
@@ -728,16 +731,38 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         // Issue #268: the first-turn full-window refusals of this logical turn, and the request's detail, across its transport retries.
         const firstRefusals = yield* Ref.make(0);
         const detail = yield* Ref.make<RequestDetail>("full");
-        /** A new session for the part, its inputs counted afresh, the line said and written, and the round's new-thread prompt in the request's current detail. */
+        /**
+         * A new session for the part, its inputs counted afresh, the line said and written, and the round's new-thread
+         * prompt in the request's current detail; a shortened request goes only to Codex, so a session of another agent
+         * (the fallback, or a Claude Code reviewer's) is given the full request.
+         */
         const replaced = (line: string) =>
           Effect.gen(function* () {
-            yield* Ref.set(thread.session, yield* newSession);
+            const session = yield* newSession;
+            if (session.agent !== "codex") yield* Ref.set(detail, "full");
+            yield* Ref.set(thread.session, session);
             yield* Ref.set(thread.inputs, []);
             yield* sayAndWrite(line);
             yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note, yield* Ref.get(detail)));
           });
+        /** The part moved to the fallback reviewer with the round's full new-thread prompt (issue #276; W1-R1-1). */
+        const movedToFallback = (declined: string | null) =>
+          Effect.gen(function* () {
+            yield* Ref.set(detail, "full");
+            yield* toFallback(thread, round, declined);
+            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+          });
+        /** Whether an attempt of this logical turn was made. */
+        const attempted = yield* Ref.make(false);
+        /** Whether the loop fell back to the fallback reviewer, through this part or another. */
+        const fallenBack = Ref.get(fellBack).pipe(Effect.map((fell) => fell && reviewer.fallback !== null));
         const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | CodexContextFull | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
           Effect.gen(function* () {
+            // W1-R1-1: once the loop fell back, a part still on Codex moves to the fallback before a repeated attempt of
+            // this logical turn is sent (another part's switch during this part's escalation or before its transport
+            // retry); the call's first attempt stays where the caller put it, so a repair turn stays on the session whose
+            // reply it repairs (issue #276).
+            if ((yield* Ref.getAndSet(attempted, true)) && (yield* fallenBack) && (yield* Ref.get(thread.session)).agent === "codex") yield* movedToFallback(null);
             const session = yield* Ref.get(thread.session);
             const reply = yield* Effect.result(session.review(yield* Ref.get(current), subject.reviewSchema));
             yield* check;
@@ -746,11 +771,21 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               // Issue #276 (requirements Q1): Codex declined for a limit and a fallback reviewer is configured: the turn
               // is made again at once on a fallback session, with the round's new-thread prompt, inside this attempt.
               if (failure._tag === "UsageLimited" && session.agent === "codex" && reviewer.fallback !== null) {
-                yield* toFallback(thread, round, failure.message);
-                yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+                yield* movedToFallback(failure.message);
                 return yield* turn;
               }
               const shownPart = single ? null : thread.part;
+              // W1-R1-1, W1-R1-3-1: a Codex refusal after the loop fell back is not escalated on Codex: the line names the
+              // fallback, and the turn repeats, where the part moves to the fallback with the full request.
+              if (session.agent === "codex" && (yield* fallenBack) && (failure._tag === "CodexContextFull" || failure._tag === "CodexThreadNotResumable")) {
+                yield* Ref.set(detail, "full");
+                yield* sayAndWrite(
+                  failure._tag === "CodexContextFull"
+                    ? prompts.contextFullLine(heading, round, failure.thread, failure.message, "fallback", shownPart)
+                    : prompts.resumeRefusedToFallbackLine(heading, round, failure.thread, failure.message, shownPart),
+                );
+                return yield* turn;
+              }
               if (failure._tag === "CodexContextFull") {
                 const heldEarlier = failure.thread !== null;
                 const refusals = yield* Ref.get(firstRefusals);
@@ -759,10 +794,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                 if (step === "halt") return yield* Effect.fail(new CodexCallFailed({ message: prompts.contextFullHaltText(failure.message, refusals + 1) }));
                 const line = prompts.contextFullLine(heading, round, failure.thread, failure.message, step, shownPart);
                 if (step === "fallback") {
-                  yield* Ref.set(detail, "full");
                   yield* sayAndWrite(line);
-                  yield* toFallback(thread, round, failure.message);
-                  yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+                  yield* movedToFallback(failure.message);
                   return yield* turn;
                 }
                 if (step === "shorterRequest") yield* Ref.set(detail, "shortened");

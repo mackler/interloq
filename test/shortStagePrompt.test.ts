@@ -2,7 +2,7 @@
 // in plan.json and the run's records, instead of embedding their texts and test-first records.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import fc from "fast-check";
 import * as prompts from "../src/prompts.ts";
 import type { ReviewPart, StageStep } from "../src/prompts.ts";
@@ -75,4 +75,19 @@ test("workSubject gives each stage part a shorter request and the whole part non
   const subject = workSubject("t", 1, false, workExecution, S.NO_STEP_CHECKS, null);
   const parts = await Effect.runPromise((subject.reviewParts ?? Effect.succeed([])).pipe(Effect.provide(Layer.succeed(Store, store))) as unknown as Effect.Effect<readonly { part: ReviewPart; shortened: unknown }[]>);
   assert.deepEqual(parts.map((p) => [p.part._tag, p.shortened !== null]), [["Whole", false], ["Stage", true], ["Stage", true]]);
+});
+
+test("the by-reference request names the test-first field as execution-<k>/result.json stores it (W1-R1-2-1)", () => {
+  const entry: S.ExecOutcome["testFirst"][number] = { step: "S1", tests: [{ test: "t1", observed: "failed" }], refactor: "none" };
+  const outcome: S.ExecOutcome = { status: "finished", summary: "", question: "", remainingWork: "", userInput: null, checks: [], testFirst: [entry] };
+  const encoded = Schema.encodeSync(S.ExecOutcome)(outcome) as unknown as Record<string, unknown>;
+  const key = Object.keys(encoded).find((k) => Array.isArray(encoded[k]) && (encoded[k] as unknown[]).some((e) => (e as { step?: unknown }).step === "S1"));
+  assert.ok(key !== undefined);
+  const first: StageStep = { id: "S1", label: "label one", text: "TEXT ONE", record: { phase: 1, testFirst: [entry] } };
+  const second: StageStep = { id: "S2", label: "label two", text: "TEXT TWO", record: { phase: 3, testFirst: [] } };
+  const short = prompt(stageOf([first, second, unrecorded]), "byReference");
+  for (const st of [first, second]) {
+    assert.ok(short.includes(`in ${key} of ${recordPath(TEST_ROOT, { kind: "execution", phase: st.record?.phase ?? 0 })}`), st.id);
+  }
+  assert.ok(short.includes("No execution phase reported a test-first record for step S4."));
 });

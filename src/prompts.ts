@@ -164,6 +164,12 @@ export const threadRestartLine = (heading: string, round: number, inputTokens: n
 export const threadResumeFailedLine = (heading: string, round: number, thread: string, message: string, part: ReviewPart | null = null): string =>
   `${heading}${partSuffix(part)}: ${theRoleAndAgent("codex")} could not resume thread ${thread} (${message.trim()}); round ${round} starts a new thread of ${theRoleAndAgent("codex")}, which reads the issue log instead of the earlier conversation.`;
 /**
+ * Issue #268 (W1-R1-1, W1-R1-3-1): the line said and written when a part's thread cannot be resumed after its loop fell
+ * back to the fallback reviewer: the round goes to the fallback, not to a new Codex thread.
+ */
+export const resumeRefusedToFallbackLine = (heading: string, round: number, thread: string, message: string, part: ReviewPart | null = null): string =>
+  `${heading}${partSuffix(part)}: ${theRoleAndAgent("codex")} could not resume thread ${thread} (${message.trim()}); round ${round} goes to the fallback reviewer.`;
+/**
  * Issue #268: the line said and written when a Codex turn is refused because its thread's context window is full, naming
  * the escalation's step the round takes (`contextFullStep` of src/contextFull.ts); `thread` null for a new thread's
  * first request.
@@ -2317,7 +2323,7 @@ const stepByReference = (root: RunRoot, step: StageStep): string =>
   `Step ${step.id} (${step.label}): read its text in ${recordPath(root, { kind: "planFile" })} under that id. ${
     step.record === null
       ? `No execution phase reported a test-first record for step ${step.id}.`
-      : `Its test-first record is the entry for step ${step.id} in test_first of ${recordPath(root, { kind: "execution", phase: step.record.phase })}.`
+      : `Its test-first record is the entry for step ${step.id} in testFirst of ${recordPath(root, { kind: "execution", phase: step.record.phase })}.`
   }`;
 /** `part` and `since` (issue #252): the part of the cycle this request reviews, and the earlier code review whose change since is given; `detail` (issue #268) how a stage part gives its steps, ignored for the whole part. */
 export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, thread: ReviewThread, part: ReviewPart, since: SinceReview, detail: StageDetail = "embedded"): string {
