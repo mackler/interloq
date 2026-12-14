@@ -37,6 +37,28 @@ const expandSection = async (page: Page, heading: string) => {
   return body;
 };
 const confirmEnd = (page: Page) => page.locator("dialog[open] button[name=confirm-end]").click();
+
+/** Each CSS variable resolved to its sRGB channels, painted on a 1 × 1 canvas and read back, so a color written in
+ * any CSS syntax (`light-dark()`, `color-mix()`, OKLCH) is measured as the browser draws it (L49, L52). */
+const resolveColors = (page: Page, variables: readonly string[]): Promise<Record<string, number[]>> =>
+  page.evaluate((names) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
+    const probe = document.createElement("span");
+    document.body.appendChild(probe);
+    const out: Record<string, number[]> = {};
+    for (const name of names) {
+      probe.style.backgroundColor = `var(${name})`;
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(probe).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      out[name] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    }
+    probe.remove();
+    return out;
+  }, [...variables]);
 const box = async (locator: Locator) => {
   const b = await locator.boundingBox();
   if (b === null) throw new Error("the element is not visible");
@@ -675,30 +697,14 @@ test.describe("the tests of the tabs server, in order", () => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(URL);
       await expect(tabOf(page, "refinement")).toBeVisible();
-      const colors = await page.evaluate((kinds) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 1;
-        canvas.height = 1;
-        const context = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
-        const probe = document.createElement("span");
-        document.body.appendChild(probe);
-        const resolve = (variable: string): number[] => {
-          probe.style.backgroundColor = `var(${variable})`;
-          const color = getComputedStyle(probe).backgroundColor;
-          context.clearRect(0, 0, 1, 1);
-          context.fillStyle = color;
-          context.fillRect(0, 0, 1, 1);
-          return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
-        };
-        const out = {
-          bands: kinds.map((kind) => ({ kind, band: resolve(`--band-${kind}`), label: resolve(`--on-band-${kind}`) })),
-          panel: resolve("--m3c-surface-container-lowest"),
-          claude: resolve("--m3c-secondary-container"),
-          codex: resolve("--m3c-tertiary-container"),
-        };
-        probe.remove();
-        return out;
-      }, [...PHASE_KINDS]);
+      const kinds = [...PHASE_KINDS];
+      const resolved = await resolveColors(page, [...kinds.flatMap((kind) => [`--band-${kind}`, `--on-band-${kind}`]), "--m3c-surface-container-lowest", "--m3c-secondary-container", "--m3c-tertiary-container"]);
+      const colors = {
+        bands: kinds.map((kind) => ({ kind, band: resolved[`--band-${kind}`], label: resolved[`--on-band-${kind}`] })),
+        panel: resolved["--m3c-surface-container-lowest"],
+        claude: resolved["--m3c-secondary-container"],
+        codex: resolved["--m3c-tertiary-container"],
+      };
       const problems: string[] = [];
       const distances: number[] = [];
       for (const [i, a] of colors.bands.entries()) {
@@ -719,6 +725,35 @@ test.describe("the tests of the tabs server, in order", () => {
         if (contrast < 4.5) problems.push(`the ${a.kind} band's label has a contrast of ${contrast.toFixed(2)}`);
       }
       console.log(`(L49) ${scheme}: smallest band distance ${Math.min(...distances).toFixed(3)}, smallest label contrast ${Math.min(...colors.bands.map((b) => contrastRatio(b.label, b.band))).toFixed(2)}, smallest distance from the panel and bubbles ${Math.min(...colors.bands.flatMap((b) => [colors.panel, colors.claude, colors.codex].map((o) => okDistance(b.band, o)))).toFixed(3)}, smallest ΔE between bands ${Math.min(...colors.bands.flatMap((a, i) => colors.bands.slice(i + 1).map((b) => labDistance(a.band, b.band)))).toFixed(1)}, smallest ΔE from the panel and bubbles ${Math.min(...colors.bands.flatMap((b) => [colors.panel, colors.claude, colors.codex].map((o) => labDistance(b.band, o)))).toFixed(1)}`);
+      expect(problems, `in the ${scheme} scheme`).toEqual([]);
+    });
+  }
+
+  // Issue #256: the error color that marks halts and opposing arguments, and the answer countdown, keep their contrast
+  // in the light scheme and in the dark one. Both are M3 roles used directly, so no mix of web/src/theme.css adjusts
+  // them; the thresholds are WCAG's: 4.5 for text, 3 for the countdown's indicator (1.4.11).
+  for (const scheme of ["light", "dark"] as const) {
+    test(`(L52) the error color and the countdown keep their contrast in the ${scheme} scheme`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(URL);
+      await expect(tabOf(page, "refinement")).toBeVisible();
+      const pairs: readonly (readonly [string, string, number])[] = [
+        ...["--m3c-surface", "--m3c-surface-container-low", "--m3c-surface-container", "--m3c-surface-container-high"].map((bg) => ["--m3c-error", bg, 4.5] as const),
+        ["--m3c-on-error-container", "--m3c-error-container", 4.5],
+        ["--m3c-on-surface-variant", "--m3c-surface", 4.5],
+        ["--m3c-on-surface-variant", "--m3c-surface-container-low", 4.5],
+        ...["--m3c-secondary-container", "--m3c-surface", "--m3c-surface-container-low"].map((bg) => ["--m3c-primary", bg, 3] as const),
+      ];
+      const colors = await resolveColors(page, [...new Set(pairs.flatMap(([fg, bg]) => [fg, bg]))]);
+      const problems: string[] = [];
+      const measured: string[] = [];
+      for (const [fg, bg, threshold] of pairs) {
+        const ratio = contrastRatio(colors[fg], colors[bg]);
+        measured.push(`${fg} on ${bg} ${ratio.toFixed(2)}`);
+        if (ratio < threshold) problems.push(`${fg} on ${bg} has a contrast of ${ratio.toFixed(2)}, below ${threshold}`);
+      }
+      console.log(`(L52) ${scheme}: ${measured.join(", ")}`);
       expect(problems, `in the ${scheme} scheme`).toEqual([]);
     });
   }

@@ -3402,6 +3402,13 @@ describe("the shared rule for code in rendered Markdown", () => {
     const at = css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").find((block) => block.split("{")[0].split(",").map((s) => s.trim()).includes(selector));
     return at === undefined ? "" : at.split("{")[1];
   };
+  test("theme.css imports m3-svelte's vibrant 2025 scheme and no other scheme", async () => {
+    // Issue #256. Read from disk: Vitest's CSS handling gives a `?raw` stylesheet as empty text.
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("web/src/theme.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const schemes = [...css.matchAll(/@import "m3-svelte\/etc\/livetheme\/([^"]+)\.css"/g)].map((m) => m[1]);
+    expect(schemes).toEqual(["vibrant2025"]);
+  });
   test("theme.css keeps the whitespace of inline code and of code blocks, a tab wider than a space", async () => {
     // Read from disk: Vitest's CSS handling gives a `?raw` stylesheet as empty text.
     const { readFileSync } = await import("node:fs");

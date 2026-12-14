@@ -21,7 +21,7 @@ as CLAUDE.md's section "User interface" requires. "Changed" names what this revi
 ## Material Design 3
 
 - **Components** (m3-svelte 7.2.1): `Button` (filled for the primary action, tonal for other choices, outlined for Stop, Quit and Browse, text for Cancel), `Card` (outlined, one per option an agent proposes; issue #12), `TextFieldOutlined`, `TextFieldOutlinedMultiline`, `Dialog` (the directory browser), `Chip` (assist, elevated: "new messages"), `ConnectedButtons` (issue #142: the Refinement tab's choice of how the agreed questions' terms are explained, one choice among three, each a tonal `Button` with `label` around a radio input, which m3-svelte shows as a toggle). Written by hand after the M3 guidelines, because m3-svelte has no such component: the rich tooltip of a plan step (issue #6), the indeterminate circular progress indicator (`CircularIndeterminate.svelte`, issue #50), and the disclosures of the progress rail (issue #63; since issue #110 each row's mark is its control). The indeterminate linear progress indicator written by hand for issue #42 was removed by issue #63.
-- **Colour roles** from the tonal-spot 2025 scheme of m3-svelte's live theme (`--m3v-source`), light and dark through `color-scheme` / `light-dark()`: surface and surface containers for the panels, secondary container for the active phase, primary container for the user's messages, tertiary and secondary containers for Codex and Claude Code, error container for the reconnecting chip and the notices.
+- **Colour roles** from the vibrant 2025 scheme of m3-svelte's live theme (since issue #256, 14 Dec 2026; the tonal-spot 2025 scheme before it) (`--m3v-source`), light and dark through `color-scheme` / `light-dark()`: surface and surface containers for the panels, secondary container for the active phase, primary container for the user's messages, tertiary and secondary containers for Codex and Claude Code, error container for the reconnecting chip and the notices.
 - **Typography**: the M3 type scale classes (`m3-font-title-large` for the app bar, `title-small` for panel headings, `body-*` for messages, `label-*` for authors and the chip).
 - **Elevation**: the app bar at level 2; the dialog at m3-svelte's dialog elevation; the "new messages" chip elevated.
 - **States**: disabled, hover, focus and pressed states come from m3-svelte's buttons; the hand-styled directory rows and answer fields have hover and focus-visible states in the scheme's colours.
@@ -552,4 +552,10 @@ default) for an answer, after which the run stops waiting for it.
 - **Material Design 3, one deviation.** M3's container roles are meant to sit behind content at full strength; six kinds
   of phase, two bubble colors and the panel left too few of them distinct in a tonal-spot scheme, so most bands are a
   role mixed with the panel's surface rather than a container role as it stands. The mix asserts nothing a container
-  color does not.
+  color does not. Under the vibrant scheme (issue #256, 14 Dec 2026) the mixes were checked again by L49: the questions
+  band moved to 80 % of the surface, the work band to 52 % mixed with tertiary, and the update and execution bands'
+  labels to the on-role each needs on its band.
+- **The error color and the countdown (issue #256).** Layout test L52 guards, in both schemes, the contrast of the error
+  color that marks halts and opposing arguments on the surface and its containers, of the error-container pair, of the
+  answer countdown's text, and of its indicator against its track and background, each at its WCAG threshold (4.5 for
+  text, 3 for the indicator); no pair is held to a floor below it.

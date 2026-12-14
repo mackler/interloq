@@ -1,8 +1,9 @@
 @import "m3-svelte/etc/styles.css";
 @import "m3-svelte/etc/recommended-styles.css";
-@import "m3-svelte/etc/livetheme/tonalspot2025.css";
+@import "m3-svelte/etc/livetheme/vibrant2025.css";
 
 /* The source colour of the M3 scheme; light and dark follow the system (prefers-color-scheme through color-scheme). */
+/* Issue #256 (14 Dec 2026): the scheme is m3-svelte's vibrant 2025 scheme, the tonal-spot 2025 scheme before it. */
 /* The density scale of m3-svelte's components: the default density, sizes as specified by M3. */
 @function --m3-density(--size) {
   result: var(--size);
@@ -22,17 +23,19 @@
      --on-band-<kind>, per kind of phase (PHASE_KINDS of src/uiEvents.ts), read by ChatPanel.svelte (issue #23). Each
      band differs from every other kind's, from the panel behind it and from Claude's and Codex's bubbles on it, in the
      light scheme and the dark one, and its label keeps a contrast of 4.5 on it: layout test L49 measures all of it.
-     The bands are M3 roles mixed in OKLab; the error roles are left out, since the page keeps them for halts. */
+     The bands are M3 roles mixed in OKLab; the error roles are left out, since the page keeps them for halts. Issue
+     #256: measured again under the vibrant scheme, the questions band moved to 80 %, the work band to 52 % of tertiary,
+     and the update and execution bands' labels to the role each needs on its band. */
   --band-update: var(--m3c-primary-container);
-  --band-questions: color-mix(in oklab, var(--m3c-surface-container-lowest) 76%, var(--m3c-secondary));
+  --band-questions: color-mix(in oklab, var(--m3c-surface-container-lowest) 80%, var(--m3c-secondary));
   --band-planning: color-mix(in oklab, var(--m3c-surface-container-lowest) 64%, var(--m3c-secondary));
   --band-execution: color-mix(in oklab, var(--m3c-surface-container-lowest) 20%, var(--m3c-tertiary-container-subtle));
-  --band-work: color-mix(in oklab, var(--m3c-surface-container-lowest) 56%, var(--m3c-primary-container-subtle));
+  --band-work: color-mix(in oklab, var(--m3c-surface-container-lowest) 52%, var(--m3c-tertiary));
   --band-suite: color-mix(in oklab, var(--m3c-surface-container-lowest) 52%, var(--m3c-secondary));
-  --on-band-update: var(--m3c-on-surface);
+  --on-band-update: var(--m3c-on-primary-container);
   --on-band-questions: var(--m3c-on-surface);
   --on-band-planning: var(--m3c-on-surface);
-  --on-band-execution: var(--m3c-on-primary-container);
+  --on-band-execution: var(--m3c-on-surface);
   --on-band-work: var(--m3c-on-surface);
   --on-band-suite: var(--m3c-on-surface);
 }
