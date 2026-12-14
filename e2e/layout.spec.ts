@@ -2260,7 +2260,7 @@ test.describe("the tests of the narrationNote server, in order", () => {
         expect(over, `the dashboard's section not overflowing at ${size}`).toBeLessThanOrEqual(1);
       }
       // W1-R1-3: the note is of reduced emphasis through a color role, never an opacity (issue #109), and stays legible.
-      const colors = await note.evaluate((el) => {
+      const measure = () => note.evaluate((el) => {
         const message = el.closest("[data-claude]") as HTMLElement;
         const canvas = document.createElement("canvas");
         canvas.width = 1;
@@ -2280,9 +2280,16 @@ test.describe("the tests of the narrationNote server, in order", () => {
           opacities: [el, lead, ...Array.from(el.querySelectorAll("li"))].map((node) => getComputedStyle(node).opacity),
         };
       });
-      expect(colors.note, `the note's color differs from the message's at ${size}`).not.toEqual(colors.body);
-      expect(colors.opacities.every((opacity) => opacity === "1"), `no opacity on the note at ${size}`).toBe(true);
-      expect(contrastRatio(colors.note, colors.surface), `the note's contrast on the message's surface at ${size}`).toBeGreaterThanOrEqual(4.5);
+      // Issue #256: the note keeps its contrast in the light and the dark scheme.
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const colors = await measure();
+        const ratio = contrastRatio(colors.note, colors.surface);
+        console.log(`(L46) ${size}: ${scheme} note contrast ${ratio.toFixed(3)}`);
+        expect(colors.note, `the note's color differs from the message's at ${size} in the ${scheme} scheme`).not.toEqual(colors.body);
+        expect(colors.opacities.every((opacity) => opacity === "1"), `no opacity on the note at ${size} in the ${scheme} scheme`).toBe(true);
+        expect(ratio, `the note's contrast on the message's surface at ${size} in the ${scheme} scheme`).toBeGreaterThanOrEqual(4.5);
+      }
     });
   }
 });
