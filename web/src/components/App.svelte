@@ -50,7 +50,9 @@
   import { type Closer, currentPermission, playChime, requestDesktopPermission, schemeColors, setFavicon, showDesktop } from "../alerts.ts";
   import { faviconHref } from "../favicon.ts";
   import { combinedMark, type Decision, decide, defaultPreferences, initialNotifyState, type Mark, markOf, marksByMode, type NotifyState, type Observation, type Permission, type Preferences, unseenEnds } from "../notify.ts";
-  import { readColumnWidths, readPanelLines, readPreferences, writeColumnWidths, writePanelLines, writePreferences } from "../storage.ts";
+  import { readColumnWidths, readDisplay, readPanelLines, readPreferences, writeColumnWidths, writeDisplay, writePanelLines, writePreferences } from "../storage.ts";
+  import { DEFAULT_DISPLAY, type Display } from "../../../src/colorScheme.ts";
+  import { applyDisplay } from "../display.ts";
   import { DEFAULT_PANEL_LINES, type PanelLines, panelLinesOf, rootPxOf } from "../panelHeight.ts";
   import { columnsPxOf, type ColumnWidths, DEFAULT_COLUMN_WIDTHS, gridColumns, leftBounds, leftPercentOf, railBounds, railRemOf, shown as shownWidth } from "../columnWidths.ts";
   import ColumnSeparator from "./ColumnSeparator.svelte";
@@ -425,6 +427,15 @@
     preferences = next;
     writePreferences(next);
   };
+  // Issue #290: the scheme and mode chosen in the settings menu, applied to the root at once, remembered per browser and
+  // never sent to the server; the icon is drawn again in the colors now in force.
+  let display = $state<Display>(((r) => (r.ok ? r.value : DEFAULT_DISPLAY))(readDisplay()));
+  const chooseDisplay = (next: Display) => {
+    display = next;
+    writeDisplay(next);
+    applyDisplay(document.documentElement, next);
+    setFavicon(faviconHref(shownMark, schemeColors()));
+  };
   const requestPermission = () => {
     void requestDesktopPermission().then((answer) => (permission = answer));
   };
@@ -493,7 +504,7 @@
 
 <svelte:window bind:innerWidth={width} />
 <div class="app">
-  <TopBar {run} location={view.location} incarnation={view.incarnation} connection={view.connection} onStop={(incarnation, id) => send({ type: "stop", incarnation, run: id })} {preferences} {permission} onPreferences={choose} onRequestPermission={requestPermission} />
+  <TopBar {run} location={view.location} incarnation={view.incarnation} connection={view.connection} onStop={(incarnation, id) => send({ type: "stop", incarnation, run: id })} {preferences} {permission} onPreferences={choose} onRequestPermission={requestPermission} {display} onDisplay={chooseDisplay} />
   <!-- A failed page says so for as long as it lasts, apart from the notices (issue #13: a connection notice until the next hello, a message until dismissed), and keeps
        the answers it could not send until each is dismissed [visibility of system status; help users recognise,
        diagnose and recover from errors; user control and freedom: nothing typed is lost]. -->

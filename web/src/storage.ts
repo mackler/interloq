@@ -6,6 +6,7 @@ import { defaultPreferences, type Preferences, type Toggle } from "./notify.ts";
 import { DEFAULT_PANEL_LINES, type PanelLines, panelLinesOf } from "./panelHeight.ts";
 import { Result } from "effect";
 import { type ColumnWidths, DEFAULT_COLUMN_WIDTHS, leftPercentOf, railRemOf } from "./columnWidths.ts";
+import { DEFAULT_DISPLAY, type Display, isColorMode, isColorScheme } from "../../src/colorScheme.ts";
 
 /** The part of the browser's Storage this module uses. */
 export type StorageLike = { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void };
@@ -88,5 +89,32 @@ const decodeColumnWidths = (text: string | null): ColumnWidths => {
     };
   } catch {
     return DEFAULT_COLUMN_WIDTHS;
+  }
+};
+
+// Issue #290: the page's scheme and mode, per browser, beside the alert preferences, and never sent to the server.
+const DISPLAY_KEY = "interloq.display";
+/** The remembered scheme and mode; each field its default where it is missing or unreadable. */
+export const readDisplay = (acquire: AcquireStorage = browserStorage): Stored<Display> => guarded(acquire, (s) => decodeDisplay(s.getItem(DISPLAY_KEY)));
+/** Remembers the scheme and mode; `{ ok: false }` when they could not be remembered. */
+export const writeDisplay = (display: Display, acquire: AcquireStorage = browserStorage): Stored<void> => guarded(acquire, (s) => s.setItem(DISPLAY_KEY, JSON.stringify({ scheme: display.scheme, mode: display.mode })));
+
+/** Total: nothing stored, unparsable text and a non-object give the defaults; each field decodes on its own. */
+const decodeDisplay = (text: string | null): Display => {
+  const { scheme, mode } = storedObject(text);
+  return {
+    scheme: isColorScheme(scheme) ? scheme : DEFAULT_DISPLAY.scheme,
+    mode: isColorMode(mode) ? mode : DEFAULT_DISPLAY.mode,
+  };
+};
+
+/** The stored text as an object's fields, none where it is absent, unparsable or not an object. */
+const storedObject = (text: string | null): Readonly<Record<string, unknown>> => {
+  if (text === null) return {};
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
   }
 };

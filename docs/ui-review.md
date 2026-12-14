@@ -562,3 +562,20 @@ default) for an answer, after which the run stops waiting for it.
 - **The running-commands note (issue #256).** The note under the implementer's message naming the commands still running
   changed from `on-surface-variant` to 90 % of the message's text color (`on-secondary-container`) mixed with 10 % of its surface color (`secondary-container`), because
   its contrast fell to 4.45 under the vibrant scheme; layout test L46 now measures it in both schemes (4.98 light, 5.22 dark).
+
+## The settings menu (issue #290, 14 Dec 2026)
+
+The top app bar's settings button opens the page's display and alert settings: the color scheme, light or dark, the
+two alert switches of issue #16 and, during a run, Stop task. Two deviations from M3, each asserting nothing an M3 menu
+does not:
+
+- The popup uses M3's menu container (m3-svelte's `Menu`: the surface container, elevation 2, the menu shape) but the
+  ARIA disclosure pattern, a button with `aria-expanded` controlling a group, not `role="menu"`. An ARIA menu admits
+  only menu items, so the switches and the radio groups would lose their roles; as a disclosure each keeps its own role
+  and keyboard behavior. It asserts only that the panel is open or closed.
+- The 48 px standard icon button is written by hand, with its state layer, and its gear is an inline SVG of Material
+  Symbols' `settings` glyph, since no icon package is a dependency. It asserts only that it opens the settings.
+
+The schemes are offered as m3-svelte defines them (the developer's decision Q1), so the phase bands' distinctness
+(L49) is measured under the default scheme alone; the error and countdown pairs (L52) hold their thresholds under all
+ten schemes in light and dark.

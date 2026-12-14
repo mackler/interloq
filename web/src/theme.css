@@ -1,10 +1,19 @@
 @import "m3-svelte/etc/styles.css";
 @import "m3-svelte/etc/recommended-styles.css";
-@import "m3-svelte/etc/livetheme/vibrant2025.css";
 
 /* The source colour of the M3 scheme; light and dark follow the system (prefers-color-scheme through color-scheme). */
-/* Issue #256 (14 Dec 2026): the scheme is m3-svelte's vibrant 2025 scheme, the tonal-spot 2025 scheme before it. */
+/* Issue #256 (14 Dec 2026): the default scheme is m3-svelte's vibrant 2025 scheme, the tonal-spot 2025 scheme before it. */
+/* Issue #290: the scheme is chosen in the settings menu; every scheme is built in by virtual:color-schemes.css (main.ts),
+   scoped to the root's data-color-scheme. The mode is the root's data-color-mode, which sets color-scheme below, and
+   every light-dark() of the schemes follows it; with no mode named, the system's setting stands. */
 /* The density scale of m3-svelte's components: the default density, sizes as specified by M3. */
+:root[data-color-mode="light"] {
+  color-scheme: light;
+}
+:root[data-color-mode="dark"] {
+  color-scheme: dark;
+}
+
 @function --m3-density(--size) {
   result: var(--size);
 }

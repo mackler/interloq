@@ -24,6 +24,14 @@ const openDialog = (root: ParentNode) => root.querySelector<HTMLDialogElement>("
 const confirmButton = (root: ParentNode) => root.querySelector<HTMLButtonElement>("dialog button[name=confirm-end]")!;
 const runOf = (id: number): RunView => ({ ...emptyRun(id), project: "/p", task: "t" });
 
+/** Issue #290: opens the settings menu, where Stop task now stands. */
+const openSettings = (root: ParentNode) => {
+  const button = root.querySelector<HTMLButtonElement>("button[name=settings]")!;
+  if (button.getAttribute("aria-expanded") !== "true") button.click();
+  flushSync();
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+};
+
 describe("TopBar's confirmation of Stop task", () => {
   const bar = () => {
     const stopped: [string, number][] = [];
@@ -37,6 +45,7 @@ describe("TopBar's confirmation of Stop task", () => {
     const root = target();
     mounted.push(mount(TopBar, { target: root, props }));
     flushSync();
+    openSettings(root);
     root.querySelector<HTMLButtonElement>("button[name=stop]")!.click();
     flushSync();
     expect(openDialog(root)).not.toBe(null);

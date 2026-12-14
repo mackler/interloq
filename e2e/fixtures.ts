@@ -57,8 +57,22 @@ export const listOf = (page: Page) => page.locator("section.items");
  * From the page as it is to a mode's list: the tab selected, a run of the mode left running stopped and confirmed, an
  * ended one left behind with Back to the list.
  */
+/** Issue #290: opens the settings menu of the top app bar, where Stop task and the alert switches stand; an open menu
+ * stays open. */
+export const openSettings = async (page: Page) => {
+  const button = page.locator("button[name=settings]");
+  if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+};
+/** Issue #290: Stop task, pressed in the settings menu; its confirmation opens as before. */
+export const stopTask = async (page: Page) => {
+  await openSettings(page);
+  await page.locator("button[name=stop]").click();
+};
+
 export const toTheList = async (page: Page, mode: RunMode) => {
   const stop = page.locator("button[name=stop]");
+  const settings = page.locator("button[name=settings]");
   const back = page.locator("button[name=new]");
   // Retried as a whole: the left run can end between the check and the click (it did on a loaded machine), after
   // which Stop stays disabled and a plain click would wait for the test's whole timeout.
@@ -72,7 +86,12 @@ export const toTheList = async (page: Page, mode: RunMode) => {
     }
     await tabOf(page, mode).click({ timeout: 5_000 });
     if (await listOf(page).isVisible()) return;
-    if (!(await dialog.isVisible()) && (await stop.isEnabled({ timeout: 1_000 }).catch(() => false))) await stop.click({ timeout: 2_000 });
+    if (!(await dialog.isVisible())) {
+      // Issue #290: Stop task stands in the settings menu, present only while the run is in progress.
+      if ((await settings.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)) === "false") await settings.click({ timeout: 2_000 }).catch(() => undefined);
+      if (await stop.isEnabled({ timeout: 1_000 }).catch(() => false)) await stop.click({ timeout: 2_000 });
+      else if ((await settings.getAttribute("aria-expanded", { timeout: 1_000 }).catch(() => null)) === "true") await page.keyboard.press("Escape");
+    }
     if (await dialog.isVisible()) {
       // S38: the confirmation closes without acting if the run ends before it is confirmed, which the check covers.
       await dialog.locator("button[name=confirm-end]").click({ timeout: 5_000 }).catch(() => undefined);

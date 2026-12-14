@@ -75,6 +75,13 @@ const one = (root: ParentNode, selector: string): HTMLElement => {
   return el;
 };
 /** Issue #137: the question pane's section headed `heading`, a Disclosure, by its button's name. */
+/** Issue #290: opens the settings menu, where the alert switches and Stop task now stand. */
+const openSettings = (root: ParentNode) => {
+  const button = one(root, "button[name=settings]");
+  if (button.getAttribute("aria-expanded") !== "true") button.click();
+  flushSync();
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+};
 const sectionToggle = (root: ParentNode, heading: string): HTMLButtonElement | undefined => [...root.querySelectorAll<HTMLButtonElement>(".pane button.toggle")].find((b) => b.textContent?.trim() === heading);
 /** Opens every collapsed section of the question pane, as the user does to read the context and the attached material. */
 const openSections = (root: ParentNode) => {
@@ -606,10 +613,11 @@ describe("TimelineRail", () => {
 });
 
 describe("TopBar", () => {
-  test("Stop sends stop for the run on one click, and is disabled without a run in progress", () => {
+  test("Stop sends stop for the run on one click, and is absent without a run in progress", () => {
     const stopped: number[] = [];
     const run = { ...emptyRun(3), project: "/p", task: "the task" };
     const root = show(TopBar, { run, location: null, connection: "open", onStop: (_i: string, r: number) => void stopped.push(r) });
+    openSettings(root);
     const stop = one(root, "button[name=stop]") as HTMLButtonElement;
     expect(stop.textContent?.trim()).toBe("Stop task");
     stop.click();
@@ -619,10 +627,24 @@ describe("TopBar", () => {
     expect(stopped).toEqual([3]);
     expect(root.textContent).toMatch(/connected/);
     const idle = show(TopBar, { run: null, location: null, connection: "reconnecting", onStop: () => undefined });
-    expect((one(idle, "button[name=stop]") as HTMLButtonElement).disabled).toBe(true);
     expect(idle.textContent).toMatch(/reconnecting/);
+    openSettings(idle);
+    expect(idle.querySelector("button[name=stop]")).toBe(null);
     const ended = show(TopBar, { run: { ...run, ended: { ending: COMPLETED, runTimeMs: null } }, location: null, connection: "open", onStop: () => undefined });
-    expect((one(ended, "button[name=stop]") as HTMLButtonElement).disabled).toBe(true);
+    openSettings(ended);
+    expect(ended.querySelector("button[name=stop]")).toBe(null);
+  });
+
+  // Issue #290: the switches and Stop task stand in the settings menu alone.
+  test("the bar holds no switch and no Stop outside the opened settings menu", () => {
+    const run = { ...emptyRun(3), project: "/p", task: "the task" };
+    const root = show(TopBar, { run, location: null, connection: "open", onStop: () => undefined });
+    expect(root.querySelector("[data-settings-popup]")).toBe(null);
+    expect(root.querySelector("input[role=switch], button[name=stop]")).toBe(null);
+    openSettings(root);
+    const popup = one(root, "[data-settings-popup]");
+    expect(popup.querySelectorAll("input[role=switch]")).toHaveLength(2);
+    expect(popup.querySelector("button[name=stop]")).not.toBe(null);
   });
 
   // Issue #29: the bar identifies the project, the run's during a run and the server's otherwise.
@@ -653,6 +675,7 @@ describe("TopBar", () => {
     const run = { ...emptyRun(3), project: "/p", task: "the task" };
     const root = show(TopBar, { run, location: null, connection: "failed", onStop: () => undefined });
     expect(one(root, "[role=status]").textContent?.trim()).toBe("disconnected");
+    openSettings(root);
     expect((one(root, "button[name=stop]") as HTMLButtonElement).disabled).toBe(true);
   });
 });
@@ -662,6 +685,25 @@ describe("App and the draft", () => {
   const started = STARTED;
   const asked = (prompt: number) => ({ _tag: "Asked", prompt, ...promptOf(prompts.decisionPrompt), countdown: null });
   const openPage = () => openApp(show);
+
+  // Issue #290: the display chosen in the settings menu is applied to the root and stored per browser, never sent.
+  test("settings: a display chosen in the menu is applied and stored, and no frame is sent", async () => {
+    localStorage.clear();
+    const { root, ws } = await openPage();
+    const before = ws.sent.length;
+    openSettings(root);
+    one(root, "input[name=color-scheme][value=tonalspot2025]").click();
+    flushSync();
+    one(root, "input[name=color-mode][value=dark]").click();
+    flushSync();
+    expect(document.documentElement.getAttribute("data-color-scheme")).toBe("tonalspot2025");
+    expect(document.documentElement.getAttribute("data-color-mode")).toBe("dark");
+    expect(JSON.parse(localStorage.getItem("interloq.display") ?? "null")).toEqual({ scheme: "tonalspot2025", mode: "dark" });
+    expect(ws.sent.length).toBe(before);
+    localStorage.clear();
+    document.documentElement.removeAttribute("data-color-scheme");
+    document.documentElement.removeAttribute("data-color-mode");
+  });
 
   // Issue #29: the page identifies the project before any run, and the tab's title carries it.
   test("with no run the top bar shows the server's identification above the tab's list, and the tab's title its own name", async () => {
@@ -1335,6 +1377,7 @@ describe("App and the draft", () => {
           ws.receive({ type: "replay", ui: [], runs: [{ id: 1, events: stamp([started, asked(1)]) }] });
           ws.close();
           flushSync();
+          openSettings(root);
           (one(root, "button[name=stop]") as HTMLButtonElement).click();
           flushSync();
           one(root, "dialog button[name=confirm-end]").click();
@@ -1579,6 +1622,7 @@ describe("App and the draft", () => {
       test("turning the sound switch on plays nothing by itself", async () => {
         localStorage.clear();
         const { root } = await openPage();
+        openSettings(root);
         one(root, "input[role=switch][name=sound-alerts]").click();
         await Promise.resolve();
         flushSync();
@@ -1614,6 +1658,7 @@ describe("App and the draft", () => {
       localStorage.clear();
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
       const { root } = await openPage();
+      openSettings(root);
       expect(labelOf(toggle(root, "desktop-alerts"))).toBe(prompts.DESKTOP_ALERTS_LABEL);
       expect(labelOf(toggle(root, "sound-alerts"))).toBe(prompts.SOUND_ALERTS_LABEL);
       expect(toggle(root, "desktop-alerts").checked).toBe(false);
@@ -1637,6 +1682,7 @@ describe("App and the draft", () => {
       localStorage.clear();
       NotificationStub.nextAnswer = "denied";
       const { root } = await openPage();
+      openSettings(root);
       toggle(root, "desktop-alerts").click();
       await settle();
       expect(toggle(root, "desktop-alerts").checked).toBe(true);
@@ -1647,6 +1693,7 @@ describe("App and the draft", () => {
       localStorage.clear();
       vi.stubGlobal("Notification", undefined);
       const { root } = await openPage();
+      openSettings(root);
       expect(toggle(root, "desktop-alerts").disabled).toBe(true);
       expect(root.textContent).toContain(prompts.desktopBlockedNote("unsupported"));
     });
@@ -2053,6 +2100,7 @@ describe("App and the draft", () => {
     failThreeTimes();
     expect(one(root, ".failed[role=alert]").textContent).toContain(prompts.CONNECTION_FAILED_NOTICE);
     expect(one(root, "[role=status]").textContent?.trim()).toBe("disconnected");
+    openSettings(root);
     expect((one(root, "button[name=stop]") as HTMLButtonElement).disabled).toBe(true);
     expect((root.querySelectorAll(".choices button")[0] as HTMLButtonElement).disabled).toBe(false);
     expect(field(root).value).toBe("queued answer");
@@ -2074,6 +2122,7 @@ describe("App and the draft", () => {
     enter(field(root));
     type(field(root), "answer C");
     enter(field(root));
+    openSettings(root);
     (one(root, "button[name=stop]") as HTMLButtonElement).click();
     flushSync();
     one(root, "dialog button[name=confirm-end]").click();
@@ -3360,6 +3409,7 @@ describe("the confirmation before a run ends, in the page", () => {
     const stopped: number[] = [];
     const run = { ...emptyRun(3), project: "/p", task: "t" };
     const root = show(TopBar, { run, location: null, connection: "open", onStop: (_i: string, r: number) => void stopped.push(r) });
+    openSettings(root);
     one(root, "button[name=stop]").click();
     flushSync();
     expect(stopped).toEqual([]);
@@ -3402,12 +3452,12 @@ describe("the shared rule for code in rendered Markdown", () => {
     const at = css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").find((block) => block.split("{")[0].split(",").map((s) => s.trim()).includes(selector));
     return at === undefined ? "" : at.split("{")[1];
   };
-  test("theme.css imports m3-svelte's vibrant 2025 scheme and no other scheme", async () => {
-    // Issue #256. Read from disk: Vitest's CSS handling gives a `?raw` stylesheet as empty text.
+  test("theme.css imports no scheme; main.ts imports every scheme through virtual:color-schemes.css", async () => {
+    // Issue #290 (issue #256 before it). Read from disk: Vitest's CSS handling gives a `?raw` stylesheet as empty text.
     const { readFileSync } = await import("node:fs");
     const css = readFileSync("web/src/theme.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const schemes = [...css.matchAll(/@import "m3-svelte\/etc\/livetheme\/([^"]+)\.css"/g)].map((m) => m[1]);
-    expect(schemes).toEqual(["vibrant2025"]);
+    expect(css).not.toMatch(/m3-svelte\/etc\/livetheme\//);
+    expect(readFileSync("web/src/main.ts", "utf8")).toMatch(/import "virtual:color-schemes\.css";/);
   });
   test("theme.css keeps the whitespace of inline code and of code blocks, a tab wider than a space", async () => {
     // Read from disk: Vitest's CSS handling gives a `?raw` stylesheet as empty text.

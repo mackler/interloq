@@ -31,6 +31,7 @@ import { type OutsideStop, SUITE_TAIL_LINES, type SuiteFailure, type SuiteOutcom
 import type { ProcessStatus } from "./liveOutput.ts";
 import type { ReviewThread } from "./reviewThread.ts";
 import type { NonEmptyPaths } from "./commitCheck.ts";
+import type { ColorMode, ColorScheme } from "./colorScheme.ts";
 import type { WriteCheck } from "./errors.ts";
 import type { GuardedCall } from "./guardedCall.ts";
 import type { TrackerOperation } from "./trackerRetry.ts";
@@ -5961,3 +5962,21 @@ export const sessionReplacedLine = (session: string, message: string): string =>
 /** The line said and written when a code review's response is made once more naming the change by its path (decision Q1). */
 export const changeByPathLine = (phase: number, round: number, path: string, message: string): string =>
   `Code review ${phase}, cycle ${round}: the response's prompt was too long even for a new session (${message.trim()}); it is made once more in a new session that names the change by its path, ${path}, which ${IMPLEMENTER} may read and not change.`;
+
+// The settings menu (issue #290).
+export const SETTINGS_MENU_LABEL = "Settings";
+export const COLOR_SCHEME_LABEL = "Color scheme";
+export const COLOR_SCHEME_NAMES: Record<ColorScheme, string> = {
+  vibrant2025: "Vibrant (2025)",
+  vibrant2021: "Vibrant (2021)",
+  tonalspot2025: "Tonal spot (2025)",
+  tonalspot2021: "Tonal spot (2021)",
+  expressive2025: "Expressive (2025)",
+  expressive2021: "Expressive (2021)",
+  neutral2025: "Neutral (2025)",
+  neutral2021: "Neutral (2021)",
+  fruitsalad2021: "Fruit salad (2021)",
+  rainbow2021: "Rainbow (2021)",
+};
+export const COLOR_MODE_LABEL = "Light or dark";
+export const COLOR_MODE_NAMES: Record<ColorMode, string> = { system: "Follow the system", light: "Light", dark: "Dark" };

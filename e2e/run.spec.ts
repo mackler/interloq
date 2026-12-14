@@ -1,6 +1,6 @@
 import type { Ending } from "../src/ending.ts";
 import type { Locator, Page, WebSocketRoute } from "@playwright/test";
-import { dashboard, expect, listOf, listTabOf, runTabOf, startFromTab, tabOf, test, toHaveEnded, toTheList, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
+import { dashboard, expect, listOf, listTabOf, runTabOf, startFromTab, tabOf, test, toHaveEnded, toTheList, openSettings, stopTask, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
 import { phaseName } from "../src/uiEvents.ts";
 import { modeOf, type RunScenario, runUrl } from "./ports.ts";
 import { ownName } from "../src/hostDir.ts";
@@ -287,15 +287,19 @@ test.describe("the tests of the stop server, in order", () => {
     await startTask(page, "stop");
     // Issue #14: while the loop runs, each cycle says what its review found.
     await expect(rail(page).getByText("cycle 1: 1 issue", { exact: true })).toBeVisible();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     // S25: the dialog says what ends and the exit code; Cancel keeps the run, confirming stops it.
     await expect(page.locator("dialog[open]")).toContainText("exit code 130");
     await page.locator("dialog[open] button[name=cancel-end]").click();
+    await openSettings(page);
+    await expect(page.locator("button[name=stop]")).toBeVisible();
     await expect(page.locator("button[name=stop]")).toBeEnabled();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
-    await expect(page.locator("button[name=stop]")).toBeDisabled();
+    await openSettings(page);
+    await expect(page.locator("button[name=stop]")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await page.locator("button[name=new]").click();
     await expect(listOf(page)).toBeVisible();
   });
@@ -434,7 +438,7 @@ test.describe("the tests of the tabs server, in order", () => {
   test("(7a) a Stop confirmation left open by an earlier attempt: toTheList confirms it and shows the list", async ({ page }) => {
     await startTask(page, "tabs");
     await expect(asking(page, DATABASE)).toBeVisible();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await expect(page.locator("dialog[open]")).toBeVisible();
     await toTheList(page, "implementation");
     await expect(page.locator("dialog[open]")).toHaveCount(0);
@@ -717,7 +721,7 @@ test.describe("the tests of the planSteps server, in order", () => {
     await expect(rail(page).getByRole("tooltip")).toContainText("Add the schema of a question.");
     await page.keyboard.press("Escape");
     await expect(rail(page).getByRole("tooltip")).toHaveCount(0);
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await expect(page.locator("button[name=new]")).toBeVisible();
     // After the stop no execution runs: the started step is unfinished.
@@ -756,7 +760,7 @@ test.describe("the tests of the planSteps server, in order", () => {
     await expect(phase(other)).toHaveAttribute("aria-expanded", "false");
     await phase(other).click();
     await expect(stage(other)).toHaveAttribute("aria-expanded", "true");
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await expect(page.locator("button[name=new]")).toBeVisible();
   });
@@ -775,7 +779,7 @@ test.describe("the tests of the planSteps server, in order", () => {
     await page.reload();
     await expect(dashboard(page).locator("[data-document-heading] button")).toHaveAttribute("aria-expanded", "true");
     await expect(dashboard(page).locator("[data-document]")).toContainText("The long step");
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await expect(page.locator("button[name=new]")).toBeVisible();
   });
@@ -917,7 +921,7 @@ test.describe("the tests of the twoModes server, in order", () => {
     await option(page, /PostgreSQL/).click();
     await openSection(page, CONTEXT_HEADING);
     await expect(pane(page).getByText("Anything else?")).toBeVisible();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
   });
@@ -957,7 +961,7 @@ test.describe("the tests of the twoModes server, in order", () => {
     await expect(pane(page).getByText("Anything else?")).toBeVisible();
     for (const item of [first, second]) {
       await runTabOf(page, item).click();
-      await page.locator("button[name=stop]").click();
+      await stopTask(page);
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");
     }
@@ -1011,7 +1015,7 @@ test.describe("the tests of the twoModes server, in order", () => {
     await tabOf(other, "refinement").click();
     await runTabOf(other, first).click();
     await expect(asking(other, DATABASE)).toBeVisible();
-    await other.locator("button[name=stop]").click();
+    await stopTask(other);
     await confirmEnd(other);
     await toHaveEnded(other, "Interrupted");
     await other.close();
@@ -1023,7 +1027,7 @@ test.describe("the tests of the twoModes server, in order", () => {
     await expect(runTabOf(page, first)).not.toHaveText(new RegExp(`^\\s*${endedTabName("", interrupted)}`));
     expect((await shown()).filter((t) => t === ended)).toHaveLength(1);
     await runTabOf(page, second).click();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
   });
@@ -1040,7 +1044,7 @@ test.describe("the tests of the twoModes server, in order", () => {
     await expect(tabOf(page, "implementation")).toHaveText(waitingTabName(TAB_TEXTS.implementation.tab));
     await runTabOf(page, id, "implementation").click();
     await expect(asking(page, DATABASE)).toBeVisible();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
   });
@@ -1088,10 +1092,14 @@ test.describe("the tests of the chain server, in order", () => {
     await expect(inRail.locator("ol.runs li").first()).toContainText("Item #");
     await chainWithinRail(page);
     await expect(rail(page).getByText("Planning", { exact: true })).toBeVisible();
+    await openSettings(page);
     await expect(page.locator("button[name=stop]")).toBeEnabled();
+    await page.keyboard.press("Escape");
     await control.locator("label.switch").click();
     await expect(control.getByRole("status")).toContainText(`Turned off. The run of item #${second} goes on to its end`);
+    await openSettings(page);
     await expect(page.locator("button[name=stop]")).toBeEnabled();
+    await page.keyboard.press("Escape");
   });
 });
 
@@ -1235,7 +1243,7 @@ test.describe("the tests of the tabStates server, in order", () => {
     await expect(implementation).toHaveText(markedTabName(TAB_TEXTS.implementation.tab, { _tag: "Waiting" }));
     await expect(implementation.locator("[role=progressbar]")).toHaveCount(0);
     await implementation.click();
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
   });

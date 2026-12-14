@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { dashboard, expect, listOf, listTabOf, runTabOf, runTabsOf, startFromTab, tabOf, test, toHaveEnded, toTheList, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
+import { dashboard, expect, listOf, listTabOf, runTabOf, runTabsOf, startFromTab, tabOf, test, toHaveEnded, toTheList, openSettings, stopTask, LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./fixtures.ts";
 import { ELEMENT_GROUP_NAMES, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, TERMS_ON_REQUEST_NOTE, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, CHAIN_SWITCH_LABEL, QUEUE_EMPTY, QUEUE_HEADING, queueRemoveName, attachedHeading, CONTEXT_HEADING, QUESTION_HISTORY_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, RAIL_WIDTH_LABEL, CHAIN_INVALID_RUNS, clarificationProgress, progressLine, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, stepOfPhase, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, CLOSE_PICTURE, SHOW_CONVERSATION, SHOW_QUESTION, LIMIT_PAUSED_MARK, TAB_TEXTS } from "../src/prompts.ts";
 import { markedTabName } from "../web/src/notify.ts";
 import { ROLE_DISPLAY } from "../src/agents.ts";
@@ -10,6 +10,7 @@ import { floorPx, IN_VIEW_MIN_HEIGHT } from "../web/src/layout.ts";
 import { FIGURE_NARROW } from "./figures.ts";
 import { FIGURE_VIEW_MARGIN } from "../web/src/figureView.ts";
 import { PHASE_KINDS } from "../src/uiEvents.ts";
+import { COLOR_SCHEMES, type ColorScheme, type Display } from "../src/colorScheme.ts";
 
 // Finding 7 of docs/gui-review.md, decision Q3: the layout adapts. At M3's expanded width (840 px and wider) the rail
 // and both columns are side by side; below it, one column at a time, chosen by its title, and a prompt selects "You and
@@ -59,6 +60,30 @@ const resolveColors = (page: Page, variables: readonly string[]): Promise<Record
     probe.remove();
     return out;
   }, [...variables]);
+/** Issue #290: a page of this context opened at the URL with the display stored before the page's scripts run. */
+const pageWithDisplay = async (page: Page, display: Display, system: "light" | "dark", url = URL): Promise<Page> => {
+  const opened = await page.context().newPage();
+  await opened.setViewportSize({ width: 1280, height: 800 });
+  await opened.emulateMedia({ colorScheme: system });
+  await opened.addInitScript((stored) => localStorage.setItem("interloq.display", stored), JSON.stringify(display));
+  await opened.goto(url);
+  await expect(tabOf(opened, "refinement")).toBeVisible();
+  return opened;
+};
+/** The roles that tell one scheme from another, resolved. */
+const SCHEME_ROLES = ["--m3c-primary", "--m3c-secondary", "--m3c-tertiary", "--m3c-surface"] as const;
+const schemeRoles = async (page: Page): Promise<string> => JSON.stringify(await resolveColors(page, SCHEME_ROLES));
+/** Asserts the page applies the scheme: the root names it and, for every scheme but the default, its roles differ from
+ * the default's in the same mode, so a measurement of the default cannot pass as another scheme's. */
+const expectScheme = async (page: Page, scheme: ColorScheme, system: "light" | "dark") => {
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme);
+  if (scheme === "vibrant2025") return;
+  const reference = await pageWithDisplay(page, { scheme: "vibrant2025", mode: "system" }, system);
+  const vibrant = await schemeRoles(reference);
+  await reference.close();
+  expect(await schemeRoles(page), `the roles of ${scheme} differ from vibrant2025's`).not.toBe(vibrant);
+};
+
 const box = async (locator: Locator) => {
   const b = await locator.boundingBox();
   if (b === null) throw new Error("the element is not visible");
@@ -527,7 +552,7 @@ test.describe("the tests of the tabs server, in order", () => {
     await current!.close();
     const other = await context.newPage();
     await other.goto(URL);
-    await other.locator("button[name=stop]").click();
+    await stopTask(other);
     await confirmEnd(other);
     const second = await startFromTab(other, URL, "implementation");
     await expect(asking(other, FIRST)).toBeVisible();
@@ -733,12 +758,11 @@ test.describe("the tests of the tabs server, in order", () => {
   // in the light scheme and in the dark one. Both are M3 roles used directly, so no mix of web/src/theme.css adjusts
   // them; the thresholds are WCAG's: 4.5 for text, 3 for the countdown's indicator (1.4.11). It also measures the text of a
   // destructive filled button, ConfirmEndDialog's confirming button: on-error on error.
-  for (const scheme of ["light", "dark"] as const) {
-    test(`(L52) the error color and the countdown keep their contrast in the ${scheme} scheme`, async ({ page }) => {
-      await page.setViewportSize({ width: 1280, height: 800 });
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.goto(URL);
-      await expect(tabOf(page, "refinement")).toBeVisible();
+  // Issue #290: under every scheme m3-svelte provides, with the thresholds unchanged and no exceptions.
+  for (const colorScheme of COLOR_SCHEMES) for (const scheme of ["light", "dark"] as const) {
+    test(`(L52) the error color and the countdown keep their contrast in ${colorScheme}, the ${scheme} scheme`, async ({ page }) => {
+      const shown = await pageWithDisplay(page, { scheme: colorScheme, mode: "system" }, scheme);
+      await expectScheme(shown, colorScheme, scheme);
       const pairs: readonly (readonly [string, string, number])[] = [
         ...["--m3c-surface", "--m3c-surface-container-low", "--m3c-surface-container", "--m3c-surface-container-high"].map((bg) => ["--m3c-error", bg, 4.5] as const),
         ["--m3c-on-error-container", "--m3c-error-container", 4.5],
@@ -747,7 +771,7 @@ test.describe("the tests of the tabs server, in order", () => {
         ["--m3c-on-surface-variant", "--m3c-surface-container-low", 4.5],
         ...["--m3c-secondary-container", "--m3c-surface", "--m3c-surface-container-low"].map((bg) => ["--m3c-primary", bg, 3] as const),
       ];
-      const colors = await resolveColors(page, [...new Set(pairs.flatMap(([fg, bg]) => [fg, bg]))]);
+      const colors = await resolveColors(shown, [...new Set(pairs.flatMap(([fg, bg]) => [fg, bg]))]);
       const problems: string[] = [];
       const measured: string[] = [];
       for (const [fg, bg, threshold] of pairs) {
@@ -755,8 +779,110 @@ test.describe("the tests of the tabs server, in order", () => {
         measured.push(`${fg} on ${bg} ${ratio.toFixed(2)}`);
         if (ratio < threshold) problems.push(`${fg} on ${bg} has a contrast of ${ratio.toFixed(2)}, below ${threshold}`);
       }
-      console.log(`(L52) ${scheme}: ${measured.join(", ")}`);
-      expect(problems, `in the ${scheme} scheme`).toEqual([]);
+      console.log(`(L52) ${colorScheme} ${scheme}: ${measured.join(", ")}`);
+      expect(problems, `in ${colorScheme}, the ${scheme} scheme`).toEqual([]);
+    });
+  }
+
+  // Issue #290 (decision Q1): every other scheme is offered as defined, so its bands are not held to L49's thresholds;
+  // the page applies its roles: the bands read them, and the icon takes its colors.
+  for (const colorScheme of COLOR_SCHEMES.filter((s) => s !== "vibrant2025")) for (const scheme of ["light", "dark"] as const) {
+    test(`(L49b) the bands and the icon take ${colorScheme}'s roles in the ${scheme} scheme`, async ({ page }) => {
+      const shown = await pageWithDisplay(page, { scheme: colorScheme, mode: "system" }, scheme);
+      await expectScheme(shown, colorScheme, scheme);
+      const kinds = [...PHASE_KINDS];
+      const resolved = await resolveColors(shown, ["--band-update", "--m3c-primary-container", "--on-band-update", "--m3c-on-primary-container", ...kinds.map((kind) => `--band-${kind}`)]);
+      expect(resolved["--band-update"]).toEqual(resolved["--m3c-primary-container"]);
+      expect(resolved["--on-band-update"]).toEqual(resolved["--m3c-on-primary-container"]);
+      for (const kind of kinds) expect(resolved[`--band-${kind}`], kind).toHaveLength(3);
+      const primary = await shown.evaluate(() => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--m3c-primary)";
+        probe.style.display = "none";
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      });
+      await expect.poll(async () => decodeURIComponent((await shown.locator("link[rel=icon]").getAttribute("href")) ?? "")).toContain(primary);
+    });
+  }
+
+  // Issue #290: the settings menu of the top app bar, its popup within the window at every size, operable by keyboard,
+  // its choices applied at once and kept across a reload.
+  for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+    test(`(L53) the settings menu at ${width} × ${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.goto(URL);
+      await expect(tabOf(page, "refinement")).toBeVisible();
+      const button = page.locator("header button[name=settings]");
+      const title = await box(page.locator("header h1"));
+      const at = await box(button);
+      expect(at.y < title.y + title.height && at.y + at.height > title.y, "the settings button stands on the bar's first line").toBe(true);
+      expect(at.x + at.width).toBeLessThanOrEqual(width + 1);
+      await expect(page.locator("input[name=desktop-alerts], input[name=sound-alerts]")).toHaveCount(0);
+      await openSettings(page);
+      const popup = page.locator("[data-settings-popup]");
+      await expect(popup).toBeVisible();
+      const p = await box(popup);
+      expect(p.x).toBeGreaterThanOrEqual(-1);
+      expect(p.x + p.width).toBeLessThanOrEqual(width + 1);
+      expect(p.y + p.height).toBeLessThanOrEqual(height + 1);
+      const scrolls = await popup.evaluate((el) => {
+        const inner = el.querySelector<HTMLElement>("[data-settings-scroll]") ?? el;
+        return { overflows: inner.scrollHeight > inner.clientHeight + 1, scrollable: ["auto", "scroll"].includes(getComputedStyle(inner).overflowY) };
+      });
+      if (scrolls.overflows) expect(scrolls.scrollable, "the popup scrolls inside itself").toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const focused = () => page.evaluate(() => {
+        const el = document.activeElement as HTMLInputElement | null;
+        return el === null ? "" : `${el.getAttribute("name")}:${el.value}`;
+      });
+      expect(await focused()).toBe("color-scheme:vibrant2025");
+      await page.keyboard.press("Tab");
+      expect(await focused()).toBe("color-mode:system");
+      await page.keyboard.press("Tab");
+      expect((await focused()).startsWith("desktop-alerts")).toBe(true);
+      await page.keyboard.press("Tab");
+      expect((await focused()).startsWith("sound-alerts")).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(popup).toHaveCount(0);
+      await expect(button).toBeFocused();
+      await openSettings(page);
+      await page.mouse.click(width / 2, height - 5);
+      await expect(popup).toHaveCount(0);
+      await openSettings(page);
+      await popup.locator("label", { hasText: "Dark" }).click();
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("dark");
+      await popup.locator("label", { hasText: "Tonal spot (2025)" }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "tonalspot2025");
+      const primary = await page.evaluate(() => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--m3c-primary)";
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      });
+      await expect.poll(async () => decodeURIComponent((await page.locator("link[rel=icon]").getAttribute("href")) ?? "")).toContain(primary);
+      await page.reload();
+      await expect(tabOf(page, "refinement")).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "tonalspot2025");
+      await expect(page.locator("html")).toHaveAttribute("data-color-mode", "dark");
+      expect(JSON.parse((await page.evaluate(() => localStorage.getItem("interloq.display"))) ?? "null")).toEqual({ scheme: "tonalspot2025", mode: "dark" });
+    });
+  }
+
+  // Issue #290: a stored light or dark mode overrides the system's.
+  for (const [mode, system] of [["light", "dark"], ["dark", "light"]] as const) {
+    test(`(L49c) a stored ${mode} mode wins over a ${system} system`, async ({ page }) => {
+      const reference = await pageWithDisplay(page, { scheme: "vibrant2025", mode: "system" }, mode);
+      const expected = await resolveColors(reference, ["--m3c-surface"]);
+      await reference.close();
+      const shown = await pageWithDisplay(page, { scheme: "vibrant2025", mode }, system);
+      expect(await shown.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(mode);
+      expect(await resolveColors(shown, ["--m3c-surface"])).toEqual(expected);
     });
   }
 });
@@ -894,7 +1020,7 @@ test.describe("the tests of the longChoices server, in order", () => {
       else expect(new Set(tops).size, "one card per row").toBe(3);
       await expect(await expandSection(page, CONTEXT_HEADING)).toContainText("c");
       await expect(await expandSection(page, attachedHeading("reason"))).toContainText("r");
-      await page.locator("button[name=stop]").click();
+      await stopTask(page);
       await confirmEnd(page);
     });
   }
@@ -2118,7 +2244,7 @@ test.describe("the tests of the tabStatesLayout server, in order", () => {
       await expect(implementation).toHaveText(markedTabName(TAB_TEXTS.implementation.tab, { _tag: "Running" }));
       await checkRow(`running at ${width} × ${height}`);
       await implementation.click();
-      await page.locator("button[name=stop]").click();
+      await stopTask(page);
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");
     });
@@ -2844,7 +2970,7 @@ test.describe("the tests of the longLimitWait server, in order", () => {
         await inViewAsDecided(page, height, size);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
-      await page.locator("button[name=stop]").click();
+      await stopTask(page);
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");
     });
@@ -2887,7 +3013,7 @@ test.describe("the tests of the longLimitWaitLate server, in order", () => {
         if (width >= 640) expect(await buttonBesideText(page), `Try again now beside the status text's first line at ${size}`).toBe(true);
         await inViewAsDecided(page, height, size);
       }
-      await page.locator("button[name=stop]").click();
+      await stopTask(page);
       await confirmEnd(page);
       await toHaveEnded(page, "Interrupted");
     });
@@ -2941,7 +3067,7 @@ test.describe("the tests of the longLimitWaitRepeated server, in order", () => {
       await panelAsDecided(page, height, size);
       await inViewAsDecided(page, height, size);
     }
-    await page.locator("button[name=stop]").click();
+    await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
   });

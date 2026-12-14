@@ -1,11 +1,15 @@
 // The browser build of the web GUI and its component tests. Every path is relative to `root`, this directory:
 // `npm run build` writes web/dist (the server refuses to start without web/dist/index.html), and Vitest finds
 // the tests under src/.
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { functionsMixins } from "vite-plugin-functions-mixins";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { Result } from "effect";
+import { COLOR_SCHEMES, scopedSchemeCss } from "../src/colorScheme.ts";
 
 /**
  * Issue #39: where INTERLOQ_STAGE_REPORT_DIR names a directory (npm test sets it), Vitest also writes its JSON report
@@ -16,6 +20,26 @@ const STAGE_REPORT_DIR = process.env.INTERLOQ_STAGE_REPORT_DIR;
 
 /** The components whose CSS Vitest injects, so that jsdom computes their styles. */
 const INJECTED_CSS = ["TimelineRail.svelte", "ItemList.svelte", "ScrollableTabs.svelte", "ModeTabs.svelte"];
+
+/**
+ * Issue #290: every scheme of m3-svelte's etc/livetheme/, each scoped to the root element's data-color-scheme, as the
+ * virtual stylesheet virtual:color-schemes.css. They are read from disk because m3-svelte exports them only under the
+ * "style" condition, and an @import cannot be scoped to a selector. A file whose shape changed fails the build.
+ */
+const COLOR_SCHEMES_ID = "virtual:color-schemes.css";
+const LIVETHEME_DIR = fileURLToPath(new URL("../node_modules/m3-svelte/package/etc/livetheme/", import.meta.url));
+const colorSchemes = (): Plugin => ({
+  name: "interloq-color-schemes",
+  resolveId: (id) => (id === COLOR_SCHEMES_ID ? `\0${COLOR_SCHEMES_ID}` : undefined),
+  load: (id) => {
+    if (id !== `\0${COLOR_SCHEMES_ID}`) return undefined;
+    return COLOR_SCHEMES.map((scheme) => {
+      const scoped = scopedSchemeCss(scheme, readFileSync(`${LIVETHEME_DIR}${scheme}.css`, "utf8"));
+      if (Result.isFailure(scoped)) throw new Error(`m3-svelte's scheme ${scheme}: its selector is ${scoped.failure.reason}`);
+      return scoped.success;
+    }).join("\n");
+  },
+});
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
@@ -28,6 +52,7 @@ export default defineConfig({
   plugins: [
     svelte(process.env.VITEST ? { dynamicCompileOptions: ({ filename }) => (INJECTED_CSS.some((name) => filename.endsWith(`/${name}`)) ? { css: "injected" } : undefined) } : {}),
     functionsMixins({ deps: ["m3-svelte"] }),
+    colorSchemes(),
   ],
   build: { outDir: "dist", emptyOutDir: true },
   // Under Vitest, Svelte's browser build, so that components can be mounted in jsdom.

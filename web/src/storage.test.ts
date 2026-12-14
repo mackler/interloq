@@ -1,10 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { defaultPreferences } from "./notify.ts";
-import { readColumnWidths, readPanelLines, readPreferences, type StorageLike, writeColumnWidths, writePanelLines, writePreferences } from "./storage.ts";
+import { readColumnWidths, readDisplay, writeDisplay, readPanelLines, readPreferences, type StorageLike, writeColumnWidths, writePanelLines, writePreferences } from "./storage.ts";
 import { DEFAULT_COLUMN_WIDTHS, leftPercentOf, railRemOf } from "./columnWidths.ts";
 import { PANEL_LINES } from "./livePanel.ts";
 import { panelLinesOf } from "./panelHeight.ts";
 import { Result } from "effect";
+import { DEFAULT_DISPLAY } from "../../src/colorScheme.ts";
 
 // Finding 3 of docs/gui-review.md: the storage edge returns typed results; nothing it does can throw.
 const memory = (): StorageLike & { items: Map<string, string> } => {
@@ -131,6 +132,47 @@ describe("the remembered column widths", () => {
     for (const acquire of [throwing, () => broken]) {
       expect(readColumnWidths(acquire)).toEqual({ ok: false });
       expect(writeColumnWidths(widths(14, 50), acquire)).toEqual({ ok: false });
+    }
+  });
+});
+
+describe("the remembered scheme and mode", () => {
+  test("nothing stored reads as the defaults; a display written is read back under its own key", () => {
+    const m = memory();
+    expect(readDisplay(() => m)).toEqual({ ok: true, value: DEFAULT_DISPLAY });
+    expect(writeDisplay({ scheme: "tonalspot2025", mode: "dark" }, () => m)).toEqual({ ok: true, value: undefined });
+    expect(m.items.get("interloq.display")).toBe(JSON.stringify({ scheme: "tonalspot2025", mode: "dark" }));
+    expect(m.items.has("interloq.alerts")).toBe(false);
+    expect(readDisplay(() => m)).toEqual({ ok: true, value: { scheme: "tonalspot2025", mode: "dark" } });
+  });
+
+  test("garbage reads as the defaults; a broken field takes its own default", () => {
+    const m = memory();
+    for (const text of ["{", "[]", "null", "7"]) {
+      m.items.set("interloq.display", text);
+      expect(readDisplay(() => m)).toEqual({ ok: true, value: DEFAULT_DISPLAY });
+    }
+    m.items.set("interloq.display", JSON.stringify({ scheme: "neutral2021", mode: 42 }));
+    expect(readDisplay(() => m)).toEqual({ ok: true, value: { scheme: "neutral2021", mode: "system" } });
+    m.items.set("interloq.display", JSON.stringify({ scheme: "nope", mode: "light" }));
+    expect(readDisplay(() => m)).toEqual({ ok: true, value: { scheme: "vibrant2025", mode: "light" } });
+  });
+
+  test("a throwing storage is a failure, not an exception", () => {
+    const throwing = () => {
+      throw securityError();
+    };
+    const broken: StorageLike = {
+      getItem: () => {
+        throw securityError();
+      },
+      setItem: () => {
+        throw securityError();
+      },
+    };
+    for (const acquire of [throwing, () => broken]) {
+      expect(readDisplay(acquire)).toEqual({ ok: false });
+      expect(writeDisplay(DEFAULT_DISPLAY, acquire)).toEqual({ ok: false });
     }
   });
 });
