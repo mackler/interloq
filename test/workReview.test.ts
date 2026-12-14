@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 import { platformLayer } from "../src/platform.ts";
 import { collectedLimitLine, limitNoProceedPrompt, execStopRevisionLine, planApplyDecisionsPrompt, withOffer, UNEXPLAINED_CHANGE_HEADING } from "../src/prompts.ts";
+import type { RecordsChanged } from "../src/errors.ts";
 import { readCheckpoint } from "../src/records.ts";
 import { subjectHeading } from "../src/render.ts";
 import type { ExecOutcome } from "../src/schema.ts";
@@ -304,7 +305,8 @@ for (const [label, file, content] of [
 ] as const) {
   test(`(A) a work response that changes ${label} halts the run with RecordsChanged`, async () => {
     const { layer } = workResponseRun({ editRecord: { file, content } });
-    await runFails(layer, "RecordsChanged", new RegExp(file.replace(/[.]/g, "\\.")));
+    const error = await runFails(layer, "RecordsChanged", new RegExp(file.replace(/[.]/g, "\\.")), /work response/);
+    assert.equal((error as RecordsChanged).call, "workResponse");
   });
 }
 

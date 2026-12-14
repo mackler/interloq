@@ -31,6 +31,7 @@ import type { ProcessStatus } from "./liveOutput.ts";
 import type { ReviewThread } from "./reviewThread.ts";
 import type { NonEmptyPaths } from "./commitCheck.ts";
 import type { WriteCheck } from "./errors.ts";
+import type { GuardedCall } from "./guardedCall.ts";
 import type { TrackerOperation } from "./trackerRetry.ts";
 import { AGENT_DISPLAY, AGENTS, type Agent, type ClaudeAgent, ROLE_DISPLAY, roleName, roleAndAgent, theRoleAndAgent } from "./agents.ts";
 import { CODEX_CAPACITY_TYPE, CODEX_QUOTA_TYPE, CODEX_RATE_LIMIT_TYPE, CODEX_USAGE_LIMIT_TYPE, type LimitWaitBasis, USAGE_LIMIT_RETRY_SECONDS } from "./limitReset.ts";
@@ -5859,6 +5860,19 @@ export const issueObsoleteLine = (item: string, reason: string, labeled: boolean
  * own record writes (`isOwnTemporary` of src/snapshot.ts), since such a file points at Interloq rather than an agent;
  * "" for none.
  */
+/** Issue #265: the implementer's guarded call as a halt of the records guard names it. */
+export const guardedCallPhrase = (call: Exclude<GuardedCall, "reviewTurn">): string => {
+  switch (call) {
+    case "context":
+      return "the context call of a question";
+    case "workResponse":
+      return "a work response";
+    case "recordsAmendment":
+      return "the amendment of an execution's report";
+    case "inPlaceCorrection":
+      return "a correction made in place";
+  }
+};
 export const ownTemporaryNote = (paths: readonly string[]): string =>
   paths.length === 0
     ? ""

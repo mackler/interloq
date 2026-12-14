@@ -4,8 +4,9 @@ import { Data, Effect, Result, Schema } from "effect";
 import { type Change, isOwnTemporary, renderChange } from "./snapshot.ts";
 import type { NetworkCode, ProcessEnd } from "./transport.ts";
 import type { LimitRefusal, LimitReset } from "./limitReset.ts";
-import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, type Role, roleAndAgent, roleOf, theRoleAndAgent } from "./agents.ts";
+import { AGENTS, type Agent, CLAUDE_AGENTS, type ClaudeAgent, ROLE_DISPLAY, type Role, roleAndAgent, theRoleAndAgent } from "./agents.ts";
 import type { RateLimitReset } from "./trackerRateLimit.ts";
+import { agentOfGuardedCall, GUARDED_CALLS, type GuardedCall } from "./guardedCall.ts";
 import { ItemState } from "./tracker.ts";
 import { type ParkNote, ParkNoteSchema } from "./chain.ts";
 import { type ManifestProblem, ManifestProblemSchema } from "./manifestCheck.ts";
@@ -13,17 +14,18 @@ import { FINDING_PROBLEM_KINDS, type FindingProblem } from "./requirementsFindin
 import { AMENDMENT_PROBLEM_KINDS, type AmendmentProblem, IN_PLACE_PROBLEM_KINDS, type InPlaceProblem } from "./correctionScope.ts";
 import { type SkipProblem, SkipProblemSchema, type TurnProblem, TurnProblemSchema } from "./premises.ts";
 import type { TrackerError } from "./services.ts";
-import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, recordsAmendmentInvalidText, inPlaceCorrectionInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText, ownTemporaryNote, roleAtStart } from "./prompts.ts";
+import { noAnswerText, sendBackUnansweredText, notRefinedStoppedText, sendBackIncompleteText, sendBackNotParkedText, type VerdictProblem, verdictInvalidText, TRACKER_FAILURE_TEXTS, TRACKER_STEPS, type TrackerStep, trackerStepFailedText, clarificationTurnInvalidText, skipConditionInvalidText, agentUnreachableText, serverFaultText, suiteStoppedText, analysisInvalidText, sessionTooLongText, checkCommandInvalidText, correctionInvalidText, investigationInvalidText, cycleInvalidText, roundInvalidParts, cycleLimitStopText, decisionFormatUnreadableText, planInvalidText, SUBJECT_PROBLEM_KINDS, type QuestionProblems, questionInvalidText, ISSUE_TEXT_PROBLEM_KINDS, type IssueTextProblem, passageMissingText, findingsInvalidText, recordsAmendmentInvalidText, inPlaceCorrectionInvalidText, KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, correctionDroppedText, guardedCallPhrase, ownTemporaryNote, roleAtStart } from "./prompts.ts";
 
 export class UserStopped extends Data.TaggedError("UserStopped")<{ readonly where: string }> {}
 export class ProjectChanged extends Data.TaggedError("ProjectChanged")<{ readonly during: "planning" | "review"; readonly fileLabel: string | null; readonly changes: readonly Change[] }> {}
 export class ReviewedFileChanged extends Data.TaggedError("ReviewedFileChanged")<{ readonly fileLabel: string; readonly changes: readonly Change[] }> {}
 /**
- * A record under plan-review/ changed during a read-only call (a work response; finding 1 of docs/gui-review.md).
- * `agent` is the agent whose call the records guard covered: the implementer's read-only call, or a Claude Code
- * reviewer's turn (issue #280).
+ * A record under plan-review/ changed during a call the records guard covered (finding 1 of docs/gui-review.md). Since
+ * issue #265 `call` names that call: the context call of a question, a work response, the amendment of an execution's
+ * report, a correction made in place, or a Claude Code reviewer's review turn; its agent is derived from it
+ * (`agentOfGuardedCall`).
  */
-export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly agent: ClaudeAgent; readonly changes: readonly Change[] }> {}
+export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly call: GuardedCall; readonly changes: readonly Change[] }> {}
 export class AcceptedWithoutChange extends Data.TaggedError("AcceptedWithoutChange")<{ readonly fileLabel: string; readonly accepted: number }> {}
 /**
  * A review or a response whose structure is invalid (decision Q3 of the functional design review). Since issue #151 the
@@ -346,16 +348,14 @@ export type RunError =
 const indent = (changes: readonly Change[]): string => changes.map((change) => `\n  ${renderChange(change)}`).join("");
 
 /**
- * Issue #280 (S13): the opening of a RecordsChanged halt, worded by the role of the agent whose call the records guard
- * covered: the implementer's read-only response, or a review turn of a Claude Code reviewer.
+ * The opening of a RecordsChanged halt: since issue #265 it names the guarded call, and by issue #280 (S13) the role of
+ * the agent whose call it is: one of the implementer's guarded calls, or a review turn of a Claude Code reviewer.
  */
-const recordsChangedLead = (agent: Agent): string => {
-  switch (roleOf(agent)) {
-    case "implementer":
-      return `a record under plan-review/ changed during a read-only response of ${ROLE_DISPLAY.implementer.phrase} (a work response may not change any file). ${eitherChanged("implementer", null)}`;
-    case "reviewer":
-      return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agent)} (a review turn may not change any file). ${eitherChanged("reviewer", null)}`;
+const recordsChangedLead = (call: GuardedCall): string => {
+  if (call === "reviewTurn") {
+    return `a record under plan-review/ changed during a review turn of ${theRoleAndAgent(agentOfGuardedCall(call))} (a review turn may not change any file). ${eitherChanged("reviewer", null)}`;
   }
+  return `a record under plan-review/ changed during ${guardedCallPhrase(call)} of ${ROLE_DISPLAY.implementer.phrase}, which may not change a record. ${eitherChanged("implementer", null)}`;
 };
 /** The sentence every halt of a guard closes with: the role whose call the guard covered, or another process. */
 const eitherChanged = (role: Role, example: string | null): string =>
@@ -375,7 +375,7 @@ export const describe = (error: RunErrorFields): string => {
     case "ReviewedFileChanged":
       return changedDuringReview(error.fileLabel, error.changes);
     case "RecordsChanged":
-      return `${recordsChangedLead(error.agent)}${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
+      return `${recordsChangedLead(error.call)}${ownTemporaryNote(error.changes.map((c) => c.path).filter(isOwnTemporary))}${indent(error.changes)}`;
     case "AcceptedWithoutChange":
       return `${roleAtStart("implementer")} accepted ${error.accepted} issues in full or in part but ${error.fileLabel} is unchanged`;
     case "RoundInvalid":
@@ -488,7 +488,7 @@ const RunErrorData = Schema.Union([
   Schema.Struct({ _tag: Schema.Literal("UserStopped"), where: Schema.String }),
   Schema.Struct({ _tag: Schema.Literal("ProjectChanged"), during: Schema.Literals(["planning", "review"]), fileLabel: Schema.NullOr(Schema.String), changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("ReviewedFileChanged"), fileLabel: Schema.String, changes: Schema.Array(ChangeData) }),
-  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), agent: ClaudeAgentRecord, changes: Schema.Array(ChangeData) }),
+  Schema.Struct({ _tag: Schema.Literal("RecordsChanged"), call: Schema.Literals(GUARDED_CALLS), changes: Schema.Array(ChangeData) }),
   Schema.Struct({ _tag: Schema.Literal("AcceptedWithoutChange"), fileLabel: Schema.String, accepted: Schema.Number }),
   Schema.Struct({
     _tag: Schema.Literal("RoundInvalid"),

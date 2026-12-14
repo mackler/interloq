@@ -121,7 +121,7 @@ test("(5b) an invalid reply of the fallback is repaired on the fallback session"
 test("(7) a fallback turn that changes a guarded record halts with RecordsChanged", async () => {
   const { code, probe } = await runWiring({ steps: [{ output: noQuestions, plan: "v1" }], reviews: [declined], fallbackReviews: [{ issues: [], editRecord: "plan.md" }], execs: [finished] });
   assert.equal(code, 1);
-  assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
+  assert.match(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed during a review turn/);
 });
 
 test("(6) a repair turn of a Codex reply stays on Codex in a cycle where another part fell back", async () => {

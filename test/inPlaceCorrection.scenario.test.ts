@@ -218,9 +218,29 @@ for (const [label, file] of [["the previous batch's record", "work-review-1/in-p
     const conversation = read(probe.dir, "conversation.md");
     assert.match(conversation, /Halted \(exit code 1\)/);
     assert.ok(conversation.slice(conversation.lastIndexOf("Halted")).includes(path.basename(file)), conversation.slice(-1500));
+    // Issue #265: the halt names the guarded call, a correction made in place.
+    assert.ok(conversation.slice(conversation.lastIndexOf("Halted")).includes(prompts.guardedCallPhrase("inPlaceCorrection")), conversation.slice(-1500));
     assert.equal(inPlaceCalls(probe), 2);
   });
 }
+
+// Issue #265: an amendment of the report alone that edits a guarded record halts naming the amendment.
+test("(9b) the records guard over the amendment of the report names the amendment", async () => {
+  const A = "W1-R1-1-1";
+  const { probe, code } = runProgram({
+    steps: [
+      { output: noQuestions, plan: "v1" },
+      response(disposition(A, "records")),
+      { output: { amendments: [{ id: A, text: "the report omitted it" }] }, editRecord: { file: "plan.md", content: "x" } },
+    ],
+    reviews: reviews(3),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty(), empty()] },
+  });
+  assert.equal(await code, 1);
+  const conversation = read(probe.dir, "conversation.md");
+  const halt = conversation.slice(conversation.lastIndexOf("Halted"));
+  assert.ok(halt.includes(prompts.guardedCallPhrase("recordsAmendment")) && !halt.includes("work response"), conversation.slice(-1500));
+});
 
 test("(10) S11: records amended at cycle 2's end, then raised again as trivial in cycle 3: work, planning phase 2, no in-place call", async () => {
   const A = "W1-R1-1-1";

@@ -12,6 +12,8 @@ import fc from "fast-check";
 import { askOffering, byLine, numberedOptions, permissionDraft, type QuestionDraft, withContext } from "../src/offer.ts";
 import { blockPieces, literalsOf, piecesText, plainBlocks, valueTokensOf } from "../src/pieces.ts";
 import * as prompts from "../src/prompts.ts";
+import { guardedCallPhrase } from "../src/prompts.ts";
+import { describe, type RecordsChanged } from "../src/errors.ts";
 import { contextValidation, programWritten, writeContext } from "../src/questionContext.ts";
 import { attachedOf, questionProblems } from "../src/question.ts";
 import type { Block, Piece, QuestionContext } from "../src/schema.ts";
@@ -226,6 +228,15 @@ test("the context call is made with the readProject capability", async () => {
 test("a context call that changes a guarded record halts with RecordsChanged; the fallback does not catch it", async () => {
   const { written } = run({ contexts: [{ output: good, editRecord: { file: "foreign.md", content: "x" } }] });
   await assert.rejects(written(), (e: unknown) => (e as { _tag?: string })._tag === "RecordsChanged");
+});
+
+// Issue #265: the halt names the context call that was guarded, never a work response.
+test("a context call's RecordsChanged names the context call", async () => {
+  const { written } = run({ contexts: [{ output: good, editRecord: { file: "foreign.md", content: "x" } }] });
+  const error = await written().then(() => null, (e: unknown) => e as RecordsChanged);
+  assert.equal(error?.call, "context");
+  const text = describe(error!);
+  assert.ok(text.includes(guardedCallPhrase("context")) && !text.includes("work response"), text);
 });
 
 test("a context call that changes the project halts with ProjectChanged; the fallback does not catch it", async () => {

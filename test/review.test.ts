@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect, Layer, Result } from "effect";
 import { UserStopped } from "../src/errors.ts";
+import type { RecordsChanged } from "../src/errors.ts";
 import { decodeValidating, decodeWithRepair, planningCall, type Repair } from "../src/review.ts";
 import { Planner } from "../src/services.ts";
 import { noDecider, pathsOf, ScriptedPlanner, ScriptedUi, questionOf , TEST_ROOT } from "./helpers.ts";
@@ -400,6 +401,7 @@ test("an inPlace planning call that changes the project does not halt; one that 
   assert.ok(Result.isSuccess(touched), String(Result.isFailure(touched) ? touched.failure._tag : ""));
   const recorded = await guardedCall("inPlace", { editRecord: { file: "plan.json", content: "{}" } });
   assert.ok(Result.isFailure(recorded) && recorded.failure._tag === "RecordsChanged", JSON.stringify(recorded));
+  assert.equal((recorded.failure as RecordsChanged).call, "inPlaceCorrection");
   const records = await guardedCall("records", { touchProject: true });
   assert.ok(Result.isFailure(records) && records.failure._tag === "ProjectChanged", JSON.stringify(records));
 });

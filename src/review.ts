@@ -5,6 +5,7 @@
 import { Effect, Fiber, Ref, Result, Schema } from "effect";
 import { type RunRoot, type SubjectId, subjectDir } from "./artifacts.ts";
 import { type Agent, theRoleAndAgent } from "./agents.ts";
+import { guardedCallOf, type GuardedCall } from "./guardedCall.ts";
 import { AgentReplyInvalid, ClaudeSessionTooLong, type PlannerSessionTooLong, type CodexThreadNotResumable, type ReviewSessionTooLong, ProjectChanged, RecordsChanged, ReviewedFileChanged, type RunError, type UserStopped } from "./errors.ts";
 import type { LoopResult } from "./uiEvents.ts";
 import { largestInput, threadAfter, type ReviewThread } from "./reviewThread.ts";
@@ -341,10 +342,13 @@ export type Fallback = Readonly<{ prompt: string; capability: PlanningCapability
 
 /**
  * A call in which Claude Code may write only under plan-review/ ("records"), or change nothing ("readOnly", a work
- * response; "readProject", the context call of a question, which may read the project). Halts if the project changed;
- * a call that may change nothing, its repair turn included, also halts if a guarded record under plan-review/ changed (RecordsChanged; the program's own writes are not guarded, src/artifacts.ts).
+ * response or the amendment of an execution's report; "readProject", the context call of a question, which may read the
+ * project), or change the project ("inPlace", a correction made in place). Halts if the project changed; a call whose
+ * capability is not "records", its repair turn included, also halts if a guarded record under plan-review/ changed
+ * (RecordsChanged, naming the guarded call: `guarded`, else `guardedCallOf` its purpose and capability; issue #265; the
+ * program's own writes are not guarded, src/artifacts.ts).
  */
-export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", initialCapability: PlanningCapability = "records", validate: Validation<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK, replay: Replay = HALTS, fallback: Fallback | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
+export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", initialCapability: PlanningCapability = "records", validate: Validation<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK, replay: Replay = HALTS, fallback: Fallback | null = null, guarded: GuardedCall | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
   Effect.gen(function* () {
     // Issue #285 (decision Q1): the capability of the call's requests, the fallback's once the first request fell back.
     const capabilityNow = yield* Ref.make(initialCapability);
@@ -371,15 +375,15 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
         const projectGuarded = capability !== "inPlace" && guardsPlanningProject(mode);
         const fresh = freshPromptOf(yield* Ref.get(chain), text);
         const before = projectGuarded ? yield* store.projectSnapshot() : null;
-        const recordsBefore = capability !== "records" ? yield* store.recordsBaseline() : null;
+        const recordsBefore = capability !== "records" ? { baseline: yield* store.recordsBaseline(), call: guarded ?? guardedCallOf(purpose, capability) } : null;
         const check = Effect.gen(function* () {
           if (before !== null) {
             const changes = compareSnapshots(before, yield* store.projectSnapshot());
             if (changes.length > 0) return yield* Effect.fail(new ProjectChanged({ during: "planning", fileLabel: null, changes }));
           }
           if (recordsBefore !== null) {
-            const records = yield* store.recordsChangedSince(recordsBefore);
-            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ agent: "claude", changes: records }));
+            const records = yield* store.recordsChangedSince(recordsBefore.baseline);
+            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ call: recordsBefore.call, changes: records }));
           }
         });
         // Issue #285 (S9): the replacement's prompt, held while the planner has no session, so that a retry of a replacement
@@ -704,7 +708,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
           const agentNow = (yield* Ref.get(thread.session)).agent;
           if (recordsBefore !== null && agentNow !== "codex") {
             const records = yield* store.recordsChangedSince(recordsBefore);
-            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ agent: agentNow, changes: records }));
+            if (records.length > 0) return yield* Effect.fail(new RecordsChanged({ call: "reviewTurn", changes: records }));
           }
         });
         const current = yield* Ref.make(text);

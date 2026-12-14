@@ -2,6 +2,7 @@
 // reviewer; the Claude Code errors carry their agent, decoded as the implementer where an older record lacks it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { guardedCallPhrase } from "../src/prompts.ts";
 import { AGENTS, type ClaudeAgent, CLAUDE_AGENTS, ROLE_DISPLAY, roleAndAgent, roleOf, theRoleAndAgent } from "../src/agents.ts";
 import { AcceptedWithoutChange, AgentReplyInvalid, ClaudeCallFailed, ClaudeSessionTooLong, CodexCallFailed, decodeRunError, describe, ProjectChanged, RecordsChanged, ReviewedFileChanged } from "../src/errors.ts";
 import * as prompts from "../src/prompts.ts";
@@ -47,21 +48,24 @@ test("a recorded Claude Code error without its agent decodes as the implementer'
 // Issue #280 (S13): RecordsChanged names the role of the agent whose call the records guard covered.
 test("RecordsChanged names the role of its agent", () => {
   const changed = [{ kind: "content_changed" as const, path: "plan.md" }];
-  const implementer = describe(new RecordsChanged({ agent: "claude", changes: changed }));
-  assert.ok(namesRole(implementer, "implementer") && !namesAgentBare(implementer), implementer);
-  const reviewer = describe(new RecordsChanged({ agent: "claudeReviewer", changes: changed }));
+  for (const call of ["workResponse", "context"] as const) {
+    const implementer = describe(new RecordsChanged({ call, changes: changed }));
+    assert.ok(namesRole(implementer, "implementer") && !namesAgentBare(implementer), implementer);
+  }
+  const reviewer = describe(new RecordsChanged({ call: "reviewTurn", changes: changed }));
   assert.ok(namesRole(reviewer, "reviewer"), reviewer);
   assert.ok(reviewer.includes(theRoleAndAgent("claudeReviewer")), reviewer);
   assert.ok(!reviewer.includes(ROLE_DISPLAY.implementer.phrase), reviewer);
   assert.ok(!namesAgentBare(reviewer), reviewer);
 });
 
-test("RecordsChanged decodes its agent", () => {
+test("RecordsChanged decodes its call", () => {
   const changed = [{ kind: "removed", path: "requirements.md" }];
-  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", changes: changed }), { _tag: "RecordsChanged", agent: "claude", changes: changed });
-  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", agent: "claudeReviewer", changes: changed }), { _tag: "RecordsChanged", agent: "claudeReviewer", changes: changed });
-  // Code review 3 (S30): the guard covers Claude Code's calls alone, so a recorded Codex agent does not decode.
-  assert.equal(decodeRunError({ _tag: "RecordsChanged", agent: "codex", changes: [] }), null);
+  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", call: "context", changes: changed }), { _tag: "RecordsChanged", call: "context", changes: changed });
+  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", call: "reviewTurn", changes: changed }), { _tag: "RecordsChanged", call: "reviewTurn", changes: changed });
+  // Issue #265: the call is required, and only a guarded call decodes.
+  assert.equal(decodeRunError({ _tag: "RecordsChanged", changes: [] }), null);
+  assert.equal(decodeRunError({ _tag: "RecordsChanged", call: "codex", changes: [] }), null);
 });
 
 // Code review 3 (S31): the texts the refactor of the halts' shared sentence must keep, written out as literals.
@@ -74,11 +78,15 @@ test("halt texts kept by the refactor", () => {
   assert.equal(describe(new ProjectChanged({ during: "review", fileLabel: "plan.json", changes: [] })), review);
   assert.equal(describe(new ReviewedFileChanged({ fileLabel: "plan.json", changes: [] })), review);
   assert.equal(
-    describe(new RecordsChanged({ agent: "claude", changes: [] })),
-    "a record under plan-review/ changed during a read-only response of the implementer (a work response may not change any file). Either the implementer changed it, or another process did.",
+    describe(new RecordsChanged({ call: "workResponse", changes: [] })),
+    `a record under plan-review/ changed during ${guardedCallPhrase("workResponse")} of the implementer, which may not change a record. Either the implementer changed it, or another process did.`,
   );
   assert.equal(
-    describe(new RecordsChanged({ agent: "claudeReviewer", changes: [] })),
+    describe(new RecordsChanged({ call: "context", changes: [] })),
+    `a record under plan-review/ changed during ${guardedCallPhrase("context")} of the implementer, which may not change a record. Either the implementer changed it, or another process did.`,
+  );
+  assert.equal(
+    describe(new RecordsChanged({ call: "reviewTurn", changes: [] })),
     "a record under plan-review/ changed during a review turn of the reviewer (Claude Code) (a review turn may not change any file). Either the reviewer changed it, or another process did.",
   );
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { describe, RecordsChanged } from "../src/errors.ts";
-import { ownTemporaryNote } from "../src/prompts.ts";
+import { guardedCallPhrase, ownTemporaryNote } from "../src/prompts.ts";
 import { temporaryNameOf } from "../src/snapshot.ts";
 
 const p = temporaryNameOf("work-review-2/review-6-step-S18.json", 22624, 700);
@@ -22,19 +22,19 @@ test("the note names each temporary file as Interloq's own, and is empty for non
 });
 
 test("the halt of a temporary file of Interloq's own write says so", () => {
-  const text = describe(new RecordsChanged({ agent: "claude", changes: [{ kind: "added", path: p }] }));
+  const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: p }] }));
   assert.ok(text.includes("a defect of Interloq"));
   assert.ok(text.includes(ownTemporaryNote([p])));
 });
 
 test("the halt of a record alone is unchanged (role names)", () => {
-  const text = describe(new RecordsChanged({ agent: "claude", changes: [{ kind: "added", path: "plan.md" }] }));
-  assert.equal(text, "a record under plan-review/ changed during a read-only response of the implementer (a work response may not change any file). Either the implementer changed it, or another process did.\n  added: plan.md");
+  const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: "plan.md" }] }));
+  assert.equal(text, `a record under plan-review/ changed during ${guardedCallPhrase("workResponse")} of the implementer, which may not change a record. Either the implementer changed it, or another process did.\n  added: plan.md`);
   assert.ok(!text.includes("a defect of Interloq"));
 });
 
 test("a halt naming a record and a temporary file names only the temporary file as Interloq's own", () => {
-  const text = describe(new RecordsChanged({ agent: "claude", changes: [{ kind: "added", path: "plan.md" }, { kind: "added", path: p }] }));
+  const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: "plan.md" }, { kind: "added", path: p }] }));
   assert.ok(text.includes(ownTemporaryNote([p])));
   assert.ok(!text.includes(ownTemporaryNote(["plan.md", p])));
 });
@@ -45,7 +45,7 @@ test("every name temporaryNameOf builds is named Interloq's own in the halt", ()
   fc.assert(
     fc.property(file, fc.nat(), fc.nat(), (f, pid, n) => {
       const name = temporaryNameOf(f, pid, n);
-      const text = describe(new RecordsChanged({ agent: "claude", changes: [{ kind: "added", path: name }] }));
+      const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: name }] }));
       return text.includes("a defect of Interloq") && text.includes(name);
     }),
     { numRuns: 200 },

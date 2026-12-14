@@ -498,7 +498,7 @@ export function workSubject(task: string, phase: number, withRequirements: boole
       Effect.gen(function* () {
         const store = yield* Store;
         const { entries, report } = yield* correctionContext;
-        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)), null, ASK, UNCHANGED);
+        const call = yield* planningCall(prompts.recordsAmendmentPrompt(store.root, phase, issues, entries, report), S.RecordsAmendment, "planning", "readOnly", recordsAmendmentValidation(issues.map((i) => i.id)), null, ASK, UNCHANGED, null, "recordsAmendment");
         const texts = new Map(call.output.amendments.map((a) => [a.id, a.text] as const));
         const amendments = issues.map((i) => ({ id: i.id, round: i.round, text: texts.get(i.id) ?? "" }));
         // Issue #269: the batch's record, so the next cycle that reviews it is told of it.
