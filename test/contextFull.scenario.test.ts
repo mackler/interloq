@@ -201,9 +201,11 @@ test("(j) a stage part refused after the whole part fell back goes to the fallba
 
 test("(k) a stage part's refused resume after the whole part fell back goes to the fallback, its line naming the fallback", async () => {
   const held = fellBackGate();
+  // The whole part is declined only once the stage part's request is with Codex, so the switch comes during that request.
+  const stageSent = fellBackGate();
   const { wiring, probe } = testWiring(tempRepo(), codeReview({
-    stage: [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: RESUME_REFUSED, gate: held.gate }],
-    whole: [{ issues: [] }, declined],
+    stage: [{ issues: [{ ...issue("W1-R1-1-1"), location: "S1" }] }, { issues: [], failure: RESUME_REFUSED, gate: () => (stageSent.onStart(), held.gate()) }],
+    whole: [{ issues: [] }, { ...declined, gate: stageSent.gate }],
     fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
     secondCycle: true,
   }));
@@ -223,9 +225,11 @@ test("(k) a stage part's refused resume after the whole part fell back goes to t
 
 test("(l) a stage part's transport retry after the whole part fell back goes to the fallback with the full request", async () => {
   const held = fellBackGate();
+  // The whole part is declined only once the stage part's request is with Codex, so the switch comes during that request.
+  const stageSent = fellBackGate();
   const { wiring, probe } = testWiring(tempRepo(), codeReview({
-    stage: [{ issues: [], fault: "connection reset", gate: held.gate }, { issues: [] }],
-    whole: [declined],
+    stage: [{ issues: [], fault: "connection reset", gate: () => (stageSent.onStart(), held.gate()) }, { issues: [] }],
+    whole: [{ ...declined, gate: stageSent.gate }],
     fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }],
   }));
   const code = await runProgram(wiring, probe.project);
@@ -234,4 +238,71 @@ test("(l) a stage part's transport retry after the whole part fell back goes to 
   const stagePrompts = probe.reviewer.fallbackPrompts.filter((p) => p.startsWith(reviewPartLine(STAGE)));
   assert.equal(stagePrompts.length, 1);
   assert.ok(stagePrompts[0]!.includes(STEP_TEXT), stagePrompts[0]!.slice(0, 600));
+});
+
+test("(m) a stage part's request delayed by its baselines until the whole part fell back goes to the fallback, not to Codex", async () => {
+  const held = fellBackGate();
+  // From the code review's change record on, the second project snapshot taken is the stage part's first baseline read
+  // (the parts start in order, the whole part first); it is held until the whole part's fallback turn has begun.
+  let counting = false;
+  let snapshots = 0;
+  const store = (s: StoreShape): StoreShape => ({
+    ...s,
+    changeRecord: (phase, since) => s.changeRecord(phase, since).pipe(Effect.tap(() => Effect.sync(() => { counting = true; }))),
+    projectSnapshot: () =>
+      Effect.suspend(() => {
+        if (counting) snapshots += 1;
+        const hold = counting && snapshots === 2;
+        return hold ? Effect.promise(() => held.gate()).pipe(Effect.andThen(s.projectSnapshot())) : s.projectSnapshot();
+      }),
+  });
+  const { wiring, probe } = testWiring(tempRepo(), {
+    ...codeReview({ stage: [{ issues: [] }], whole: [declined], fallbackReviews: [{ issues: [], onStart: held.onStart }, { issues: [] }] }),
+    store,
+  });
+  const code = await runProgram(wiring, probe.project);
+  assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
+  assert.deepEqual(probe.ui.asked, []);
+  assert.equal(probe.reviewer.partPrompts.length, 0, "no Codex request of the stage part");
+  const stagePrompts = probe.reviewer.fallbackPrompts.filter((p) => p.startsWith(reviewPartLine(STAGE)));
+  assert.equal(stagePrompts.length, 1);
+  assert.ok(stagePrompts[0]!.includes(STEP_TEXT) && !stagePrompts[0]!.includes(STAGE_STEPS_BY_REFERENCE_SENTENCE), stagePrompts[0]!.slice(0, 600));
+  assert.equal(probe.ui.said.filter((l) => l.includes(`declined (${USAGE_LIMIT})`)).length, 1, "the switch said once");
+});
+
+test("(n) the switch to the fallback is said once, naming the declined request's reason, while another part moves meanwhile", async () => {
+  // The whole part is declined; its fallback session's start is held until the stage part, whose turn waits for that
+  // start and then faults, has made its own move to the fallback on its retry.
+  let fell: () => void = () => undefined;
+  const fellBack = new Promise<void>((resolve) => {
+    fell = resolve;
+  });
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { wiring, probe } = testWiring(tempRepo(), codeReview({
+    stage: [{ issues: [], fault: "connection reset", gate: () => fellBack }, { issues: [] }],
+    whole: [declined],
+    fallbackReviews: [{ issues: [] }, { issues: [] }],
+  }));
+  probe.reviewer.fallbackStartGate = (start) => {
+    if (start === 1) {
+      fell();
+      return released;
+    }
+    // The declining part resumes only after the moving part has finished its move.
+    setTimeout(release, 300);
+    return Promise.resolve();
+  };
+  const code = await runProgram(wiring, probe.project);
+  assert.equal(code, 0, failedWith(code, probe.dir, probe.ui.said));
+  assert.deepEqual(probe.ui.asked, []);
+  const isSwitch = (l: string) => l.includes("makes the rest of this");
+  const said = probe.ui.said.filter(isSwitch);
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.ok(said[0]!.includes(`declined (${USAGE_LIMIT})`), said[0]);
+  const written = conversation(probe.dir).split("\n").filter(isSwitch);
+  assert.equal(written.length, 1, written.join("\n"));
+  assert.ok(written[0]!.includes(`declined (${USAGE_LIMIT})`), written[0]);
 });

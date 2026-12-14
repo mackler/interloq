@@ -785,8 +785,16 @@ export class ScriptedReviewer implements ReviewerShape {
   fallbackModel = "claude-sonnet-fallback";
   /** Issue #276: records a usage line for a turn of a Claude Code reviewer's session, set by the test layers over the run's Store. */
   record: ((agent: "claudeReviewer", session: string) => Effect.Effect<void>) | null = null;
+  /** Issue #268 (code review 2, W2-R2-5-1): waited for, given the start's count from 1, before each fallback session starts. */
+  fallbackStartGate: ((start: number) => Promise<void>) | null = null;
+  private fallbackStarts = 0;
   get fallback(): ReviewerShape["fallback"] {
-    return this.fallbackReviews === null ? null : this.sessionFrom("fallback");
+    if (this.fallbackReviews === null) return null;
+    return Effect.suspend(() => {
+      const gate = this.fallbackStartGate;
+      const start = ++this.fallbackStarts;
+      return gate === null ? this.sessionFrom("fallback") : Effect.promise(() => gate(start)).pipe(Effect.andThen(this.sessionFrom("fallback")));
+    });
   }
   /** Each start is a new "thread": the session remembers its phase number so that a test can see which calls shared one. */
   get startPhase(): Effect.Effect<ReviewSession> {

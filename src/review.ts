@@ -159,6 +159,8 @@ const bothChecks =
  */
 /** Issue #268: whether a part's request is its full one or its shorter one (`ReviewPartPrompt.shortened`). */
 type RequestDetail = "full" | "shortened";
+/** Code review 2, W1-R1-3-1: whether a review call is an ordinary review request or a repair turn of a reply. */
+type ReviewCallKind = "review" | "repair";
 export type ReviewPartPrompt = Readonly<{ part: prompts.ReviewPart; prompt: (root: RunRoot, round: number, thread: ReviewThread) => string; shortened: ((root: RunRoot, round: number, thread: ReviewThread) => string) | null }>;
 const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], number>> = { minor: 0, major: 1, blocking: 2 };
 /**
@@ -664,19 +666,22 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
       return (yield* Ref.get(fellBack)) && reviewer.fallback !== null ? yield* reviewer.fallback : yield* reviewer.startPhase;
     });
     /**
-     * Issue #276: moves a part onto a fallback session, its inputs counted afresh; the first time in the loop, says and
-     * writes the switch and names the fallback reviewer's model. `declined` is Codex's message where this part's own
-     * request was declined, null where another part's was.
+     * Issue #276: moves a part onto a fallback session, its inputs counted afresh. `declined` is Codex's message where
+     * this part's own request was declined, null where another part's was. Only a call whose request was declined says
+     * and writes the switch and names the fallback reviewer's model, the first in the loop to do so; it claims the
+     * announcement before it sets the switch, so a part that sees the switch never announces it with no reason
+     * (code review 2, W2-R2-5-1).
      */
     const toFallback = (part: PartThread, round: number, declined: string | null) =>
       Effect.gen(function* () {
         if (reviewer.fallback === null) return;
+        const announce = declined !== null && !(yield* Ref.getAndSet(announced, true));
         yield* Ref.set(fellBack, true);
         const session = yield* reviewer.fallback;
         yield* Ref.set(part.session, session);
         yield* Ref.set(part.inputs, []);
-        if (!(yield* Ref.getAndSet(announced, true))) {
-          yield* sayAndWrite(prompts.fallbackReviewerLine(heading, round, declined ?? "", session.model ?? "", pass));
+        if (announce) {
+          yield* sayAndWrite(prompts.fallbackReviewerLine(heading, round, declined, session.model ?? "", pass));
           yield* ui.notify({ _tag: "ModelNamed", model: { agent: "claudeReviewer", name: session.model ?? "" } });
         }
       });
@@ -695,10 +700,13 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      * halt after at most three; a refusal on a thread that held a turn needs a turn on the replacement, and so a transport
      * fault on it in between, bounded by the logical turn's one transport retry budget. Once the loop fell back to the
      * fallback reviewer, through this part or another, no request of the part goes to Codex: a Codex refusal received
-     * after the switch is not escalated, and the part's next attempt moves to the fallback; the fallback is never given a
-     * shortened request (W1-R1-1, W1-R1-3-1).
+     * after the switch is not escalated, and the fallback is never given a shortened request (W1-R1-1, W1-R1-3-1). The
+     * caller says what the call is: an ordinary review request is moved to the fallback immediately before any attempt,
+     * its first included, where the loop fell back, so a request delayed by its baselines still reaches the fallback; a
+     * repair turn's first attempt stays on the session whose reply it repairs, and only its repeated attempts move
+     * (code review 2, W1-R1-3-1).
      */
-    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null) =>
+    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null, kind: ReviewCallKind) =>
       Effect.gen(function* () {
         const projectBefore = yield* store.projectSnapshot();
         // Issue #276: the records guard of a read-only call over a turn a Claude Code reviewer makes (behavior 3); taken
@@ -758,11 +766,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         const fallenBack = Ref.get(fellBack).pipe(Effect.map((fell) => fell && reviewer.fallback !== null));
         const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | CodexContextFull | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
           Effect.gen(function* () {
-            // W1-R1-1: once the loop fell back, a part still on Codex moves to the fallback before a repeated attempt of
-            // this logical turn is sent (another part's switch during this part's escalation or before its transport
-            // retry); the call's first attempt stays where the caller put it, so a repair turn stays on the session whose
-            // reply it repairs (issue #276).
-            if ((yield* Ref.getAndSet(attempted, true)) && (yield* fallenBack) && (yield* Ref.get(thread.session)).agent === "codex") yield* movedToFallback(null);
+            const repeated = yield* Ref.getAndSet(attempted, true);
+            if ((kind === "review" || repeated) && (yield* fallenBack) && (yield* Ref.get(thread.session)).agent === "codex") yield* movedToFallback(null);
             const session = yield* Ref.get(thread.session);
             const reply = yield* Effect.result(session.review(yield* Ref.get(current), subject.reviewSchema));
             yield* check;
@@ -1016,11 +1021,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                   if (moved) yield* toFallback(part, command.round, null);
                   // Issue #208: the previous response's unexplained change, which this review examines, follows the prompt.
                   const prompt = promptFor(part, command.round, moved ? "new" : threads[i]!, command.unexplained, note);
-                  const call = (text: string) => reviewCall(part, text, command.round, command.unexplained, note).pipe(Effect.map((reply) => reply.text));
-                  const first = yield* call(prompt);
+                  const call = (text: string, kind: ReviewCallKind) => reviewCall(part, text, command.round, command.unexplained, note, kind).pipe(Effect.map((reply) => reply.text));
+                  const first = yield* call(prompt, "review");
                   // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first;
                   // issue #276: under the agent of the session that produced it.
-                  const { value } = yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, first, (r) => call(withCycleNote(r.prompt, note)), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
+                  const { value } = yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, first, (r) => call(withCycleNote(r.prompt, note), "repair"), reviewValidation, rawSave(command.round, single ? "review" : { reviewPart: part.key }));
                   return { part, call, review: value };
                 }),
               { concurrency: "unbounded" },
@@ -1032,7 +1037,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             for (const { part, call, review } of replies) {
               const collides = review.issues.some((i) => !logIds.has(i.id) && used.has(i.id));
               const repaired = collides
-                ? (yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note)), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
+                ? (yield* decodeValidating(Ref.get(part.session).pipe(Effect.map((session) => session.agent)), reviewText, JSON.stringify(review), (r) => call(withCycleNote(r.prompt, note), "repair"), bothChecks(reviewValidation, partCollisionValidation(new Set(used), prompts.idForm(`${idPrefixOf(id)}${idNumber}`, command.round, part.part))), rawSave(command.round, { reviewPart: part.key }))).value
                 : review;
               for (const i of repaired.issues) if (!logIds.has(i.id)) used.add(i.id);
               merged.push({ key: part.key, review: repaired });
