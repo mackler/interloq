@@ -24,8 +24,8 @@
      band differs from every other kind's, from the panel behind it and from Claude's and Codex's bubbles on it, in the
      light scheme and the dark one, and its label keeps a contrast of 4.5 on it: layout test L49 measures all of it.
      The bands are M3 roles mixed in OKLab; the error roles are left out, since the page keeps them for halts. Issue
-     #256: measured again under the vibrant scheme, the questions band moved to 80 %, the work band to 52 % of tertiary,
-     and the update and execution bands' labels to the role each needs on its band. */
+     #256: measured again under the vibrant scheme, the questions band moved to 80 %, the work band to 52 % surface
+     mixed with tertiary, and the update and execution bands' labels to the role each needs on its band. */
   --band-update: var(--m3c-primary-container);
   --band-questions: color-mix(in oklab, var(--m3c-surface-container-lowest) 80%, var(--m3c-secondary));
   --band-planning: color-mix(in oklab, var(--m3c-surface-container-lowest) 64%, var(--m3c-secondary));

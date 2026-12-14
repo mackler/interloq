@@ -731,7 +731,8 @@ test.describe("the tests of the tabs server, in order", () => {
 
   // Issue #256: the error color that marks halts and opposing arguments, and the answer countdown, keep their contrast
   // in the light scheme and in the dark one. Both are M3 roles used directly, so no mix of web/src/theme.css adjusts
-  // them; the thresholds are WCAG's: 4.5 for text, 3 for the countdown's indicator (1.4.11).
+  // them; the thresholds are WCAG's: 4.5 for text, 3 for the countdown's indicator (1.4.11). It also measures the text of a
+  // destructive filled button, ConfirmEndDialog's confirming button: on-error on error.
   for (const scheme of ["light", "dark"] as const) {
     test(`(L52) the error color and the countdown keep their contrast in the ${scheme} scheme`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -741,6 +742,7 @@ test.describe("the tests of the tabs server, in order", () => {
       const pairs: readonly (readonly [string, string, number])[] = [
         ...["--m3c-surface", "--m3c-surface-container-low", "--m3c-surface-container", "--m3c-surface-container-high"].map((bg) => ["--m3c-error", bg, 4.5] as const),
         ["--m3c-on-error-container", "--m3c-error-container", 4.5],
+        ["--m3c-on-error", "--m3c-error", 4.5],
         ["--m3c-on-surface-variant", "--m3c-surface", 4.5],
         ["--m3c-on-surface-variant", "--m3c-surface-container-low", 4.5],
         ...["--m3c-secondary-container", "--m3c-surface", "--m3c-surface-container-low"].map((bg) => ["--m3c-primary", bg, 3] as const),

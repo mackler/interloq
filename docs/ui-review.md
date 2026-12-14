@@ -557,5 +557,5 @@ default) for an answer, after which the run stops waiting for it.
   labels to the on-role each needs on its band.
 - **The error color and the countdown (issue #256).** Layout test L52 guards, in both schemes, the contrast of the error
   color that marks halts and opposing arguments on the surface and its containers, of the error-container pair, of the
-  answer countdown's text, and of its indicator against its track and background, each at its WCAG threshold (4.5 for
+  on-error text of ConfirmEndDialog's confirming button on the error color, of the answer countdown's text, and of its indicator against its track and background, each at its WCAG threshold (4.5 for
   text, 3 for the indicator); no pair is held to a floor below it.
