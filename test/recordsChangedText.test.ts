@@ -27,11 +27,13 @@ test("the halt of a temporary file of Interloq's own write says so", () => {
   assert.ok(text.includes(ownTemporaryNote([p])));
 });
 
-test("the halt of a record alone is unchanged (role names)", () => {
-  const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: "plan.md" }] }));
-  assert.equal(text, `a record under plan-review/ changed during ${guardedCallPhrase("workResponse")} of the implementer, which may not change a record. Either the implementer changed it, or another process did.\n  added: plan.md`);
-  assert.ok(!text.includes("a defect of Interloq"));
-});
+for (const call of ["workResponse", "context"] as const) {
+  test(`the halt of a record alone during the call ${call} names the call (role names)`, () => {
+    const text = describe(new RecordsChanged({ call, changes: [{ kind: "added", path: "plan.md" }] }));
+    assert.equal(text, `a record under plan-review/ changed during ${guardedCallPhrase(call)} of the implementer, which may not change a record. Either the implementer changed it, or another process did.\n  added: plan.md`);
+    assert.ok(!text.includes("a defect of Interloq"));
+  });
+}
 
 test("a halt naming a record and a temporary file names only the temporary file as Interloq's own", () => {
   const text = describe(new RecordsChanged({ call: "workResponse", changes: [{ kind: "added", path: "plan.md" }, { kind: "added", path: p }] }));

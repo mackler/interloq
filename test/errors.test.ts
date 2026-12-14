@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sessionTooLongText, suiteStoppedText } from "../src/prompts.ts";
+import { guardedCallPhrase, sessionTooLongText, suiteStoppedText } from "../src/prompts.ts";
 import { CheckCommandInvalid, ClaudeSessionTooLong, ConfigInvalid, DecisionFormatUnreadable, decodeRunError, GitError, haltMessage, ProjectChanged, RecordsChanged, RoundInvalid, RoundLimitStop, SuiteStopped } from "../src/errors.ts";
 
 test("haltMessage reports a typed error with its description", () => {
@@ -35,15 +35,24 @@ test("decodeRunError accepts an instance and a plain payload alike, and haltMess
   assert.equal(decodeRunError(null), null);
 });
 
-// Stage A (finding 1 of docs/gui-review.md).
-test("RecordsChanged names the changed records, round-trips through decodeRunError and is rendered by haltMessage", () => {
-  const error = new RecordsChanged({ call: "workResponse", changes: [{ kind: "content_changed", path: "plan.md" }, { kind: "added", path: "notes/x.md" }] });
-  const message = haltMessage(error);
-  assert.match(message ?? "", /^HALTED: a record under plan-review\/ changed during a work response/);
-  assert.match(message ?? "", /content changed: plan\.md/);
-  assert.match(message ?? "", /added: notes\/x\.md/);
-  assert.deepEqual(decodeRunError({ _tag: "RecordsChanged", call: "workResponse", changes: [{ kind: "removed", path: "requirements.md" }] }), { _tag: "RecordsChanged", call: "workResponse", changes: [{ kind: "removed", path: "requirements.md" }] });
-});
+// Stage A (finding 1 of docs/gui-review.md); issue #265: the halt names the guarded call.
+for (const call of ["workResponse", "context"] as const) {
+  test(`RecordsChanged of the call ${call} names the call and the changed records, and haltMessage renders an instance and a plain value alike`, () => {
+    const changes = [{ kind: "content_changed", path: "plan.md" }, { kind: "added", path: "notes/x.md" }] as const;
+    const instance = new RecordsChanged({ call, changes });
+    const plain = { _tag: "RecordsChanged", call, changes };
+    const message = haltMessage(instance) ?? "";
+    assert.ok(message.startsWith(`HALTED: a record under plan-review/ changed during ${guardedCallPhrase(call)}`), message);
+    assert.match(message, /content changed: plan\.md/);
+    assert.match(message, /added: notes\/x\.md/);
+    assert.equal(haltMessage(plain), message);
+    if (call === "context") assert.ok(!message.includes("work response"), message);
+  });
+  test(`RecordsChanged of the call ${call} round-trips through decodeRunError`, () => {
+    const plain = { _tag: "RecordsChanged", call, changes: [{ kind: "removed", path: "requirements.md" }] };
+    assert.deepEqual(decodeRunError(plain), plain);
+  });
+}
 
 // Issue #14: the user reads "cycle" where the program says "round".
 test("the cycle limit's stop and an invalid cycle are described in cycles", () => {
