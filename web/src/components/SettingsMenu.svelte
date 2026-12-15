@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The settings menu of the top app bar (issue #290): a 48 px M3 standard icon button that opens, under it and aligned
-  // to its end, the page's display and alert settings in M3's menu container: the color scheme (every scheme
+  // The settings menu of the top app bar (issue #290): a 48 px M3 standard icon button whose touch target contributes
+  // 24 px to the bar's row (its item's negative margins), so it adds no height to the bar, and that opens, below it and
+  // aligned to its end, the page's display and alert settings in M3's menu container: the color scheme (every scheme
   // m3-svelte provides, named in words, the current one checked), light or dark, the two alert switches of issue #16
   // and, only while the run shown is in progress, Stop task [recognition rather than recall; aesthetic and minimalist
   // design: the bar keeps what says what runs]. A choice applies at once and leaves the menu open [user control and
@@ -125,7 +126,7 @@
 </div>
 
 <style>
-  .settings { position: relative; flex: none; }
+  .settings { position: relative; flex: none; margin-top: -0.5rem; margin-bottom: -1rem; }
   .icon { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; padding: 0; border: none; border-radius: var(--m3-shape-full); background: transparent; color: var(--m3c-on-surface-variant); cursor: pointer; }
   .icon::before { content: ""; position: absolute; inset: 0.25rem; border-radius: inherit; background: currentColor; opacity: 0; transition: opacity 100ms; }
   .icon:hover::before { opacity: 0.08; }

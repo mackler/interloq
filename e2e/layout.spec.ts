@@ -831,11 +831,31 @@ test.describe("the tests of the tabs server, in order", () => {
       const at = await box(button);
       expect(at.y < title.y + title.height && at.y + at.height > title.y, "the settings button stands on the bar's first line").toBe(true);
       expect(at.x + at.width).toBeLessThanOrEqual(width + 1);
+      // S18: the settings menu adds no height to the bar, its button lies wholly in the window, and its popup opens
+      // below it.
+      const heights = await page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>("header.bar");
+        const settings = bar?.querySelector<HTMLElement>(".settings");
+        if (bar == null || settings == null) return null;
+        const withMenu = bar.getBoundingClientRect().height;
+        settings.style.display = "none";
+        const without = bar.getBoundingClientRect().height;
+        settings.style.display = "";
+        return { withMenu, without };
+      });
+      expect(heights, "the bar and its settings item exist").not.toBeNull();
+      expect(Math.abs(heights!.withMenu - heights!.without), `at ${width} × ${height} the bar is ${heights!.withMenu} px with the settings menu and ${heights!.without} px without it`).toBeLessThanOrEqual(1);
+      expect(at.y, `at ${width} × ${height} the settings button's top is ${at.y}`).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(height + 1);
+      expect(Math.round(at.width), `at ${width} × ${height} the settings button is ${at.width} × ${at.height}`).toBe(48);
+      expect(Math.round(at.height), `at ${width} × ${height} the settings button is ${at.width} × ${at.height}`).toBe(48);
       await expect(page.locator("input[name=desktop-alerts], input[name=sound-alerts]")).toHaveCount(0);
       await openSettings(page);
       const popup = page.locator("[data-settings-popup]");
       await expect(popup).toBeVisible();
       const p = await box(popup);
+      const below = await box(button);
+      expect(p.y, `at ${width} × ${height} the popup's top is ${p.y} and the button's bottom ${below.y + below.height}`).toBeGreaterThanOrEqual(below.y + below.height - 0.5);
       expect(p.x).toBeGreaterThanOrEqual(-1);
       expect(p.x + p.width).toBeLessThanOrEqual(width + 1);
       expect(p.y + p.height).toBeLessThanOrEqual(height + 1);
