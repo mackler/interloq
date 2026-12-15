@@ -38,6 +38,8 @@ export const LONG_RUN_QUESTION = "Which database should the service use?";
 
 /** Issue #261: the parts the suiteParts server's suite announces, and the layout server's, long enough to wrap in a 14rem rail. */
 export const SUITE_PART_NAMES = ["npm run test:unit", "npm run test:web", "npm run test:cli"] as const;
+/** Issue #261 (S93): the suitePartsShortLayout server's parts, one letter each, so a running part's time fits beside its name unless the CSS puts it below. */
+export const SUITE_PART_SHORT_NAMES = ["a", "b", "c"] as const;
 export const SUITE_PART_LONG_NAMES = [
   "npm run test:unit -- the scenarios of every review loop of the program",
   "npm run test:web -- the components of the page mounted in jsdom",

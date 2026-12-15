@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { platformLayer } from "../src/platform.ts";
 import { makeRunManager } from "../src/runManager.ts";
 import { makeWebServer } from "../src/webServer.ts";
-import { SUITE_PART_LONG_NAMES, SUITE_PART_NAMES, ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LIVE_TICK_MS, LONG_ANSWERS, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
+import { SUITE_PART_LONG_NAMES, SUITE_PART_NAMES, SUITE_PART_SHORT_NAMES, ARGUMENT_TIMING_MARKER, LIVE_LONG_LINE, LIVE_LONG_NAME, LIVE_RED_TEXT, LIVE_TICK_MS, LONG_ANSWERS, LONG_RUN_QUESTION, LONG_STEP_LABEL, NARRATION_LONG_COMMAND } from "./longAnswers.ts";
 import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import { E2E_ITEMS, PREPARED_ITEM } from "./ports.ts";
 import { NoTracker } from "../src/errors.ts";
@@ -619,6 +619,14 @@ SCENARIOS.suitePartsLayout = {
   ...SCENARIOS.converge,
   config: { suiteCommand: "./suite.sh" },
   suite: [{ stages: [{ append: announce(SUITE_PART_LONG_NAMES) }, { append: partStarted(LU), afterMs: 1000 }, { append: partEnded(LU), afterMs: 1000 }, { append: partStarted(LW), afterMs: 1000 }], result: "hang" }],
+};
+// Issue #261 (S93): the suitePartsLayout scenario with one-letter part names, so a running part's time would fit beside
+// its name on one line and L50b sees where the CSS puts it.
+const [SA, SB] = SUITE_PART_SHORT_NAMES;
+SCENARIOS.suitePartsShortLayout = {
+  ...SCENARIOS.converge,
+  config: { suiteCommand: "./suite.sh" },
+  suite: [{ stages: [{ append: announce(SUITE_PART_SHORT_NAMES) }, { append: partStarted(SA), afterMs: 1000 }, { append: partEnded(SA), afterMs: 1000 }, { append: partStarted(SB), afterMs: 1000 }], result: "hang" }],
 };
 // Issue #120: the server of a project whose tracker cannot be reached: no tracker is configured, so each tab shows a notice.
 SCENARIOS.noTracker = SCENARIOS.converge;

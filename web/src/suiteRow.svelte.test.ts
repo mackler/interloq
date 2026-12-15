@@ -242,3 +242,35 @@ describe("a collapsed running suite row (issue #261, S46)", () => {
     expect(name).not.toContain(AGENT_WORKING_LABEL);
   });
 });
+
+// Issue #261 (S93, W2-R1-3-1): a running part's row is laid out as every other part's row; the collapsed summary's flex
+// rule is the summary's alone.
+describe("a running part's row layout (issue #261, S93)", () => {
+  const T0 = "2026-11-03T00:00:00.000Z";
+  const T1 = "2026-11-03T00:01:00.000Z";
+  const mountWith = (parts: SuitePart[], ui = emptyUiState): HTMLElement => {
+    const e: TimelineEntry = { ...entry, state: "active", ended: null, result: null, counts: [], parts: { forecast: false, parts: parts as [SuitePart, ...SuitePart[]] } };
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    mounted.push(mount(TimelineRail, { target: root, props: { timeline: [e], busy: false, rail: railView({ ...emptyRun(1), timeline: [e], ui }, false, false), onToggle: () => {} } }));
+    flushSync();
+    return root;
+  };
+  test("the running row's display is not flex and equals the other rows'", () => {
+    const report: CommandReport = { _tag: "Counted", name: "a", outcome: "passed", scope: "whole", counts: { passed: 12, failed: 0, skipped: 3 } };
+    const root = mountWith([
+      { name: "a", state: { _tag: "Ended", startedAt: T0, endedAt: T1, report } },
+      { name: "b", state: { _tag: "Running", startedAt: T1 } },
+      { name: "c", state: { _tag: "NotStarted" } },
+    ]);
+    const [first, running, third] = [...root.querySelectorAll<HTMLElement>("li[data-suite-part]")].map((li) => [li.dataset.suitePart, getComputedStyle(li).display]);
+    expect(running, "the running part's row").not.toEqual(["running", "flex"]);
+    expect([first![1], third![1]], "the other rows' display").toEqual([running![1], running![1]]);
+  });
+  test("the collapsed summary of a running suite still lays out as flex", () => {
+    const root = mountWith([{ name: "b", state: { _tag: "Running", startedAt: T1 } }], withFlag(emptyUiState, { scope, open: false }));
+    const summary = root.querySelector<HTMLElement>("[data-collapsed] [data-running]");
+    expect(summary).not.toBeNull();
+    expect(getComputedStyle(summary!).display).toBe("flex");
+  });
+});

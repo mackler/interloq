@@ -315,7 +315,8 @@
     .rail-toggle::before, .rail-toggle > .mark { transition: none; }
   }
   .collapsed { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.25rem 0 0 0.75rem; }
-  .running { display: flex; align-items: baseline; gap: 0.375rem; flex-wrap: wrap; }
+  /* Issue #261 (S93): the collapsed summary's running line alone, never a running part's row. */
+  .collapsed .running { display: flex; align-items: baseline; gap: 0.375rem; flex-wrap: wrap; }
   .inline-mark { display: inline-block; width: 1em; }
   .tally { max-width: 10rem; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

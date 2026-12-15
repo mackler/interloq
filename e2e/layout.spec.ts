@@ -2688,6 +2688,18 @@ const partNameProblems = (nav: import("@playwright/test").Locator): Promise<stri
     }),
   );
 
+// Issue #261 (S93): where a running part's time lies against its name: empty where the time's box lies wholly below the
+// name's (its top at or below the name's bottom, within 1 px), else a problem naming both boxes.
+const timeBelowName = (row: Locator): Promise<string[]> =>
+  row.evaluate((li) => {
+    const name = li.querySelector("[data-part-name]");
+    const time = li.querySelector("[data-part-time]");
+    if (name === null || time === null) return [`no ${name === null ? "name" : "time"} in the running part's row`];
+    const n = name.getBoundingClientRect();
+    const t = time.getBoundingClientRect();
+    return t.top >= n.bottom - 1 ? [] : [`the running part's time (top ${t.top}) is not below its name (bottom ${n.bottom}); display ${getComputedStyle(li).display}`];
+  });
+
 // Issue #261 (S33): a Full test suite row with parts is open while the suite runs, its parts listed inside its region,
 // each row's mark and name indented under the suite row's mark, inside the rail's column and unclipped, at every width
 // (the rail in the collapsible progress region below 840 px). One run serves the three sizes, since its suite stays
@@ -2780,10 +2792,37 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
         return out;
       });
       expect(problems, `the parts at ${size}`).toEqual([]);
+      expect(await timeBelowName(nav.locator("[data-suite-part]").nth(1)), `the running part's time at ${size}`).toEqual([]);
       expect(await partNameProblems(nav), `the parts' names at ${size}`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
     }
   });
+});
+
+// Issue #261 (S93, W2-R1-3-1): with one-letter names a running part's time would fit beside its name, so this server
+// shows whether the CSS lays the running row out as every other part's row, its time below its name. One test per size,
+// so a size can be selected by its title; the run L50b at 1280 × 800 starts is shown again by the later sizes.
+test.describe("the tests of the suitePartsShortLayout server, in order", () => {
+  test.describe.configure({ mode: "default" });
+  for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+    const size = `${width} × ${height}`;
+    test(`(L50b) the running part's time below its name at ${size}`, async ({ page }) => {
+      test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+      await page.setViewportSize({ width, height });
+      await page.goto(layoutUrl("suitePartsShortLayout"));
+      const nav = page.getByRole("navigation", { name: "Progress of the run" });
+      if (!(await nav.locator("[data-suite-part]").first().waitFor({ state: "attached", timeout: 5000 }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsShortLayout"));
+      if (width < 840 && (await page.locator("details.progress").getAttribute("open")) === null) {
+        await page.locator("details.progress > summary, details.progress summary").first().click();
+        await expect(page.locator("details.progress")).toHaveAttribute("open", "");
+      }
+      await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
+      const running = nav.locator("[data-suite-part]").nth(1);
+      await expect(running).toHaveAttribute("data-suite-part", "running", { timeout: WHOLE_RUN_END_MS });
+      expect(await timeBelowName(running), `the running part's time at ${size}`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `no sideways scroll at ${size}`).toBe(true);
+    });
+  }
 });
 
 // Issue #264 (W1-R1-S5-3): the rectangles of an element that lie outside the viewport or outside an ancestor that
