@@ -7,8 +7,8 @@
   // freedom]; Escape and a press outside close it, Escape returning focus to the button [consistency and standards].
   // It is an ARIA disclosure, not role="menu": a menu admits only menu items, and the switches and radio groups would
   // lose their roles (the deviation recorded in docs/ui-review.md). The icon is drawn inline (Material Symbols'
-  // settings glyph), since no icon package is a dependency. Stop task closes the menu and asks TopBar to open its
-  // confirmation (S25, S38), which is unchanged.
+  // settings glyph), since no icon package is a dependency. Stop task closes the menu with focus on its button and asks
+  // TopBar to open its confirmation (S25, S38), which is unchanged.
   import { Button, Menu, Switch } from "m3-svelte";
   import { flushSync } from "svelte";
   import { COLOR_MODES, COLOR_SCHEMES, type Display } from "../../../src/colorScheme.ts";
@@ -74,10 +74,16 @@
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   });
+  // Code review 1 (W1-R1-1): the Stop button leaves with the popup, so focus goes to the settings button first, where
+  // the confirmation's dialog returns it when it closes.
   const stop = () => {
-    close(false);
+    close(true);
     onStopTask();
   };
+  /** Focus on the settings button, for TopBar once its confirmation has closed. */
+  export function focusButton(): void {
+    button?.focus();
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -297,6 +297,8 @@ test.describe("the tests of the stop server, in order", () => {
     await stopTask(page);
     await confirmEnd(page);
     await toHaveEnded(page, "Interrupted");
+    // Code review 1 of issue #290 (W1-R1-1): focus returns to the settings button, where Stop task was reached.
+    await expect(page.locator("button[name=settings]")).toBeFocused();
     await openSettings(page);
     await expect(page.locator("button[name=stop]")).toHaveCount(0);
     await page.keyboard.press("Escape");

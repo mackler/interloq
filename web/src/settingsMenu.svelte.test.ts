@@ -145,4 +145,12 @@ describe("the settings menu", () => {
     expect(running.calls.stop).toBe(1);
     expect(popup(running.root)).toBe(null);
   });
+
+  test("Stop task closes the menu with focus on the settings button", () => {
+    const { root } = menu();
+    openSettings(root);
+    root.querySelector<HTMLButtonElement>("button[name=stop]")!.click();
+    flushSync();
+    expect(document.activeElement).toBe(button(root));
+  });
 });

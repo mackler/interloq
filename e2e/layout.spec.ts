@@ -39,10 +39,10 @@ const expandSection = async (page: Page, heading: string) => {
 };
 const confirmEnd = (page: Page) => page.locator("dialog[open] button[name=confirm-end]").click();
 
-/** Each CSS variable resolved to its sRGB channels, painted on a 1 × 1 canvas and read back, so a color written in
- * any CSS syntax (`light-dark()`, `color-mix()`, OKLCH) is measured as the browser draws it (L49, L52). */
-const resolveColors = (page: Page, variables: readonly string[]): Promise<Record<string, number[]>> =>
-  page.evaluate((names) => {
+/** Each CSS value painted on a 1 × 1 canvas and read back as its first `channels` channels (3: sRGB; 4: with alpha), so
+ * a color written in any CSS syntax (`light-dark()`, `color-mix()`, OKLCH) is measured as the browser draws it. */
+const paintedChannels = (page: Page, values: readonly string[], channels: 3 | 4): Promise<Record<string, number[]>> =>
+  page.evaluate(([names, count]) => {
     const canvas = document.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
@@ -55,11 +55,16 @@ const resolveColors = (page: Page, variables: readonly string[]): Promise<Record
       context.clearRect(0, 0, 1, 1);
       context.fillStyle = getComputedStyle(probe).backgroundColor;
       context.fillRect(0, 0, 1, 1);
-      out[name] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      out[name] = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, count));
     }
     probe.remove();
     return out;
-  }, [...variables]);
+  }, [[...values], channels] as const);
+/** Each CSS variable resolved to its sRGB channels (L49, L52). */
+const resolveColors = (page: Page, variables: readonly string[]): Promise<Record<string, number[]>> => paintedChannels(page, variables, 3);
+/** Each CSS variable resolved to its four channels, alpha last: a variable that is undefined or not a color paints
+ * nothing, keeping the canvas's transparent default, so alpha 255 means it resolved to an opaque color (L49b). */
+const resolveOpaqueColors = (page: Page, variables: readonly string[]): Promise<Record<string, number[]>> => paintedChannels(page, variables, 4);
 /** Issue #290: a page of this context opened at the URL with the display stored before the page's scripts run. */
 const pageWithDisplay = async (page: Page, display: Display, system: "light" | "dark", url = URL): Promise<Page> => {
   const opened = await page.context().newPage();
@@ -72,16 +77,18 @@ const pageWithDisplay = async (page: Page, display: Display, system: "light" | "
 };
 /** The roles that tell one scheme from another, resolved. */
 const SCHEME_ROLES = ["--m3c-primary", "--m3c-secondary", "--m3c-tertiary", "--m3c-surface"] as const;
-const schemeRoles = async (page: Page): Promise<string> => JSON.stringify(await resolveColors(page, SCHEME_ROLES));
+/** L49b's roles: the four, and the container its update band reads. */
+const BAND_SCHEME_ROLES = [...SCHEME_ROLES, "--m3c-primary-container"] as const;
+const schemeRoles = async (page: Page, roles: readonly string[]): Promise<string> => JSON.stringify(await resolveColors(page, roles));
 /** Asserts the page applies the scheme: the root names it and, for every scheme but the default, its roles differ from
  * the default's in the same mode, so a measurement of the default cannot pass as another scheme's. */
-const expectScheme = async (page: Page, scheme: ColorScheme, system: "light" | "dark") => {
+const expectScheme = async (page: Page, scheme: ColorScheme, system: "light" | "dark", roles: readonly string[]) => {
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme);
   if (scheme === "vibrant2025") return;
   const reference = await pageWithDisplay(page, { scheme: "vibrant2025", mode: "system" }, system);
-  const vibrant = await schemeRoles(reference);
+  const vibrant = await schemeRoles(reference, roles);
   await reference.close();
-  expect(await schemeRoles(page), `the roles of ${scheme} differ from vibrant2025's`).not.toBe(vibrant);
+  expect(await schemeRoles(page, roles), `the roles of ${scheme} differ from vibrant2025's`).not.toBe(vibrant);
 };
 
 const box = async (locator: Locator) => {
@@ -762,7 +769,7 @@ test.describe("the tests of the tabs server, in order", () => {
   for (const colorScheme of COLOR_SCHEMES) for (const scheme of ["light", "dark"] as const) {
     test(`(L52) the error color and the countdown keep their contrast in ${colorScheme}, the ${scheme} scheme`, async ({ page }) => {
       const shown = await pageWithDisplay(page, { scheme: colorScheme, mode: "system" }, scheme);
-      await expectScheme(shown, colorScheme, scheme);
+      await expectScheme(shown, colorScheme, scheme, SCHEME_ROLES);
       const pairs: readonly (readonly [string, string, number])[] = [
         ...["--m3c-surface", "--m3c-surface-container-low", "--m3c-surface-container", "--m3c-surface-container-high"].map((bg) => ["--m3c-error", bg, 4.5] as const),
         ["--m3c-on-error-container", "--m3c-error-container", 4.5],
@@ -789,12 +796,15 @@ test.describe("the tests of the tabs server, in order", () => {
   for (const colorScheme of COLOR_SCHEMES.filter((s) => s !== "vibrant2025")) for (const scheme of ["light", "dark"] as const) {
     test(`(L49b) the bands and the icon take ${colorScheme}'s roles in the ${scheme} scheme`, async ({ page }) => {
       const shown = await pageWithDisplay(page, { scheme: colorScheme, mode: "system" }, scheme);
-      await expectScheme(shown, colorScheme, scheme);
+      await expectScheme(shown, colorScheme, scheme, BAND_SCHEME_ROLES);
       const kinds = [...PHASE_KINDS];
-      const resolved = await resolveColors(shown, ["--band-update", "--m3c-primary-container", "--on-band-update", "--m3c-on-primary-container", ...kinds.map((kind) => `--band-${kind}`)]);
+      const resolved = await resolveColors(shown, ["--band-update", "--m3c-primary-container", "--on-band-update", "--m3c-on-primary-container"]);
       expect(resolved["--band-update"]).toEqual(resolved["--m3c-primary-container"]);
       expect(resolved["--on-band-update"]).toEqual(resolved["--m3c-on-primary-container"]);
-      for (const kind of kinds) expect(resolved[`--band-${kind}`], kind).toHaveLength(3);
+      const missing = await resolveOpaqueColors(shown, ["--interloq-undefined-band"]);
+      expect(missing["--interloq-undefined-band"]?.[3], "an undefined variable paints nothing").toBeLessThan(255);
+      const bands = await resolveOpaqueColors(shown, kinds.map((kind) => `--band-${kind}`));
+      for (const kind of kinds) expect(bands[`--band-${kind}`]?.[3], `--band-${kind} resolves to an opaque color`).toBe(255);
       const primary = await shown.evaluate(() => {
         const probe = document.createElement("span");
         probe.style.color = "var(--m3c-primary)";
@@ -1609,6 +1619,46 @@ test.describe("the tests of the longQuestion server, in order", () => {
     await page.mouse.move(0, 0);
     await continueWithoutDeciding(page).click();
     await toHaveEnded(page, "Completed");
+  });
+  // Code review 1 of issue #290 (W1-R1-1, W1-R1-3-2): Stop task, inside the settings popup, is reached by Tab and lies
+  // within the popup's visible area at every size; however its confirmation closes, focus returns to the settings
+  // button. Last of this server's tests, since it stops its run.
+  test("(L53a) Stop task reached by Tab in the settings menu, and focus back on the settings button after its confirmation", async ({ page }) => {
+    const settings = page.locator("button[name=settings]");
+    const stop = page.locator("button[name=stop]");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await startTask(page, LONG_QUESTION_URL);
+    for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await openSettings(page);
+      await page.locator("[data-settings-popup] input[name=sound-alerts]").focus();
+      await page.keyboard.press("Tab");
+      await expect(stop, `Stop focused by Tab at ${width} × ${height}`).toBeFocused();
+      const inside = await page.locator("[data-settings-scroll]").evaluate((scroller) => {
+        const area = scroller.getBoundingClientRect();
+        const button = (document.querySelector("button[name=stop]") as HTMLElement).getBoundingClientRect();
+        return button.top >= area.top - 0.5 && button.bottom <= area.top + scroller.clientHeight + 0.5 && button.left >= area.left - 0.5 && button.right <= area.left + scroller.clientWidth + 0.5;
+      });
+      expect(inside, `Stop within the popup's visible area at ${width} × ${height}`).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement?.isConnected ?? false), "focus on an element still in the page").toBe(true);
+      // Tab from Stop leaves the popup, so the menu is closed from its button.
+      await settings.click();
+      await expect(settings).toHaveAttribute("aria-expanded", "false");
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await stopTask(page);
+    await expect(page.locator("dialog[open]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(settings, "focus after Escape").toBeFocused();
+    await stopTask(page);
+    await page.locator("dialog[open] button[name=cancel-end]").click();
+    await expect(settings, "focus after Cancel").toBeFocused();
+    await stopTask(page);
+    await confirmEnd(page);
+    await toHaveEnded(page, "Interrupted");
+    await expect(settings, "focus after confirming").toBeFocused();
   });
 });
 

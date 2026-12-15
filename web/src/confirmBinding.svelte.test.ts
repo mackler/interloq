@@ -1,4 +1,4 @@
-import { flushSync, mount, unmount } from "svelte";
+import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, test } from "vitest";
 import * as prompts from "../../src/prompts.ts";
 import { promptOf } from "../../src/userPrompts.ts";
@@ -74,6 +74,57 @@ describe("TopBar's confirmation of Stop task", () => {
       expect(stopped).toEqual([]);
     });
   }
+
+  // Code review 1 of issue #290 (W1-R1-1): the Stop button stood in the popup, which is gone, so focus returns to the
+  // settings button however the confirmation closes. jsdom's dialog never takes focus, so each case first moves focus
+  // to the body, as the browser's dialog would take it from the bar.
+  const settingsButton = (root: ParentNode) => root.querySelector<HTMLButtonElement>("button[name=settings]")!;
+  const toBody = () => (document.activeElement as HTMLElement | null)?.blur();
+  for (const [name, dismiss] of [
+    ["Cancel", (root: ParentNode) => root.querySelector<HTMLButtonElement>("dialog button[name=cancel-end]")!.click()],
+    ["Escape", (root: ParentNode) => {
+      const dialog = openDialog(root)!;
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      dialog.close();
+    }],
+    ["confirming", (root: ParentNode) => confirmButton(root).click()],
+  ] as const) {
+    test(`focus returns to the settings button after ${name}`, async () => {
+      const { root, stopped } = bar();
+      toBody();
+      dismiss(root);
+      flushSync();
+      expect(openDialog(root)).toBe(null);
+      await tick();
+      expect(document.activeElement).toBe(settingsButton(root));
+      if (name === "confirming") expect(stopped).toEqual([["A", 3]]);
+    });
+  }
+  for (const [name, change] of [
+    ["a change of run", (p: { run: RunView | null; incarnation: string | null }) => { p.run = runOf(4); }],
+    ["a change of incarnation", (p: { run: RunView | null; incarnation: string | null }) => { p.incarnation = "B"; p.run = runOf(3); }],
+  ] as const) {
+    test(`focus returns to the settings button after ${name} dismisses it`, async () => {
+      const { root, props } = bar();
+      toBody();
+      change(props);
+      flushSync();
+      expect(openDialog(root)).toBe(null);
+      await tick();
+      expect(document.activeElement).toBe(settingsButton(root));
+    });
+  }
+
+  test("a dismissal leaves focus where the developer moved it", async () => {
+    const { root, props } = bar();
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    props.run = runOf(4);
+    flushSync();
+    await tick();
+    expect(document.activeElement).toBe(elsewhere);
+  });
 });
 
 describe("QuestionPane's confirmation of End the run", () => {
