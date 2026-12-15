@@ -1648,9 +1648,12 @@ test.describe("the tests of the longQuestion server, in order", () => {
     const stop = page.locator("button[name=stop]");
     await page.setViewportSize({ width: 1280, height: 800 });
     await startTask(page, LONG_QUESTION_URL);
+    // Stop task is rendered only while the run is in progress: wait for its question before any key is pressed.
+    await expect(pane(page).locator(".question-text")).toBeVisible();
     for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await openSettings(page);
+      await expect(stop, `Stop task shown and enabled before Tab at ${width} × ${height}`).toBeEnabled();
       await page.locator("[data-settings-popup] input[name=sound-alerts]").focus();
       await page.keyboard.press("Tab");
       await expect(stop, `Stop focused by Tab at ${width} × ${height}`).toBeFocused();
