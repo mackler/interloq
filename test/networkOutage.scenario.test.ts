@@ -10,6 +10,8 @@ import { networkRetryDelaySeconds } from "../src/retryPolicy.ts";
 import { refinementRun } from "../src/run.ts";
 import * as S from "../src/schema.ts";
 import type { ClaudeFailure } from "../src/transport.ts";
+import { plainFailure } from "../src/codexArgs.ts";
+import { OBSERVED_CAUSE, OBSERVED_STDERR } from "./codexOutage261.ts";
 import { sourceOf, finished, type PlanningStep, scriptedItem, scriptedStart, steppingClock, tempRepo, testLayer, testWiring } from "./helpers.ts";
 
 // Issue #201: an agent unreachable for longer than the transport budget, its failure carrying a network code, is tried
@@ -78,4 +80,33 @@ test("Stop task during a network wait ends the run with 130, interrupted, and no
   assert.equal(probe.reviewer.prompts.length, reviewsBefore);
   assert.ok(probe.ui.notified.some((e) => e._tag === "NetworkRetrying"));
   assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes("**Interrupted by the user.**"));
+});
+
+// Issue #266: the DNS outage of 10 Nov 2026 (run of #261), its texts verbatim from that run's conversation.md.
+const OUTAGE_EXIT = [
+  "the Codex CLI exited with code 1: Reading prompt from stdin...",
+  "2026-11-10T14:04:29.377149Z ERROR codex_models_manager::manager: failed to refresh available models: timeout waiting for child process to exit",
+  `2026-11-10T14:04:30.842517Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(HttpRequest("http/request failed: error sending request for url (https://chatgpt.com/backend-api/ps/mcp)")))`,
+  OBSERVED_STDERR,
+  "2026-11-10T14:06:21.362088Z ERROR codex_core::session::turn: Failed to run pre-sampling compact",
+].join("\n");
+
+const outageRun = async (failure: ReturnType<typeof plainFailure>, expected: string) => {
+  const failing = Array.from({ length: 5 }, () => ({ issues: [], failure }));
+  const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [...failing, { issues: [] }, { issues: [] }], execs: [finished] });
+  const { clock } = steppingClock(START);
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
+  assert.equal(code, 0);
+  assert.deepEqual(probe.ui.asked, []);
+  const tries = probe.ui.notified.filter((e) => e._tag === "NetworkRetrying");
+  assert.equal(tries.length, 5 - configuredMs.length);
+  for (const e of tries) assert.ok(e._tag === "NetworkRetrying" && e.code === expected, JSON.stringify(e));
+};
+
+test("issue #266: a plan review's Codex turn failing with the outage's recorded cause past its retries continues with nothing asked and ends 0", async () => {
+  await outageRun({ kind: "recorded", cause: OBSERVED_CAUSE, exit: OUTAGE_EXIT }, "ENETUNREACH");
+});
+
+test("issue #266: the same with the outage's stderr line as a plain failure, code EAI_AGAIN", async () => {
+  await outageRun(plainFailure(OBSERVED_STDERR), "EAI_AGAIN");
 });

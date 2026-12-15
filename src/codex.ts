@@ -6,7 +6,7 @@ import { CodexCallFailed, CodexContextFull, CodexThreadNotResumable, limitRefuse
 import { type LimitReset, timeZoneOf, type TimeZoneName } from "./limitReset.ts";
 import { Result } from "effect";
 import { classifiedText, type CodexFailureText, codexFailureMessage, plainFailure, RecordedFailure, UnreadableEvent } from "./codexArgs.ts";
-import { classifyCodex, errorCode, networkCodeOf } from "./transport.ts";
+import { classifyCodex, codexNetworkCodeOf, errorCode } from "./transport.ts";
 import { thrownText, unreadableEventFault } from "./prompts.ts";
 import { agentJsonSchema } from "./jsonSchema.ts";
 import { codexOpenItems, codexOutputOf, EMPTY_CODEX_OUTPUT, reduceTurn, toolEventOf } from "./codexEvents.ts";
@@ -21,7 +21,8 @@ const failedWith = (e: unknown): CodexCallFailed => new CodexCallFailed({ messag
  * CodexThreadNotResumable for a turn on the resumed thread `thread` that the CLI refused to resume (issue #262), which the
  * review loop replaces by a new thread; CodexContextFull for a turn refused for a full context window (issue #268), naming
  * the thread it resumed or null; CodexCallFailed otherwise. Issue #270: where Codex recorded a cause, that cause
- * alone is classified and alone gives a transport fault's network code (beside the thrown value's own code), the CLI's
+ * alone is classified and alone gives a transport fault's network code (beside the thrown value's own code; issue #266, its
+ * network-down texts by `codexNetworkCodeOf`), the CLI's
  * exit text staying in the message as evidence. Issue #264: `zone`, the zone the Codex CLI writes its local times in, in
  * which a usage limit's or a quota's stated time to try again is read; null reads none. Exported so that the scripted reviewer of the tests fails a turn by this mapping.
  */
@@ -30,7 +31,7 @@ export const turnFailure = (failure: CodexFailureText, code: string | null = nul
   const kind = classifyCodex(failure, code, reset, thread !== null, zone);
   switch (kind.kind) {
     case "transport":
-      return new TransportFault({ agent: "codex", message, status: null, networkCode: networkCodeOf(code, [classifiedText(failure)]) });
+      return new TransportFault({ agent: "codex", message, status: null, networkCode: codexNetworkCodeOf(code, classifiedText(failure)) });
     case "limited":
       return limitRefusedBy("codex", message, kind);
     case "resumeFailed":

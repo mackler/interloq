@@ -138,6 +138,42 @@ export const networkCodeOf = (code: string | null, texts: readonly string[]): Ne
   return null;
 };
 
+/** A text of the Codex CLI that means the network is down, and the network code it stands for (issue #266). */
+export type CodexNetworkText = Readonly<{ pattern: RegExp; code: NetworkCode }>;
+
+/** A whole phrase, any case, never inside a longer word: one of the alternatives, each written as a regular expression. */
+const phrase = (...alternatives: readonly string[]): RegExp => new RegExp(`(?<![A-Za-z0-9_])(?:${alternatives.join("|")})(?![A-Za-z0-9_])`, "i");
+const LOOKUP = "failed to lookup address information";
+
+/**
+ * The texts of the Codex 0.155.1 CLI that mean the network is down (issue #266), each with the network code it stands
+ * for, read in this order, the first that the text holds winning, so a specific reason beats a generic wrapper. Read
+ * from the CLI's binary and from the DNS outage of 10 Nov 2026 (the run of #261): Rust's resolver error
+ * `failed to lookup address information: <gai_strerror>`, musl's resolver texts (`Try again` for EAI_AGAIN, `Name does
+ * not resolve` for EAI_NONAME) and its OS error texts, reqwest's and hyper's `error sending request`, `tcp connect error`
+ * and `dns error`, and Codex's own `Connection failed:` and `failed to connect to websocket`. A connection failure that
+ * names no reason is `ENETUNREACH`, the code whose line (`networkRetryLine`) says the network is unreachable. A bare
+ * `Try again` is never matched alone.
+ */
+export const CODEX_NETWORK_TEXTS: readonly CodexNetworkText[] = [
+  { pattern: phrase(`${LOOKUP}:\\s*(?:Name does not resolve|Name or service not known|No address associated with hostname)`), code: "ENOTFOUND" },
+  { pattern: phrase(LOOKUP, "dns error"), code: "EAI_AGAIN" },
+  { pattern: phrase("Connection refused"), code: "ECONNREFUSED" },
+  { pattern: phrase("Network unreachable", "Network is unreachable"), code: "ENETUNREACH" },
+  { pattern: phrase("No route to host", "Host is unreachable"), code: "EHOSTUNREACH" },
+  { pattern: phrase("Connection reset by peer"), code: "ECONNRESET" },
+  { pattern: phrase("Connection timed out", "Operation timed out"), code: "ETIMEDOUT" },
+  { pattern: phrase("Broken pipe"), code: "EPIPE" },
+  { pattern: phrase("Connection failed:", "error sending request", "failed to connect to websocket", "tcp connect error"), code: "ENETUNREACH" },
+];
+
+/**
+ * The network code of a Codex failure (issue #266): `networkCodeOf` first (a code given, or a network code named as a
+ * word), else the code of the first entry of `CODEX_NETWORK_TEXTS` whose phrase the text holds, else null. Pure and total.
+ */
+export const codexNetworkCodeOf = (code: string | null, text: string): NetworkCode | null =>
+  networkCodeOf(code, [text]) ?? CODEX_NETWORK_TEXTS.find((entry) => entry.pattern.test(text))?.code ?? null;
+
 /**
  * The HTTP statuses in a message (400 to 599): after "status", "status code" or "HTTP[/version]", or before a reason
  * phrase of capitalized words ("408 Request Timeout", "501 Not Implemented"). Other numbers are not statuses.
@@ -194,8 +230,8 @@ export const errorCode = (e: unknown): string | null => {
  * full context window is `contextFull` (issue #268), which the review loop answers with a new thread; then a usage limit, a quota, a model at capacity or overloaded, and
  * a 429 or a rate limit named in words are each `limited` with their limit type, waited out and tried again (issues
  * #233 and #251), the session file's reset kept for all but capacity, since a usage window's reset says nothing of the
- * model's capacity; then any other 4xx is permanent; then a network code, a transport pattern or a 5xx is a transport
- * fault a retry could fix; anything else is permanent.
+ * model's capacity; then any other 4xx is permanent; then a network code, one of Codex's network-down texts
+ * (`CODEX_NETWORK_TEXTS`, issue #266), a transport pattern or a 5xx is a transport fault a retry could fix; anything else is permanent.
  * Issue #270: the failure is a string (one plain text) or a `CodexFailureText`. Where Codex recorded a cause (the streamed
  * `turn.failed`, the session file's failure, the last `error` notice), that cause alone is classified: the CLI's exit
  * text, with its log lines, stays in the message as evidence and never changes the classification, so a websocket 403
@@ -231,7 +267,7 @@ export const classifyCodex = (failure: string | CodexFailureText, code: string |
   if (codexCapacity.test(message)) return limited(CODEX_CAPACITY_TYPE, UNKNOWN_RESET);
   if (statuses.includes(429) || codexRateLimited.test(message)) return limited(CODEX_RATE_LIMIT_TYPE, reset);
   if (inRange(400, 499)) return CODEX_PERMANENT;
-  return (code !== null && isNetworkCode(code)) || codexTransport.test(message) || inRange(500, 599) ? { kind: "transport" } : CODEX_PERMANENT;
+  return codexNetworkCodeOf(code, message) !== null || codexTransport.test(message) || inRange(500, 599) ? { kind: "transport" } : CODEX_PERMANENT;
 };
 
 /** The assistant errors of the Agent SDK (SDKAssistantMessageError) that no retry fixes. */
