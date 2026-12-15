@@ -66,8 +66,8 @@ export const fallenCounts = (before: readonly CommandReport[], after: readonly C
   });
 
 /**
- * What a suite run's command reported of its counts: the commands it wrote, nothing (it wrote no counts file), or a file
- * that did not decode, whose reason is kept in the record alone and said nowhere.
+ * What a suite run's command reported of its counts: the commands it wrote, nothing (it wrote no counts file, or a file
+ * that ended no part), or a file that did not decode, whose reason is kept in the record alone and said nowhere.
  */
 export type SuiteReported =
   | Readonly<{ _tag: "Reported"; commands: readonly [CommandReport, ...CommandReport[]] }>
