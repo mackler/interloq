@@ -160,6 +160,10 @@ const oneStep = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", n
  * A platform whose first write of a path `matches` accepts is held, once the file has landed and before the Store can
  * journal it, until `released` resolves: the moment the halts of 10 Dec 2026 observed.
  */
+// The safety release of test (9) only ends a test whose fallback guard never compares while the write is held. 5 s failed
+// the test under npm test's load in suite run 3 of issue #261's run of 15 Dec 2026 while the guard compared correctly.
+const SAFETY_RELEASE_MS = 60_000;
+
 const heldWrite = (matches: (p: string) => boolean, entered: () => void, released: Promise<void>): Layer.Layer<Platform> => {
   let held = false;
   const layer = Layer.effect(
@@ -195,37 +199,44 @@ test("(9) a code review's whole part writes its raw reply's temporary file, held
   const entered = new Promise<void>((resolve) => (enter = resolve));
   let resolveRelease = () => {};
   const released = new Promise<void>((resolve) => (resolveRelease = resolve));
+  let safetyTimer: ReturnType<typeof setTimeout> | undefined;
   const release = (bySafety: boolean) => {
     if (releasedAt > 0) return;
+    clearTimeout(safetyTimer);
     releasedAt = ++order;
     safetyFired = bySafety;
     resolveRelease();
   };
-  const { code, probe } = await runWiring({
-    steps: [{ output: { ...noQuestions, plan: oneStep } }],
-    reviews: [{ issues: [] }, { issues: [], gate: () => fallbackStarted }],
-    partReviews: { "stage-1": [declined] },
-    fallbackReviews: [{ issues: [], onStart: () => { fallbackStartedAt = ++order; startFallback(); }, gate: () => entered }],
-    execs: [finished],
-    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
-    // The safety release only keeps a run that never compares from hanging; the test fails where it fired.
-    platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); setTimeout(() => release(true), 5000); }, released),
-    // The held write is released only 500 ms after the fallback's guard began comparing: a guard that waits for the write
-    // completes only after that, and one that does not compares while the temporary file is held and unjournaled.
-    store: (store) => ({
-      ...store,
-      recordsChangedSince: (baseline) =>
-        Effect.sync(() => {
-          if (comparedAt === 0) comparedAt = ++order;
-          setTimeout(() => release(false), 500);
-        }).pipe(Effect.andThen(store.recordsChangedSince(baseline))),
-    }),
-  });
-  assert.ok(fallbackStartedAt > 0 && enteredAt > fallbackStartedAt, `the fallback's turn began (${fallbackStartedAt}) before the whole part's temporary file was held (${enteredAt})`);
-  assert.ok(comparedAt > enteredAt && releasedAt > comparedAt, `the comparison (${comparedAt}) began while the write was held (${enteredAt}) and before its release (${releasedAt})`);
-  assert.equal(safetyFired, false, "the held write was released by the safety timer: the fallback's guard never compared while it was held");
-  assert.doesNotMatch(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
-  assert.equal(code, 0);
+  try {
+    const { code, probe } = await runWiring({
+      steps: [{ output: { ...noQuestions, plan: oneStep } }],
+      reviews: [{ issues: [] }, { issues: [], gate: () => fallbackStarted }],
+      partReviews: { "stage-1": [declined] },
+      fallbackReviews: [{ issues: [], onStart: () => { fallbackStartedAt = ++order; startFallback(); }, gate: () => entered }],
+      execs: [finished],
+      execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
+      // The safety release, 60 s after the hold and cleared once the write is released, only keeps a run that never
+      // compares from hanging; the test fails where it fired. 5 s fired first under npm test's load while the guard compared.
+      platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); safetyTimer = setTimeout(() => release(true), SAFETY_RELEASE_MS); }, released),
+      // The held write is released only 500 ms after the fallback's guard began comparing: a guard that waits for the write
+      // completes only after that, and one that does not compares while the temporary file is held and unjournaled.
+      store: (store) => ({
+        ...store,
+        recordsChangedSince: (baseline) =>
+          Effect.sync(() => {
+            if (comparedAt === 0) comparedAt = ++order;
+            setTimeout(() => release(false), 500);
+          }).pipe(Effect.andThen(store.recordsChangedSince(baseline))),
+      }),
+    });
+    assert.ok(fallbackStartedAt > 0 && enteredAt > fallbackStartedAt, `the fallback's turn began (${fallbackStartedAt}) before the whole part's temporary file was held (${enteredAt})`);
+    assert.ok(comparedAt > enteredAt && releasedAt > comparedAt, `the comparison (${comparedAt}) began while the write was held (${enteredAt}) and before its release (${releasedAt})`);
+    assert.equal(safetyFired, false, "the held write was released by the safety timer: the fallback's guard never compared while it was held");
+    assert.doesNotMatch(read(probe.dir, "conversation.md"), /a record under plan-review\/ changed/);
+    assert.equal(code, 0);
+  } finally {
+    clearTimeout(safetyTimer);
+  }
 });
 
 test("(7c) a fallback turn of a code review's stage part that writes a new file under the run's records halts with RecordsChanged naming it", async () => {
