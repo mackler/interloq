@@ -53,10 +53,6 @@ export const listTabOf = (page: Page, mode: RunMode = "refinement") => runTabsOf
 /** A mode's list of items, shown in its tab when it has no run to show. */
 export const listOf = (page: Page) => page.locator("section.items");
 
-/**
- * From the page as it is to a mode's list: the tab selected, a run of the mode left running stopped and confirmed, an
- * ended one left behind with Back to the list.
- */
 /** Issue #290: opens the settings menu of the top app bar, where Stop task and the alert switches stand; an open menu
  * stays open. */
 export const openSettings = async (page: Page) => {
@@ -81,6 +77,10 @@ export const stopTask = async (page: Page) => {
   await page.locator("button[name=stop]").click();
 };
 
+/**
+ * From the page as it is to a mode's list: the tab selected, a run of the mode left running stopped and confirmed, an
+ * ended one left behind with Back to the list.
+ */
 export const toTheList = async (page: Page, mode: RunMode) => {
   const stop = page.locator("button[name=stop]");
   const settings = page.locator("button[name=settings]");
