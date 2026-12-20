@@ -64,6 +64,17 @@ export const openSettings = async (page: Page) => {
   if ((await button.getAttribute("aria-expanded")) === "false") await button.click();
   await expect(button).toHaveAttribute("aria-expanded", "true");
 };
+/**
+ * Closes the settings menu where it is open; a closed menu is left alone. It clicks the settings button, whose toggle
+ * closes the menu whatever has focus: Escape is handled only while focus is inside the menu's container, and a click
+ * elsewhere on the page could land on a control and act (S103 of issue #261's run of 15 Dec 2026).
+ */
+export const closeSettings = async (page: Page) => {
+  const button = page.locator("button[name=settings]");
+  if ((await button.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)) !== "true") return;
+  await button.click({ timeout: 5_000 });
+  await expect(button).toHaveAttribute("aria-expanded", "false", { timeout: 2_000 });
+};
 /** Issue #290: Stop task, pressed in the settings menu; its confirmation opens as before. */
 export const stopTask = async (page: Page) => {
   await openSettings(page);
@@ -84,13 +95,16 @@ export const toTheList = async (page: Page, mode: RunMode) => {
       await dialog.locator("button[name=confirm-end]").click({ timeout: 5_000 }).catch(() => undefined);
       await expect(dialog).toHaveCount(0, { timeout: 5_000 });
     }
+    // S103: a settings menu an earlier attempt opened and left open covers the tabs, and a click the popup intercepts
+    // is never dispatched, so the menu would stay open for every later attempt; it is closed first.
+    await closeSettings(page);
     await tabOf(page, mode).click({ timeout: 5_000 });
     if (await listOf(page).isVisible()) return;
     if (!(await dialog.isVisible())) {
       // Issue #290: Stop task stands in the settings menu, present only while the run is in progress.
       if ((await settings.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)) === "false") await settings.click({ timeout: 2_000 }).catch(() => undefined);
       if (await stop.isEnabled({ timeout: 1_000 }).catch(() => false)) await stop.click({ timeout: 2_000 });
-      else if ((await settings.getAttribute("aria-expanded", { timeout: 1_000 }).catch(() => null)) === "true") await page.keyboard.press("Escape");
+      else await closeSettings(page);
     }
     if (await dialog.isVisible()) {
       // S38: the confirmation closes without acting if the run ends before it is confirmed, which the check covers.
