@@ -156,14 +156,14 @@ test("(8) a Codex reply invalid, its repair turn declined and the fallback's rep
 
 // Issue #278: the records guard of a fallback turn never takes a write of Interloq's own for an edit.
 const oneStep = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }] }] };
-/**
- * A platform whose first write of a path `matches` accepts is held, once the file has landed and before the Store can
- * journal it, until `released` resolves: the moment the halts of 10 Dec 2026 observed.
- */
 // The safety release of test (9) only ends a test whose fallback guard never compares while the write is held. 5 s failed
 // the test under npm test's load in suite run 3 of issue #261's run of 15 Dec 2026 while the guard compared correctly.
 const SAFETY_RELEASE_MS = 60_000;
 
+/**
+ * A platform whose first write of a path `matches` accepts is held, once the file has landed and before the Store can
+ * journal it, until `released` resolves: the moment the halts of 10 Dec 2026 observed.
+ */
 const heldWrite = (matches: (p: string) => boolean, entered: () => void, released: Promise<void>): Layer.Layer<Platform> => {
   let held = false;
   const layer = Layer.effect(
