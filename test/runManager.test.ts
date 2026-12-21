@@ -22,7 +22,7 @@ import { type Broadcast, type EventBroadcast, type HaltBounds, type Listener, ty
 import { subscribeBounded } from "../src/webServer.ts";
 import { FakeSdk, init, messages, success, turn } from "./fakeSdk.ts";
 import { commentText, runCommentKey } from "../src/itemComments.ts";
-import { askedInPlanReview, issue, respond, startOf, withoutReturnLine } from "./helpers.ts";
+import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt } from "./helpers.ts";
 import { finished, scriptedPlan, scriptedTask, scriptedStart, type TestOptions, tempDir, tempRepo, testWiring, questionOf, currentOf, plain, ack, summaryReply, questionEntry, runDirOf, runDirsOf, fakeTrackerOf, MANAGER_ITEMS, steppingClock, trackerAccessOf } from "./helpers.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { gitlabTracker } from "../src/gitlab.ts";
@@ -728,29 +728,51 @@ test("a run that never ends does not hold haltAll: past its bounds the manager p
   const h = await harness(repo, [{ steps: [{ output: noQuestions, plan: "v1" }] }], reviewing(repo, () => reach(), Effect.uninterruptible(Effect.never)), [], undefined, SHORT);
   const id = await started(h);
   await reached;
-  const began = Date.now();
-  const report = await run(h.manager.haltAll("write EPIPE"));
-  assert.ok(Date.now() - began < SHORT.graceMs + SHORT.interruptMs + 2_000, `haltAll took ${Date.now() - began} ms`);
+  // Issue #258: the bounds are held on a test clock. haltAll waits through the grace and the interruption's bound, and
+  // completes only once the clock passed both.
+  const halting = heldHalt(h.manager.haltAll("write EPIPE"));
+  await halting.held.sleepRegistered(SHORT.graceMs);
+  assert.equal(halting.settled(), false, "haltAll completed before the grace passed");
+  halting.held.advance(SHORT.graceMs);
+  await halting.held.sleepRegistered(SHORT.interruptMs);
+  assert.equal(halting.settled(), false, "haltAll completed before the interruption's bound passed");
+  halting.held.advance(SHORT.interruptMs);
+  const report = await halting.promise;
   assert.deepEqual(report, { halted: [], unconfirmed: [id] });
   assert.equal(endCode(h, id), 1);
   assert.deepEqual(await run(h.manager.current), NONE);
 });
 
-// The interrupted run must write its halt record and return its item within the interrupt window,
-// which on a loaded machine took longer than SHORT's 1 s (suite run 1 of issue #139). The grace stays
-// SHORT's, so the turn still outlasts it and haltAll interrupts the run from outside.
-const OUTSIDE: HaltBounds = { graceMs: 400, interruptMs: 10_000 };
+/**
+ * Issue #258: a run whose turn cannot be interrupted until `gate` opens outlasts haltAll's grace on its held clock, so
+ * haltAll interrupts it from outside; the gate opens only after the grace passed and the interruption's bound began, and
+ * haltAll then completes before that bound passes, whatever the machine's speed. Suite run 1 of issue #139 had widened
+ * the interruption's bound to 10 s for the halt record written under load.
+ */
+const haltInterruptedFromOutside = async (h: Harness, gate: Deferred.Deferred<void>) => {
+  const halting = heldHalt(h.manager.haltAll("write EPIPE"));
+  await halting.held.sleepRegistered(SHORT.graceMs);
+  assert.equal(halting.settled(), false, "haltAll completed within the grace although the run's turn holds it");
+  halting.held.advance(SHORT.graceMs);
+  await halting.held.sleepRegistered(SHORT.interruptMs);
+  assert.equal(halting.settled(), false, "haltAll completed before the run's turn ended");
+  await run(Deferred.succeed(gate, undefined));
+  const report = await halting.promise;
+  assert.deepEqual(halting.held.sleeps().filter((ms) => ms === SHORT.interruptMs).length, 1, "the interruption's bound was not reached");
+  return report;
+};
 
 test("a faulted run that ends by interruption is recorded with code 1, not 130", async () => {
   const repo = tempRepo();
   let reach = (): void => undefined;
   const reached = new Promise<void>((resolve) => (reach = resolve));
-  // The turn cannot be interrupted for longer than the grace, so haltAll interrupts the run from outside.
-  const turn = Effect.uninterruptible(Effect.sleep(`${OUTSIDE.graceMs + 200} millis`)).pipe(Effect.andThen(Effect.never));
-  const h = await harness(repo, [{ steps: [{ output: noQuestions, plan: "v1" }] }], reviewing(repo, () => reach(), turn), [], undefined, OUTSIDE);
+  // The turn cannot be interrupted until its gate opens, so haltAll interrupts the run from outside.
+  const gate = await run(Deferred.make<void>());
+  const turn = Effect.uninterruptible(Deferred.await(gate)).pipe(Effect.andThen(Effect.never));
+  const h = await harness(repo, [{ steps: [{ output: noQuestions, plan: "v1" }] }], reviewing(repo, () => reach(), turn), [], undefined, SHORT);
   const id = await started(h);
   await reached;
-  const report = await run(h.manager.haltAll("write EPIPE"));
+  const report = await haltInterruptedFromOutside(h, gate);
   assert.deepEqual(report, { halted: [id], unconfirmed: [] });
   assert.equal(endCode(h, id), 1);
   // W1-S1-1: the outside interruption of a faulted run records and says the fault, not the user's interruption.
@@ -781,9 +803,10 @@ test("a run that ends within the grace without its halt record written is unconf
   const h = await harness(repo, [asking("Which database?")], undefined, [], undefined, SHORT);
   const id = await started(h);
   await pendingAsk(h, id);
-  const began = Date.now();
-  const report = await readOnlyRecord(repo, () => run(h.manager.haltAll("write EPIPE")));
-  assert.ok(Date.now() - began < SHORT.graceMs, `haltAll took ${Date.now() - began} ms`);
+  // Issue #258: the clock is never advanced, so haltAll completes before the grace passes.
+  const halting = heldHalt(h.manager.haltAll("write EPIPE"));
+  const report = await readOnlyRecord(repo, () => halting.promise);
+  assert.ok(halting.held.sleeps().includes(SHORT.graceMs), "haltAll did not wait on its grace");
   assert.deepEqual(report, { halted: [], unconfirmed: [id] });
   assert.equal(endCode(h, id), 1);
 });
@@ -792,11 +815,12 @@ test("a faulted run interrupted from outside without its halt record written is 
   const repo = tempRepo();
   let reach = (): void => undefined;
   const reached = new Promise<void>((resolve) => (reach = resolve));
-  const turn = Effect.uninterruptible(Effect.sleep(`${SHORT.graceMs + 200} millis`)).pipe(Effect.andThen(Effect.never));
+  const gate = await run(Deferred.make<void>());
+  const turn = Effect.uninterruptible(Deferred.await(gate)).pipe(Effect.andThen(Effect.never));
   const h = await harness(repo, [{ steps: [{ output: noQuestions, plan: "v1" }] }], reviewing(repo, () => reach(), turn), [], undefined, SHORT);
   const id = await started(h);
   await reached;
-  const report = await readOnlyRecord(repo, () => run(h.manager.haltAll("write EPIPE")));
+  const report = await readOnlyRecord(repo, () => haltInterruptedFromOutside(h, gate));
   assert.deepEqual(report, { halted: [], unconfirmed: [id] });
   assert.equal(endCode(h, id), 1);
 });

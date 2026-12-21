@@ -17,7 +17,7 @@ import { OFF_SETTINGS } from "../src/chain.ts";
 import { Tracker, type TrackerShape } from "../src/services.ts";
 import { type ItemId, itemIdOf } from "../src/tracker.ts";
 import { type FakeItem, type FakeTracker, seededId } from "./fakeTracker.ts";
-import { fakeTrackerOf, issue, questionEntry, respond, scriptedItem, startOf, summaryReply, type TestOptions, tempRepo, testWiring, type WiringProbe } from "./helpers.ts";
+import { fakeTrackerOf, heldHalt, throughBounds, issue, questionEntry, respond, scriptedItem, startOf, summaryReply, type TestOptions, tempRepo, testWiring, type WiringProbe } from "./helpers.ts";
 
 const run = Effect.runPromise;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -232,9 +232,11 @@ test("a server fault while a stopped preparation's cleanup is blocked: haltAll s
   await run(h.manager.setPreparation(true));
   await until("item 22's comments", async () => ((await itemIn(h, "22")).comments ?? []).length > 0);
   const id = await startRefinement(h, "22");
-  const t0 = Date.now();
-  const report = await run(h.manager.haltAll("boom"));
-  assert.ok(Date.now() - t0 < BOUNDS.graceMs + BOUNDS.interruptMs + 2_000);
+  // Issue #258: haltAll's bounds are held on a test clock, advanced past each only while haltAll still waits on it, so
+  // the blocked cleanup never holds it past its bounds whatever the machine's speed.
+  const { result: report, advanced } = await throughBounds(heldHalt(h.manager.haltAll("boom")), [BOUNDS.graceMs, BOUNDS.interruptMs]);
+  assert.deepEqual(advanced, [BOUNDS.graceMs, BOUNDS.interruptMs], "haltAll completed before its bounds passed although the refinement is stuck");
+  assert.deepEqual(report.unconfirmed, [id]);
   assert.ok([...report.halted, ...report.unconfirmed].includes(id));
 });
 

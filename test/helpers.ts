@@ -1448,6 +1448,35 @@ export const heldClock = (startMs: number): {
   return { clock, advance, sleepRegistered, sleeps: () => all };
 };
 
+/**
+ * Issue #258: a run manager's haltAll run on `heldClock`, so its grace and interruption bounds pass only when the test
+ * advances the clock and never by the machine's speed. `settled()` says whether it has completed.
+ */
+export const heldHalt = <A>(halt: Effect.Effect<A>): { readonly held: ReturnType<typeof heldClock>; readonly promise: Promise<A>; readonly settled: () => boolean } => {
+  const held = heldClock(0);
+  let done = false;
+  const promise = Effect.runPromise(halt.pipe(Effect.provideService(Clock.Clock, held.clock))).finally(() => {
+    done = true;
+  });
+  return { held, promise, settled: () => done };
+};
+
+/**
+ * Issue #258: drives a held haltAll through its bounds in order, advancing past each only once its sleep is registered
+ * and haltAll has not completed, and returns its result with the bounds it advanced past. A haltAll that completes
+ * before a bound is never advanced past it.
+ */
+export const throughBounds = async <A>(halting: ReturnType<typeof heldHalt<A>>, bounds: readonly number[]): Promise<{ readonly result: A; readonly advanced: readonly number[] }> => {
+  const advanced: number[] = [];
+  for (const ms of bounds) {
+    const next = await Promise.race([halting.promise.then(() => "done" as const), halting.held.sleepRegistered(ms).then(() => "sleep" as const)]);
+    if (next === "done") break;
+    halting.held.advance(ms);
+    advanced.push(ms);
+  }
+  return { result: await halting.promise, advanced };
+};
+
 /** Issue #112: an explanation as a presented question holds it, its senses built by the program's one constructor. */
 export const shownOf = (e: S.Explanation): ShownExplanation => {
   const shown = shownExplanations([e]);
