@@ -6,6 +6,7 @@ import { TrackerRateLimited } from "../src/errors.ts";
 import { type RateLimitWait, rateLimitWaiting } from "../src/trackerRetry.ts";
 import { makeWaits, waitCounter } from "../src/waits.ts";
 import { fakeTrackerOf, heldClock, MANAGER_ITEMS } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 
 const refused = new TrackerRateLimited({ tracker: "GitLab", status: 429, message: "GitLab answered GET 1 with status 429", reset: { _tag: "After", seconds: 30 } });
 const [first, second] = [MANAGER_ITEMS[0]!.id, MANAGER_ITEMS[1]!.id];
@@ -45,6 +46,6 @@ test("the leader interrupted during the wait leaves its follower to try again ra
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(told.length, 1);
   await Effect.runPromise(Fiber.interrupt(leader));
-  const answered = await Promise.race([Effect.runPromise(Fiber.join(follower)), new Promise((resolve) => setTimeout(() => resolve("hung"), 5_000))]);
+  const answered = await within("the follower's answer", Effect.runPromise(Fiber.join(follower)));
   assert.deepEqual(answered, []);
 });

@@ -22,6 +22,7 @@ import { type Broadcast, makeRunManager, type RunManager } from "../src/runManag
 import { makeWebServer, OUTPUT_BACKLOG_BOUND, requestTarget } from "../src/webServer.ts";
 import { SCROLLBACK_LINES } from "../src/liveOutput.ts";
 import { askedInPlanReview, fakeTrackerOf, finished, MANAGER_ITEMS, type TestOptions, tempDir, tempRepo, testWiring, trackerAccessOf, questionOf, runDirOf, runDirsOf } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 import type { FakeTracker } from "./fakeTracker.ts";
 import { chainFrame, endItemsWaitFrame, endWaitFrame, holdFrame, itemsFrame, preparationFrame, queueFrame, startFrame as pageStartFrame } from "../web/src/tabs.ts";
 import { editIdOf, type QueueEdit } from "../src/chainQueue.ts";
@@ -573,12 +574,12 @@ const serving = async (closingFirst: boolean) => {
   const client = await watch(await run(Deferred.await(portOf)));
   await until("hello", () => client.messages.some((m) => m.type === "hello"));
   const interruption = Effect.runFork(Fiber.interrupt(fiber));
-  return { client, done: run(Fiber.await(interruption).pipe(Effect.timeout("2 seconds"), Effect.exit)) };
+  return { client, interruption };
 };
 
 test("interrupting the server with a tab connected completes at once, and the tab is told before its socket closes", async () => {
-  const { client, done } = await serving(false);
-  assert.ok(Exit.isSuccess(await done), "the server did not finish within 2 s with a tab connected");
+  const { client, interruption } = await serving(false);
+  assert.ok(Exit.isSuccess(await within("the server's interruption", run(Fiber.await(interruption)))), "the server did not finish with a tab connected");
   await until("the close", () => client.closedAt() !== null);
   const closing = client.messages.findIndex((m) => m.type === "closing");
   assert.ok(closing >= 0, "the tab was not told that the server is closing");
@@ -586,7 +587,9 @@ test("interrupting the server with a tab connected completes at once, and the ta
 });
 
 test("the closing finalizer registered before serveEffect runs after the HTTP shutdown, which waits for the tab", async () => {
-  const { client, done } = await serving(true);
+  const { client, interruption } = await serving(true);
+  // Its interruption must not complete: a bound of 2 s on its non-completion, which load can only make truer.
+  const done = run(Fiber.await(interruption).pipe(Effect.timeout("2 seconds"), Effect.exit));
   assert.ok(Exit.isFailure(await done), "the server finished although the finalizer order was wrong");
   client.close();
 });

@@ -20,6 +20,7 @@ import { allocateRunRoot, makeStore } from "../src/store.ts";
 import { compareRecords, isOwnTemporary } from "../src/snapshot.ts";
 import { pathOf, type RunRoot, runRootOf } from "../src/artifacts.ts";
 import { steppingClock, tempRepo, TEST_ROOT } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 
 // Plan step 2.3 (decision Q7; P1-R1-5, P1-R2-1, P1-R2-2, P4-R1-1): the baseline tree at init, the change
 // record before each work-review turn, and the two hashes of the work subject.
@@ -1321,8 +1322,7 @@ test("converseEntry, issue #264: a replacement and an append queued while a repl
   await run(
     Effect.gen(function* () {
       const second = yield* Effect.forkChild(store.converseEntry(entryA, "V2\n\n"));
-      const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
-      assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
+      yield* Effect.promise(() => within("the replacement's rename of conversation.md into place", Effect.runPromise(Deferred.await(reached))));
       const append = yield* Effect.forkChild(store.converse("E\n\n"));
       const third = yield* Effect.forkChild(store.converseEntry(entryA, "V3\n\n"));
       for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
@@ -1376,8 +1376,7 @@ test("converseEntry, issue #264: an interruption while its rename is held comple
   await run(
     Effect.gen(function* () {
       const replacing = yield* Effect.forkChild(store.converseEntry(l, "L2\n\n"));
-      const renamed = yield* Deferred.await(reached).pipe(Effect.timeoutOption("5 seconds"));
-      assert.ok(Option.isSome(renamed), "the replacement never renamed conversation.md into place");
+      yield* Effect.promise(() => within("the replacement's rename of conversation.md into place", Effect.runPromise(Deferred.await(reached))));
       const interrupting = yield* Effect.forkChild(Fiber.interrupt(replacing));
       yield* Effect.sleep("50 millis");
       yield* Deferred.succeed(release, undefined);
@@ -1527,13 +1526,10 @@ test("issue #278: an append to usage.jsonl completes while a journaled write of 
   hold.armed = true;
   const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] }));
   await hold.entered;
-  const appended = await Promise.race([
-    run(store.recordUsage({ agent: "claudeReviewer", session: "s", turns: 1, totalCostUsd: 0.01 })).then(() => true),
-    realSleep(2000).then(() => false),
-  ]);
+  // Issue #258 (W3-R1-2-2): the append completes before the held write is released, bounded by EVENT_WAIT_MS.
+  await within("the append to usage.jsonl while a guarded write is held", run(store.recordUsage({ agent: "claudeReviewer", session: "s", turns: 1, totalCostUsd: 0.01 })));
   hold.release();
   await run(Fiber.join(writing));
-  assert.ok(appended, "the append to usage.jsonl waited behind the held write");
 });
 
 // Issue #265: Interloq's own lines in conversation.md, written by two fibers at once, never trip the records guard.

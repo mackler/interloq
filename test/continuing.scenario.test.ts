@@ -11,6 +11,7 @@ import { exitCodeOf, program } from "../src/program.ts";
 import { continuingLine, executionContinuingPrompt, execStopRevisionLine } from "../src/prompts.ts";
 import type { ExecCallOutcome } from "../src/schema.ts";
 import { finished, runTask, scriptedStart, tempRepo, testLayer, testWiring } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 
 const noQuestions = { questions_for_user: [] };
 const continuing = (remainingWork: string): ExecCallOutcome => ({ status: "continuing", summary: "part done", remainingWork, checks: [], testFirst: [] });
@@ -96,7 +97,7 @@ test("Stop task during a continuation ends the run with 130", async () => {
     execScripts: [{}, { onCall: () => reached(), hang: true }],
   });
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
-  await Promise.race([continued, sleep(30_000).then(() => assert.fail("the continuation did not begin within 30 s"))]);
+  await within("the continuation's beginning", continued);
   await sleep(10);
   await Effect.runPromise(Fiber.interrupt(fiber));
   const exit = await Effect.runPromise(Fiber.await(fiber));

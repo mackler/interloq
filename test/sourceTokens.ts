@@ -34,7 +34,7 @@ export interface TimeoutOverride {
 }
 
 /** A program over in-memory files alone: no library, no import followed, every file a module of its own. */
-const programOf = (files: ReadonlyMap<string, string>): ts.Program => {
+export const programOf = (files: ReadonlyMap<string, string>): ts.Program => {
   const options: ts.CompilerOptions = {
     noLib: true,
     noResolve: true,
@@ -65,13 +65,18 @@ const stripped = (expr: ts.Expression): ts.Expression =>
     ? stripped(expr.expression)
     : expr;
 
-/** What an identifier names in its scope: a variable's initializer, stripped, or a function declaration; else nothing. */
-const resolved = (id: ts.Identifier, checker: ts.TypeChecker): ts.Expression | ts.FunctionDeclaration | undefined => {
+/** The declaration an identifier names in its scope, with what it names: a variable's initializer, stripped, or a function declaration. */
+const declared = (
+  id: ts.Identifier,
+  checker: ts.TypeChecker,
+): { readonly declaration: ts.Node; readonly value: ts.Expression | ts.FunctionDeclaration } | undefined => {
   const symbol = checker.getSymbolAtLocation(id);
   const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   if (declaration === undefined) return undefined;
-  if (ts.isVariableDeclaration(declaration)) return declaration.initializer === undefined ? undefined : stripped(declaration.initializer);
-  if (ts.isFunctionDeclaration(declaration)) return declaration;
+  if (ts.isVariableDeclaration(declaration)) {
+    return declaration.initializer === undefined ? undefined : { declaration, value: stripped(declaration.initializer) };
+  }
+  if (ts.isFunctionDeclaration(declaration)) return { declaration, value: declaration };
   return undefined;
 };
 
@@ -82,17 +87,22 @@ const propertyName = (name: ts.PropertyName): string | undefined => {
   return undefined;
 };
 
-/** Whether an expression is an object literal with the property at its top level, or names one in its scope. */
-const objectWith = (expr: ts.Expression, name: string, checker: ts.TypeChecker): boolean => {
+/**
+ * Whether an expression is an object literal with the property at its top level, or names one in its scope through
+ * aliases and spreads of any length. `path` holds the declarations on the chain being resolved: one met again ends that
+ * branch, so a cyclic spread contributes nothing and every resolution ends.
+ */
+const objectWith = (expr: ts.Expression, name: string, checker: ts.TypeChecker, path: ReadonlySet<ts.Node>): boolean => {
   const e = stripped(expr);
   if (ts.isIdentifier(e)) {
-    const value = resolved(e, checker);
-    return value !== undefined && !ts.isFunctionDeclaration(value) && ts.isObjectLiteralExpression(value) && objectWith(value, name, checker);
+    const named = declared(e, checker);
+    if (named === undefined || path.has(named.declaration) || ts.isFunctionDeclaration(named.value)) return false;
+    return objectWith(named.value, name, checker, new Set([...path, named.declaration]));
   }
   if (!ts.isObjectLiteralExpression(e)) return false;
   return e.properties.some((p) =>
     ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p.name) === name) ||
-    (ts.isSpreadAssignment(p) && objectWith(p.expression, name, checker)));
+    (ts.isSpreadAssignment(p) && objectWith(p.expression, name, checker, path)));
 };
 
 /** Whether an expression is a function, or names one in its scope. */
@@ -100,9 +110,11 @@ const isFunctionArg = (expr: ts.Expression, checker: ts.TypeChecker): boolean =>
   const e = stripped(expr);
   if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return true;
   if (!ts.isIdentifier(e)) return false;
-  const value = resolved(e, checker);
+  const value = declared(e, checker)?.value;
   return value !== undefined && (ts.isFunctionDeclaration(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value));
 };
+
+const NO_PATH: ReadonlySet<ts.Node> = new Set();
 
 const TEST_CALLS = new Set(["test", "it", "describe"]);
 const MODIFIERS = new Set(["only", "skip", "todo"]);
@@ -128,13 +140,13 @@ const overridesIn = (source: ts.SourceFile, checker: ts.TypeChecker): readonly T
       const callee = node.expression;
       const args = node.arguments;
       if (isMember(callee, "test", "setTimeout")) found.push({ line: lineOf(node), form: "test.setTimeout" });
-      if (isMember(callee, "vi", "setConfig") && args[0] !== undefined && objectWith(args[0], "testTimeout", checker)) {
+      if (isMember(callee, "vi", "setConfig") && args[0] !== undefined && objectWith(args[0], "testTimeout", checker, NO_PATH)) {
         found.push({ line: lineOf(node), form: "vi.setConfig testTimeout" });
       }
       const registration = registrationOf(callee);
       if (registration !== undefined) {
         const last = args[args.length - 1];
-        if (args.some((arg) => objectWith(arg, "timeout", checker))) {
+        if (args.some((arg) => objectWith(arg, "timeout", checker, NO_PATH))) {
           found.push({ line: lineOf(node), form: `${registration} options with timeout` });
         } else if (registration !== "describe" && args.length >= 3 && (ts.isNumericLiteral(last) || ts.isIdentifier(last)) &&
           isFunctionArg(args[args.length - 2], checker)) {
@@ -194,13 +206,13 @@ export interface WallClockRead {
   readonly read: string;
 }
 
-/** Every executable read of the computer's clock in a source text. */
 /** Whether the tokens from `i` on have the given texts, in order. */
 const textsAt = (tokens: readonly SourceToken[], i: number, ...texts: readonly string[]): boolean => texts.every((t, k) => tokens[i + k]?.text === t);
 
 /** The global objects through which a wall-clock read may be qualified (W2-R1-5-1). */
 const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
 
+/** Every executable read of the computer's clock in a source text. */
 export const findWallClockReads = (text: string): readonly WallClockRead[] => {
   const tokens = testSourceTokens(text);
   const at = (i: number, ...texts: readonly string[]): boolean => textsAt(tokens, i, ...texts);

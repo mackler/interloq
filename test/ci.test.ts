@@ -198,6 +198,27 @@ test("the override finder reads type arguments, scopes, named and parenthesized 
   assert.equal(found('vi.setConfig({ globals: "testTimeout" });'), 0, "testTimeout as a string value");
 });
 
+test("the override finder follows local aliases of any length and ends at a cyclic spread (W3-R1-1-1, W3-R1-1-2)", () => {
+  // Each call wrapped, so a throw is reported as this test's failure.
+  const found = (text: string): number | string => {
+    try {
+      return findTimeoutOverrides(text).length;
+    } catch (error) {
+      return String(error);
+    }
+  };
+  assert.equal(found('const base = { timeout: 5 }; const opts = base; test("a", opts, () => {});'), 1, "an alias of an options object");
+  assert.equal(found('const base = { timeout: 5 }; const opts = base; test("a", { ...opts }, () => {});'), 1, "a spread of an alias");
+  assert.equal(found("const base = { testTimeout: 5 }; const opts = base; vi.setConfig(opts);"), 1, "an alias of a setConfig object");
+  assert.equal(found('const a = { timeout: 5 }; const b = a; const c = b; test("a", c, () => {});'), 1, "a two-step chain");
+  assert.equal(found('var opts: { timeout?: number } | undefined = { ...opts }; test("a", opts, () => {});'), 0, "a cyclic spread");
+  assert.equal(found('var opts: { timeout?: number } | undefined = { ...opts, timeout: 5 }; test("a", opts, () => {});'), 1, "a cyclic spread beside a timeout");
+  assert.equal(found("var o: { testTimeout?: number } | undefined = { ...o }; vi.setConfig(o);"), 0, "a cyclic setConfig spread");
+  assert.equal(found("var o: { testTimeout?: number } | undefined = { ...o, testTimeout: 5 }; vi.setConfig(o);"), 1, "a cyclic setConfig spread beside a testTimeout");
+  // Preservation control (P4-R1-3).
+  assert.equal(found('var a: any = b; var b: any = a; test("x", a, () => {});'), 0, "a mutual alias");
+});
+
 test("the tree audit reads each file's own declarations, never another file's (P3-R1-1)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "timeout-audit-"));
   try {
@@ -206,10 +227,15 @@ test("the tree audit reads each file's own declarations, never another file's (P
     const files = new Map([
       ["test/a.test.ts", 'const opts = {}; test("a", opts, () => {});\n'],
       ["test/b.test.ts", 'const opts = { timeout: 5 }; test("b", opts, () => {});\n'],
+      ["test/c.test.ts", 'const base = { timeout: 5 }; const opts = base; test("c", opts, () => {});\nvar cyc: { timeout?: number } | undefined = { ...cyc, timeout: 5 }; test("d", cyc, () => {});\n'],
     ]);
     for (const [file, text] of files) fs.writeFileSync(path.join(dir, file), text);
     const audited = timeoutOverridesUnder(pathToFileURL(`${dir}/`));
-    assert.deepEqual(audited, ["test/b.test.ts:1 test options with timeout"]);
+    assert.deepEqual(audited, [
+      "test/b.test.ts:1 test options with timeout",
+      "test/c.test.ts:1 test options with timeout",
+      "test/c.test.ts:2 test options with timeout",
+    ]);
     const alone = [...files].flatMap(([file, text]) => findTimeoutOverrides(text).map((o) => `${file}:${o.line} ${o.form}`));
     assert.deepEqual(audited, alone, "the tree's findings differ from each file read alone");
   } finally {

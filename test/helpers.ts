@@ -1,4 +1,5 @@
 import { openQuestionsLayer } from "../src/openQuestions.ts";
+import type { HaltBounds } from "../src/runManager.ts";
 import type { WorkExecution } from "../src/prompts.ts";
 import assert from "node:assert/strict";
 import { waitUntil } from "./eventWait.ts";
@@ -1474,6 +1475,23 @@ export const haltedUnadvanced = async <A>(halt: Effect.Effect<A>): Promise<A> =>
   assert.equal(halting.held.clock.currentTimeMillisUnsafe(), 0, "haltAll's clock moved although no test advanced it");
   return halting.promise;
 };
+
+/** Issue #258: what haltAll's interruption seam saw: the runs whose interruption was requested, and those it completed. */
+export type InterruptLog = { requested: number[]; completed: number[] };
+export const interruptLog = (): InterruptLog => ({ requested: [], completed: [] });
+/**
+ * Issue #258: bounds whose interruption seam records each interruption's request and its completion around the real
+ * interruption, after `before` has resolved (by default at once), so a test orders the request against its held clock.
+ */
+export const observingBounds = (bounds: HaltBounds, log: InterruptLog, before: () => Promise<void> = () => Promise.resolve()): HaltBounds => ({
+  ...bounds,
+  interrupting: (id, interrupt) =>
+    Effect.sync(() => void log.requested.push(id)).pipe(
+      Effect.andThen(Effect.promise(before)),
+      Effect.andThen(interrupt),
+      Effect.andThen(Effect.sync(() => void log.completed.push(id))),
+    ),
+});
 
 /**
  * Issue #258: drives a held haltAll through its bounds in order, advancing past each only once its sleep is registered

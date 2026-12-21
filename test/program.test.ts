@@ -13,6 +13,7 @@ import { refinementOf, withoutRefinement, withRefinement } from "../src/refineme
 import { commentText, runCommentKey } from "../src/itemComments.ts";
 import { type Conclusion, defectMessage, exitCodeOf, type FaultSignal, makeFaultSignal, program, type Wiring } from "../src/program.ts";
 import { askedInPlanReview, heldClock, presentedQuestions, tempDir, finished, scriptedTask, scriptedStart, steppingClock, tempRepo, testWiring, type WiringProbe, questionOf, questionEntry , TEST_ROOT, scriptedItem, fakeTrackerOf, haltConversationOf, haltReasonOf, withoutReturnLine } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 import type { RunRoot } from "../src/artifacts.ts";
 import { checkCommandInvalidText, defectRecord, sendBackIncompleteText, sentBackLine, haltRecord, itemStartedLine, trackerBesideRetryLine, trackerDecisionLine, trackerExhaustedQuestion, trackerRetryLine, transportPrompt, serverFaultRecord, serverFaultText, sessionsLine, sessionTooLongText, workReviewBeganLine } from "../src/prompts.ts";
 import type { RunMode } from "../src/runMode.ts";
@@ -180,17 +181,10 @@ const interruptWhen = async (probe: WiringProbe, wiring: Wiring, reached: Promis
   return Effect.runPromise(Fiber.await(fiber));
 };
 
-/** Awaits a promise for at most 1,000 ms, failing with `message` otherwise. */
-const within = <T>(promise: Promise<T>, message: string): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), 1_000); });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-};
-
 test("awaitPoint cancels its observation when the point is reached", async () => {
   const fiber = Effect.runFork(Effect.never);
   const observer = await awaitPoint(fiber, Promise.resolve(), 5_000, () => "");
-  const exit = await within(Effect.runPromise(Fiber.await(observer)), "the observer was not interrupted");
+  const exit = await within("the observer's interruption", Effect.runPromise(Fiber.await(observer)));
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.ok(Exit.hasInterrupts(exit), "the observer's exit is not an interruption");
 });
@@ -198,7 +192,7 @@ test("awaitPoint cancels its observation when the point is reached", async () =>
 test("awaitPoint interrupts the program when its bound runs out", async () => {
   const fiber = Effect.runFork(Effect.never);
   await assert.rejects(awaitPoint(fiber, new Promise(() => {}), 50, () => "where"), /did not reach the point to interrupt within/);
-  const exit = await within(Effect.runPromise(Fiber.await(fiber)), "the program fiber was left running").finally(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  const exit = await within("the program fiber's interruption", Effect.runPromise(Fiber.await(fiber))).finally(() => Effect.runPromise(Fiber.interrupt(fiber)));
   assert.ok(Exit.hasInterrupts(exit), "the program's exit is not an interruption");
 });
 
@@ -299,7 +293,7 @@ test("interrupt one minute into a weekly usage-limit wait: the summary printed r
     sleep: () => Effect.suspend(() => ((time += 60_000), reached(), Effect.never)),
   };
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
-  await Promise.race([waiting, sleep(30_000).then(() => assert.fail("the wait did not begin within 30 s"))]);
+  await within("the wait's beginning", waiting);
   await Effect.runPromise(Fiber.interrupt(fiber));
   const exit = await Effect.runPromise(Fiber.await(fiber));
   assertInterrupted(probe, exit);
@@ -503,13 +497,15 @@ const faultWhen = async (
   signal: FaultSignal = Effect.runSync(makeFaultSignal),
 ): Promise<Exit.Exit<number, never>> => {
   const fiber = Effect.runFork(Effect.scoped(program(start, wiring, signal)));
-  await Promise.race([reached, sleep(30_000).then(() => assert.fail("the program did not reach the point of the fault within 30 s"))]);
+  await within("the program's point of the fault", reached);
   await sleep(10);
   await Effect.runPromise(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
-  const ended = await Effect.runPromise(Fiber.await(fiber).pipe(Effect.timeoutOption("10 seconds")));
-  if (Option.isSome(ended)) return ended.value;
-  await Effect.runPromise(Fiber.interrupt(fiber));
-  return assert.fail("the run did not end within 10 s of the server's fault");
+  try {
+    return await within("the run's end after the server's fault", Effect.runPromise(Fiber.await(fiber)));
+  } catch (error) {
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    throw error;
+  }
 };
 const assertServerFault = (probe: WiringProbe, exit: Exit.Exit<number, never>, dir = probe.dir): void => {
   assert.equal(exitCodeOf(exit), 1);
@@ -568,15 +564,14 @@ const interruptedFromOutside = async (faulted: boolean) => {
   const holding = Layer.succeed(Reviewer, { fallback: null, startPhase: Effect.succeed({ agent: "codex" as const, model: null, review: () => Effect.sync(reach).pipe(Effect.andThen(Effect.uninterruptible(Deferred.await(release))), Effect.andThen(Effect.never)) }) });
   const signal = Effect.runSync(makeFaultSignal);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), { ...wiring, agents: Layer.merge(wiring.agents, holding) }, signal)));
-  await Promise.race([reached, sleep(30_000).then(() => assert.fail("the Codex turn was not reached within 30 s"))]);
+  await within("the Codex turn", reached);
   await sleep(10);
   if (faulted) await Effect.runPromise(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
   await sleep(10);
   Effect.runFork(Fiber.interrupt(fiber));
   await sleep(10);
   await Effect.runPromise(Deferred.succeed(release, undefined));
-  const ended = await Effect.runPromise(Fiber.await(fiber).pipe(Effect.timeoutOption("10 seconds")));
-  if (Option.isNone(ended)) return assert.fail("the run did not end within 10 s of its interruption");
+  await within("the run's end after its interruption", Effect.runPromise(Fiber.await(fiber)));
   return { probe, signal };
 };
 
@@ -921,7 +916,7 @@ describe("issue #186: how a send-back ends", () => {
       store: (s) => ({ ...s, commitLeftovers: (m) => Effect.andThen(Deferred.succeed(entered, undefined), Effect.andThen(Deferred.await(release), s.commitLeftovers(m))) }),
     });
     const { concluded, fiber } = started(probe, wiring);
-    await Effect.runPromise(Deferred.await(entered).pipe(Effect.timeout("20 seconds")));
+    await within("the parking's commit", Effect.runPromise(Deferred.await(entered)));
     const interrupted = Effect.runPromise(Fiber.interrupt(fiber));
     await Effect.runPromise(Deferred.succeed(release, undefined));
     await interrupted;

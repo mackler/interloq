@@ -12,13 +12,14 @@ import { runCommentKey } from "../src/itemComments.ts";
 import { platformLayer } from "../src/platform.ts";
 import { digestOf, preparationOf, preparedComments } from "../src/preparedComments.ts";
 import type { ListedItem, RunEvent } from "../src/protocol.ts";
-import { type Broadcast, type EventBroadcast, type HaltBounds, makeRunManager, type Refusal, type RunManager } from "../src/runManager.ts";
+import { type Broadcast, type EventBroadcast, type HaltBounds, type HaltReport, makeRunManager, type Refusal, type RunManager } from "../src/runManager.ts";
 import { OFF_SETTINGS } from "../src/chain.ts";
 import { Tracker, type TrackerShape } from "../src/services.ts";
 import { type ItemId, itemIdOf } from "../src/tracker.ts";
 import { type FakeItem, type FakeTracker, seededId } from "./fakeTracker.ts";
-import { fakeTrackerOf, heldHalt, haltedUnadvanced, throughBounds, issue, questionEntry, respond, scriptedItem, startOf, summaryReply, type TestOptions, tempRepo, testWiring, type WiringProbe } from "./helpers.ts";
+import { fakeTrackerOf, heldHalt, haltedUnadvanced, interruptLog, observingBounds, issue, questionEntry, respond, scriptedItem, startOf, summaryReply, type TestOptions, tempRepo, testWiring, type WiringProbe } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
+import { within } from "./suitePartsHarness.ts";
 
 const run = Effect.runPromise;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -40,7 +41,7 @@ const ASKED_ONE: TestOptions = { closings: [{ output: summaryReply("# Requiremen
 const BOUNDS: HaltBounds = { graceMs: 2_000, interruptMs: 1_000 };
 
 type Harness = { manager: RunManager; tracker: FakeTracker; repo: string; probes: WiringProbe[]; received: Broadcast[]; queue: TestOptions[] };
-const harness = async (items: readonly FakeItem[], scripts: TestOptions[], options: { repo?: string; tracker?: FakeTracker; trackerOf?: (t: TrackerShape) => TrackerShape } = {}): Promise<Harness> => {
+const harness = async (items: readonly FakeItem[], scripts: TestOptions[], options: { repo?: string; tracker?: FakeTracker; trackerOf?: (t: TrackerShape) => TrackerShape; bounds?: HaltBounds } = {}): Promise<Harness> => {
   const repo = options.repo ?? tempRepo();
   const tracker = options.tracker ?? fakeTrackerOf(items);
   const shown = options.trackerOf === undefined ? tracker.tracker : options.trackerOf(tracker.tracker);
@@ -58,7 +59,7 @@ const harness = async (items: readonly FakeItem[], scripts: TestOptions[], optio
   // The project's config is written by every wiring; make it before the manager's first listing too.
   fs.mkdirSync(path.join(repo, "plan-review"), { recursive: true });
   fs.writeFileSync(path.join(repo, "plan-review", "config.json"), JSON.stringify(FAST));
-  const manager = await run(makeRunManager(factory, repo, [], "test", access, OFF_SETTINGS, BOUNDS).pipe(Effect.provide(platformLayer)));
+  const manager = await run(makeRunManager(factory, repo, [], "test", access, OFF_SETTINGS, options.bounds ?? BOUNDS).pipe(Effect.provide(platformLayer)));
   const received: Broadcast[] = [];
   const scope = await run(Scope.make());
   await run(manager.subscribe((b) => Effect.sync(() => void received.push(b))).pipe(Scope.provide(scope)));
@@ -225,19 +226,30 @@ test("a server fault during a preparation: the pass ends at once, chain.json kee
 test("a server fault while a stopped preparation's cleanup is blocked: haltAll still ends the refinement within its bounds", async () => {
   const never = new Promise<void>(() => {});
   const blocking = (t: TrackerShape): TrackerShape => ({ ...t, deleteComment: () => Effect.promise(() => never) });
-  const h = await harness([marked("21"), marked("22")], [{ steps: [{ output: { questions: [q("Q1")] } }], reviews: [{ issues: [] }] }, { ...ASKED_ONE, closings: [] }, { ...PREPARE_ONE, steps: [{ output: { questions: [q("Q1")] }, hang: true }] }], { trackerOf: blocking });
+  // Issue #258 (W3-R2-1): haltAll's bounds on a held clock, and its interruption requested only once the interruption's
+  // bound is registered, through HaltBounds.interrupting, so the refinement, its blocked deletion interruptible, ends
+  // inside that bound whatever the machine's speed.
+  const log = interruptLog();
+  let halting: ReturnType<typeof heldHalt<HaltReport>> | undefined;
+  const bounds = observingBounds(BOUNDS, log, () => halting!.held.sleepRegistered(BOUNDS.interruptMs));
+  const h = await harness([marked("21"), marked("22")], [{ steps: [{ output: { questions: [q("Q1")] } }], reviews: [{ issues: [] }] }, { ...ASKED_ONE, closings: [] }, { ...PREPARE_ONE, steps: [{ output: { questions: [q("Q1")] }, hang: true }] }], { trackerOf: blocking, bounds });
   await run(h.manager.setPreparation(true));
   await until("item 22's comments", async () => ((await itemIn(h, "22")).comments ?? []).length > 0);
   const id = await startRefinement(h, "22");
-  // Issue #258: haltAll's bounds are held on a test clock, advanced past each only while haltAll still waits on it, so
-  // the blocked cleanup never holds it past its bounds whatever the machine's speed. The blocked deletion is
-  // interruptible, so the refinement ends at its interruption, past the grace and within the interruption's bound.
-  const { result: report, advanced } = await throughBounds(heldHalt(h.manager.haltAll("boom")), [BOUNDS.graceMs, BOUNDS.interruptMs]);
-  assert.ok(
-    [[BOUNDS.graceMs], [BOUNDS.graceMs, BOUNDS.interruptMs]].some((b) => JSON.stringify(b) === JSON.stringify(advanced)),
-    `haltAll should pass the grace the blocked refinement holds it through, and no more than its bounds: advanced ${JSON.stringify(advanced)}`,
-  );
-  assert.ok([...report.halted, ...report.unconfirmed].includes(id));
+  halting = heldHalt(h.manager.haltAll("boom"));
+  await halting.held.sleepRegistered(BOUNDS.graceMs);
+  assert.equal(halting.settled(), false, "haltAll completed within the grace although the blocked cleanup holds the refinement");
+  halting.held.advance(BOUNDS.graceMs);
+  const report = await within("haltAll's completion inside the interruption bound", halting.promise);
+  assert.equal(halting.held.clock.currentTimeMillisUnsafe(), BOUNDS.graceMs, "haltAll passed more than its grace");
+  assert.deepEqual(log.requested, [id], "haltAll did not request the refinement's interruption");
+  assert.deepEqual(log.completed, [id], "the refinement's interruption did not complete");
+  // The refinement was halted before it allocated a records directory, so no server-fault record was written and its
+  // signal's `recorded` never succeeded (src/program.ts, recordFault and faultHalted); haltAll counts such a run unconfirmed.
+  const ending = eventsOf(h, id).flatMap((e) => (e._tag === "Ended" ? [e] : []))[0];
+  assert.equal(ending?.code, 1);
+  assert.equal(ending?.ending._tag === "Halted" ? ending.ending.records : "not halted", null);
+  assert.deepEqual(report, { halted: [], unconfirmed: [id] });
 });
 
 test("a NotWritten item is marked set aside, still after a restart, and prepared again once its title is edited", async () => {

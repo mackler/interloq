@@ -8,6 +8,7 @@ import type { RunEvent } from "../src/protocol.ts";
 import { makeWebUi, type WebUi } from "../src/webUi.ts";
 import type { OutputEvent } from "../src/liveOutput.ts";
 import { heldClock } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 import { waitUntil } from "./eventWait.ts";
 
 // Plan step 3.2: the web Ui turns the Ui calls into events and waits for the first answer to a prompt.
@@ -107,9 +108,9 @@ test("an answer interrupted while Answered is in the sink still resolves the ask
   const interruption = Effect.runFork(Fiber.interrupt(answering));
   await run(Deferred.succeed(release, undefined));
   await run(Fiber.await(interruption));
-  const asked = await run(Fiber.await(asking).pipe(Effect.timeout("2 seconds"), Effect.exit));
+  const asked = await within("the asking fiber's end", run(Fiber.await(asking)));
   assert.ok(Exit.isSuccess(asked), "the asking fiber was stranded");
-  assert.ok(Exit.isSuccess(asked.value) && asked.value.value === "the decision");
+  assert.ok(Exit.isSuccess(asked) && asked.value === "the decision");
   assert.equal(await run(ui.pending), null);
   assert.equal(await run(ui.answer(prompt, "again")), "notWaiting");
 });

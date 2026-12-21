@@ -23,7 +23,8 @@ import { type Broadcast, type EventBroadcast, type HaltBounds, type Listener, ty
 import { subscribeBounded } from "../src/webServer.ts";
 import { FakeSdk, init, messages, success, turn } from "./fakeSdk.ts";
 import { commentText, runCommentKey } from "../src/itemComments.ts";
-import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, heldClock, throughBounds, haltedUnadvanced } from "./helpers.ts";
+import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, heldClock, throughBounds, haltedUnadvanced, interruptLog, observingBounds, type InterruptLog } from "./helpers.ts";
+import { within } from "./suitePartsHarness.ts";
 import { finished, scriptedPlan, scriptedTask, scriptedStart, type TestOptions, tempDir, tempRepo, testWiring, questionOf, currentOf, plain, ack, summaryReply, questionEntry, runDirOf, runDirsOf, fakeTrackerOf, MANAGER_ITEMS, steppingClock, trackerAccessOf } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
@@ -739,15 +740,8 @@ test("a run that never ends does not hold haltAll: past its bounds the manager p
   assert.deepEqual(await run(h.manager.current), NONE);
 });
 
-/** Issue #258: what haltAll's interruption seam saw: the runs whose interruption was requested, and those it completed. */
-type InterruptLog = { requested: number[]; completed: number[] };
-const interruptLog = (): InterruptLog => ({ requested: [], completed: [] });
 /** SHORT with the seam recording each interruption's request and its completion around the real interruption. */
-const observing = (log: InterruptLog): HaltBounds => ({
-  ...SHORT,
-  interrupting: (id, interrupt) =>
-    Effect.sync(() => void log.requested.push(id)).pipe(Effect.andThen(interrupt), Effect.andThen(Effect.sync(() => void log.completed.push(id)))),
-});
+const observing = (log: InterruptLog): HaltBounds => observingBounds(SHORT, log);
 
 /**
  * Issue #258: a run whose turn cannot be interrupted until `gate` opens outlasts haltAll's grace on its held clock, so
@@ -816,7 +810,12 @@ test("a run that ends within the grace without its halt record written is unconf
   await pendingAsk(h, id);
   // Issue #258: the clock is never advanced, so haltAll completes before the grace passes.
   const halting = heldHalt(h.manager.haltAll("write EPIPE"));
-  const report = await readOnlyRecord(repo, () => halting.promise);
+  const report = await readOnlyRecord(repo, async () => {
+    // Issue #258 (W3-R1-2-1): its completion bounded by EVENT_WAIT_MS, its held clock still at its start.
+    await until("haltAll's completion within its grace", halting.settled);
+    assert.equal(halting.held.clock.currentTimeMillisUnsafe(), 0, "haltAll's clock moved although no test advanced it");
+    return halting.promise;
+  });
   assert.ok(halting.held.sleeps().includes(SHORT.graceMs), "haltAll did not wait on its grace");
   assert.deepEqual(report, { halted: [], unconfirmed: [id] });
   assert.equal(endCode(h, id), 1);
@@ -1086,7 +1085,7 @@ test("#219: four concurrent comment reads refused for the rate limit share one w
     await sleep(50);
     assert.equal(told.length, 1);
     assert.equal(await run(h.manager.endItemsWait(h.manager.incarnation, told[0]!.wait)), null);
-    const answer = await Promise.race([run(Fiber.join(listing)), sleep(5_000).then(() => assert.fail("the listing did not answer after its one wait was ended"))]);
+    const answer = await within("the listing's answer", run(Fiber.join(listing)));
     assert.ok(answer.result._tag === "Listed" && answer.result.items.every((i) => i.sentBack === 1));
     assert.equal(told.length, 1);
   } finally {
