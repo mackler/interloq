@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { advance as advanceState, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
+import { advance as advanceState, type BesideKey, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
 import { validateReview } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { Action, PlannerResponse, Review } from "../src/schema.ts";
@@ -134,6 +134,33 @@ test("W2-R2-1 (f) a dispute's answer for Codex's position read right after a bat
   const key = t.state.beside.find((b) => b.question.kind === "dispute")?.key;
   assert.ok(key !== undefined, JSON.stringify(t.commands.map((c) => c.kind)));
   t = drained(t);
+  assert.equal(last(t).kind, "CorrectInPlace", JSON.stringify(last(t)));
+  const held = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }] });
+  assert.equal(last(held).kind, "AwaitBoundary", JSON.stringify(last(held)));
+  const ended = advance(held.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.REVIEWER_POSITION }] });
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));
+  assert.ok(ended.commands.some((c) => c.kind === "AcknowledgeDisputes" && c.keys.includes(key!)), JSON.stringify(ended.commands));
+  assert.ok(ended.commands.some((c) => c.kind === "RecordDecision"), JSON.stringify(ended.commands.map((c) => c.kind)));
+  assert.ok(said(ended).includes("The correction of A, cycle 1 was made in place and not reviewed."), said(ended));
+});
+
+test("(g) a dispute opened from an issue Codex raised again after its rejection, answered for Codex's position right after a batch: the loop leaves with revise and no review, the decision recorded and acknowledged, and the correction named made in place and not reviewed", () => {
+  // Cycle 1 accepts A (trivial) and rejects B; Codex raises B again by its id and Claude Code rejects it again, so after
+  // its investigation the dispute is opened beside the review; a review with no counted issue then makes A in place.
+  const rejectB = answer(["B", "rejected", "work"]);
+  let t = run(begin(), reviewOf(["A", "trivial", "differs"], ["B", "work", "differs"]), answer(["A", "accepted", "trivial"], ["B", "rejected", "work"]));
+  t = drained(settle(t, rejectB));
+  let key: BesideKey | undefined;
+  for (let cycle = 0; cycle < 4 && key === undefined; cycle++) {
+    t = drained(settle(run(t, reviewOf(["B", "work", "differs"]), rejectB), rejectB));
+    key = t.state.beside.find((b) => b.question.kind === "dispute")?.key;
+  }
+  assert.ok(key !== undefined, JSON.stringify(t.commands.map((c) => c.kind)));
+  const question = t.state.beside.find((b) => b.key === key)!.question;
+  assert.ok(question.kind === "dispute" && question.dispute.asks.facts.pause === "reraised", JSON.stringify(question));
+  assert.equal(question.kind === "dispute" && question.dispute.asks.facts.pause === "reraised" ? question.dispute.asks.facts.id : null, "B");
+  t = drained(run(t, reviewOf()));
   assert.equal(last(t).kind, "CorrectInPlace", JSON.stringify(last(t)));
   const held = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }] });
   assert.equal(last(held).kind, "AwaitBoundary", JSON.stringify(last(held)));
