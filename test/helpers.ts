@@ -1402,6 +1402,7 @@ export const heldClock = (startMs: number): {
   advance: (ms: number) => void;
   sleepRegistered: (ms: number) => Promise<void>;
   sleeps: () => readonly number[];
+  pending: () => readonly number[];
 } => {
   type Pending = { readonly ms: number; readonly wakeAt: number; readonly wake: () => void };
   let time = startMs;
@@ -1445,7 +1446,7 @@ export const heldClock = (startMs: number): {
       : new Promise<void>((resolve) => {
           waiters = [...waiters, { ms, resolve }];
         });
-  return { clock, advance, sleepRegistered, sleeps: () => all };
+  return { clock, advance, sleepRegistered, sleeps: () => all, pending: () => pending.map((p) => p.ms) };
 };
 
 /**

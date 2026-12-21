@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe as suite, test } from "node:test";
-import { Deferred, Effect, Fiber, Layer, Result, Scope } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Result, Scope } from "effect";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { runRootOf } from "../src/artifacts.ts";
@@ -25,8 +25,9 @@ import { GitError as GitErrorOf, TrackerUnreachable } from "../src/errors.ts";
 import { Tracker, type TrackerShape } from "../src/services.ts";
 import type { RunEvent } from "../src/protocol.ts";
 import type { FakeTracker } from "./fakeTracker.ts";
-import { askedInPlanReview, fakeTrackerOf, finished, MANAGER_ITEMS, questionOf, startOf, type TestOptions, tempDir, tempRepo, testWiring } from "./helpers.ts";
+import { askedInPlanReview, fakeTrackerOf, finished, MANAGER_ITEMS, questionOf, startOf, steppingClock, type TestOptions, tempDir, tempRepo, testWiring } from "./helpers.ts";
 import { seededId } from "./fakeTracker.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const run = Effect.runPromise;
 const noQuestions = { questions_for_user: [] };
@@ -73,13 +74,8 @@ const harness = async (scripts: Script[], options: Options = {}): Promise<Harnes
   if (options.settings !== undefined) await run(manager.setChain(options.settings));
   return { manager, events, chains, repo, tracker };
 };
-const until = async (what: string, condition: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> => {
-  for (let waited = 0; waited < ms; waited += 10) {
-    if (await condition()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-};
+/** Waits for the condition, bounded by EVENT_WAIT_MS on a counting clock (issue #258). */
+const until = (what: string, condition: () => boolean | Promise<boolean>): Promise<void> => waitUntil(condition, what);
 const chainOf = (h: Harness) => run(h.manager.chain);
 const startedRuns = (h: Harness) => h.events.filter((b) => b.event._tag === "Started").map((b) => ({ run: b.run, item: (b.event as Extract<RunEvent, { _tag: "Started" }>).item.id }));
 const endCode = (h: Harness, id: number) => h.events.flatMap((b) => (b.run === id && b.event._tag === "Ended" ? [b.event.code] : []))[0];
@@ -88,8 +84,13 @@ const endedReason = async (h: Harness) => {
   const c = (await chainOf(h)).chain;
   return c._tag === "Idle" ? c.ended?._tag : `not idle: ${c._tag}`;
 };
-const begin = async (h: Harness, item: string): Promise<number> => {
-  const id = await run(h.manager.start(startOf("implementation", item)));
+/**
+ * Starts an implementation run of the item, on `clock` where one is given (issue #258): the manager forks the run inside
+ * `start`, so the run, and any run the chain starts from its end, inherits that invocation's Clock.
+ */
+const begin = async (h: Harness, item: string, clock?: Clock.Clock): Promise<number> => {
+  const starting = h.manager.start(startOf("implementation", item));
+  const id = await run(clock === undefined ? starting : starting.pipe(Effect.provideService(Clock.Clock, clock)));
   assert.equal(typeof id, "number", `refused: ${(id as Refusal).refused}`);
   return id as number;
 };
@@ -624,7 +625,7 @@ test("setChain interrupted while waiting on the write permit: its settings are i
       const first = yield* Effect.forkDetach(h.manager.setChain(settings(4)), { startImmediately: true });
       yield* Deferred.await(gated.entered);
       const second = yield* Effect.forkDetach(h.manager.setChain(settings(6)), { startImmediately: true });
-      yield* Effect.promise(() => until("the second change applied", async () => (await chainOf(h)).settings.limits.runs === 6, 500));
+      yield* Effect.promise(() => until("the second change applied", async () => (await chainOf(h)).settings.limits.runs === 6));
       yield* interruptHeld(second, gated.gate);
       yield* Fiber.await(first);
     }),
@@ -993,12 +994,24 @@ const waitingRepo = (): string => {
 const unanswered = (extra: Partial<TestOptions> = {}): TestOptions =>
   askedInPlanReview({ steps: [{ output: { questions_for_user: [questionOf({ context: "c", question: "Which retention?", terms: [], options: [] })] }, plan: "v1" }, { output: noQuestions }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], ...extra });
 const stateIn = async (tracker: FakeTracker, item: string) => (await run(tracker.items)).find((i) => i.id === item)!.state;
+/** Issue #258: the instant at which the abandonment scenarios' clock starts; its every sleep completes at once. */
+const INSTANT_START = Date.UTC(2026, 0, 1);
+const instantClock = () => steppingClock(INSTANT_START);
+/** The run's countdown started on the instant clock and its one-second wait was slept there. */
+const countedDownOn = (h: Harness, id: number, instant: ReturnType<typeof instantClock>): void => {
+  const asked = h.events.flatMap((b) => (b.run === id && b.event._tag === "Asked" && b.event.countdown !== null ? [b.event.countdown] : []))[0];
+  assert.ok(asked !== undefined, "the run's question counted nothing down");
+  assert.equal(asked.fromMs, INSTANT_START, "the countdown did not start on the instant clock");
+  assert.ok(instant.sleeps.includes(1000), `the countdown's wait was not slept on the instant clock: ${JSON.stringify(instant.sleeps)}`);
+};
 
 test("abandon: a chained run's question unanswered for the wait ends 2, its item's label refined, and the chain starts the next item", async () => {
   const h = await harness([unanswered(), converging], { repo: waitingRepo(), settings: settings(2) });
   const order = await refinedOrder(h.tracker);
-  const id = await begin(h, order[0]!);
+  const instant = instantClock();
+  const id = await begin(h, order[0]!, instant.clock);
   await idle(h);
+  countedDownOn(h, id, instant);
   assert.equal(endCode(h, id), 2);
   assert.equal(await stateIn(h.tracker, order[0]!), "refined");
   assert.deepEqual(startedRuns(h).map((r) => r.item), [order[0], order[1]]);
@@ -1009,8 +1022,10 @@ test("abandon: a chained run's question unanswered for the wait ends 2, its item
 test("abandon: with only the abandoned item left refined, the chain ends NoItems instead of starting it again", async () => {
   const only = fakeTrackerOf([MANAGER_ITEMS[0]!]);
   const h = await harness([unanswered()], { repo: waitingRepo(), tracker: only });
-  const id = await begin(h, MANAGER_ITEMS[0]!.id);
+  const instant = instantClock();
+  const id = await begin(h, MANAGER_ITEMS[0]!.id, instant.clock);
   await idle(h);
+  countedDownOn(h, id, instant);
   assert.equal(endCode(h, id), 2);
   assert.equal(startedRuns(h).length, 1);
   assert.equal(await endedReason(h), "NoItems");
@@ -1021,8 +1036,10 @@ test("abandon: the label request failing after its repeats asks nothing, and the
   const order = await refinedOrder(tracker);
   for (let i = 0; i < 2; i++) await run(tracker.failNext("setState", new TrackerUnreachable({ tracker: "fake", message: "down", status: null }), "refined"));
   const h = await harness([unanswered({ config: { maxTrackerRetries: 1, trackerRetryDelaySeconds: 0.01 } }), converging], { repo: waitingRepo(), tracker, settings: settings(2) });
-  const id = await begin(h, order[0]!);
+  const instant = instantClock();
+  const id = await begin(h, order[0]!, instant.clock);
   await idle(h);
+  countedDownOn(h, id, instant);
   assert.equal(endCode(h, id), 2);
   assert.equal(await stateIn(tracker, order[0]!), "implementing");
   assert.deepEqual(startedRuns(h).map((r) => r.item), [order[0], order[1]]);
@@ -1034,8 +1051,10 @@ test("abandon: a parking that fails ends the chain ParkFailed, the item implemen
   const repo = waitingRepo();
   const h = await harness([unanswered({ store: failing })], { repo, settings: settings(2) });
   const order = await refinedOrder(h.tracker);
-  const id = await begin(h, order[0]!);
+  const instant = instantClock();
+  const id = await begin(h, order[0]!, instant.clock);
   await idle(h);
+  countedDownOn(h, id, instant);
   assert.equal(endCode(h, id), 2);
   assert.equal(await endedReason(h), "ParkFailed");
   assert.equal(await stateIn(h.tracker, order[0]!), "implementing");
@@ -1063,8 +1082,10 @@ test("abandon: a parking that fails and its line cannot be written ends the chai
   });
   const h = await harness([unanswered({ store: failing }), converging], { repo: waitingRepo(), settings: settings(2) });
   const order = await refinedOrder(h.tracker);
-  const id = await begin(h, order[0]!);
+  const instant = instantClock();
+  const id = await begin(h, order[0]!, instant.clock);
   await idle(h);
+  countedDownOn(h, id, instant);
   assert.equal(endCode(h, id), 2);
   assert.equal(await endedReason(h), "ParkFailed");
   assert.equal(await stateIn(h.tracker, order[0]!), "implementing");

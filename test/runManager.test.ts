@@ -22,8 +22,9 @@ import { type Broadcast, type EventBroadcast, type HaltBounds, type Listener, ty
 import { subscribeBounded } from "../src/webServer.ts";
 import { FakeSdk, init, messages, success, turn } from "./fakeSdk.ts";
 import { commentText, runCommentKey } from "../src/itemComments.ts";
-import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, throughBounds } from "./helpers.ts";
+import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, heldClock, throughBounds } from "./helpers.ts";
 import { finished, scriptedPlan, scriptedTask, scriptedStart, type TestOptions, tempDir, tempRepo, testWiring, questionOf, currentOf, plain, ack, summaryReply, questionEntry, runDirOf, runDirsOf, fakeTrackerOf, MANAGER_ITEMS, steppingClock, trackerAccessOf } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { gitlabTracker } from "../src/gitlab.ts";
 import { githubTracker } from "../src/github.ts";
@@ -858,13 +859,29 @@ test("a hold of another incarnation or of an ended run is refused; a hold of a p
   assert.notEqual(await run(h.manager.hold(h.manager.incarnation, id, 1)), null);
 });
 
+/**
+ * Issue #258: a run started on a held clock. The manager forks the run inside `start`, so the run inherits the Clock
+ * that invocation runs with; its countdown then passes only when the test advances that clock.
+ */
+const startedOn = async (h: Harness, held: ReturnType<typeof heldClock>): Promise<number> => {
+  const id = await run(h.manager.start(startOf("implementation", nextItem(h, "implementation"))).pipe(Effect.provideService(Clock.Clock, held.clock)));
+  assert.equal(typeof id, "number", `refused: ${(id as Refusal).refused}`);
+  return id as number;
+};
+const COUNTDOWN_START = Date.UTC(2026, 0, 1);
+
 test("a chained run's question counts down the configured wait; an answer after it is refused as expired", async () => {
   const h = await chained([askedInPlanReview({ steps: [{ output: { questions_for_user: [questionOf({ context: "c", question: "Which database?", terms: [], options: [] })] }, plan: "v1" }, { output: noQuestions }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] })], { answerTimeoutSeconds: 1 });
-  const id = await started(h);
+  const held = heldClock(COUNTDOWN_START);
+  const id = await startedOn(h, held);
   const asked = await pendingAsk(h, id);
   assert.ok(asked.countdown !== null);
+  assert.equal(asked.countdown.fromMs, COUNTDOWN_START, "the countdown did not start on the held clock");
   assert.equal(asked.countdown.untilMs - asked.countdown.fromMs, 1000);
-  await until("the expiry", () => eventsOf(h, id).some((e) => e._tag === "AnswerExpired"), 10_000);
+  await held.sleepRegistered(1000);
+  assert.ok(!eventsOf(h, id).some((e) => e._tag === "AnswerExpired"), "the question expired before its wait passed");
+  held.advance(1000);
+  await waitUntil(() => eventsOf(h, id).some((e) => e._tag === "AnswerExpired"), "expiry");
   assert.deepEqual(await run(h.manager.answer(h.manager.incarnation, id, asked.prompt, "late")), { refused: answerExpiredText, mode: "implementation" });
   await ended(h, id);
 });
@@ -880,11 +897,15 @@ test("a manual run with the mode off counts nothing down", async () => {
 
 test("turning the mode off while a question counts down stops the countdown at its end, and the run keeps waiting", async () => {
   const h = await chained([askedInPlanReview({ steps: [{ output: { questions_for_user: [questionOf({ context: "c", question: "Which database?", terms: [], options: [] })] }, plan: "v1" }, { output: noQuestions }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] })], { answerTimeoutSeconds: 1 });
-  const id = await started(h);
+  const held = heldClock(COUNTDOWN_START);
+  const id = await startedOn(h, held);
   const asked = await pendingAsk(h, id);
   assert.ok(asked.countdown !== null);
+  assert.equal(asked.countdown.fromMs, COUNTDOWN_START, "the countdown did not start on the held clock");
+  await held.sleepRegistered(1000);
   await run(h.manager.setChain(OFF_SETTINGS));
-  await until("the countdown's stop", () => eventsOf(h, id).some((e) => e._tag === "CountdownStopped" && e.reason === "chainOff"), 10_000);
+  held.advance(1000);
+  await waitUntil(() => eventsOf(h, id).some((e) => e._tag === "CountdownStopped" && e.reason === "chainOff"), "CountdownStopped(chainOff)");
   assert.ok(!eventsOf(h, id).some((e) => e._tag === "AnswerExpired"));
   assert.equal(await run(h.manager.answer(h.manager.incarnation, id, asked.prompt, "PostgreSQL")), null);
   await ended(h, id);

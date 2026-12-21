@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
-import { Deferred, Effect, Exit, Fiber } from "effect";
+import { Clock, Deferred, Effect, Exit, Fiber } from "effect";
 import type { RunError } from "../src/errors.ts";
 import * as prompts from "../src/prompts.ts";
 import type { RunEvent } from "../src/protocol.ts";
 import { makeWebUi, type WebUi } from "../src/webUi.ts";
 import type { OutputEvent } from "../src/liveOutput.ts";
+import { heldClock } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 // Plan step 3.2: the web Ui turns the Ui calls into events and waits for the first answer to a prompt.
 const run = Effect.runPromise;
@@ -124,11 +126,36 @@ test("of two concurrent answers to one prompt exactly one is taken", async () =>
 
 // ---- Issue #185: the countdown on the server's clock, the hold and the expiry ----
 
-const withTiming = async (limitMs: Effect.Effect<number | null>): Promise<{ ui: WebUi; events: RunEvent[] }> => {
-  const events: RunEvent[] = [];
-  const ui = await run(makeWebUi((e) => Effect.sync(() => void events.push(e)), { limitMs }));
-  return { ui, events };
+type Held = ReturnType<typeof heldClock>;
+/** A Ui whose every Effect runs with the held clock as its Clock, a scoped handle it returns included (issue #258). */
+const onClock = <A>(value: A, clock: Clock.Clock): A => {
+  const wrap = (v: unknown): unknown =>
+    Effect.isEffect(v)
+      ? (v as Effect.Effect<unknown, unknown, unknown>).pipe(Effect.map(wrap), Effect.provideService(Clock.Clock, clock))
+      : typeof v === "function"
+        ? (...args: unknown[]) => wrap((v as (...a: unknown[]) => unknown)(...args))
+        : typeof v === "object" && v !== null && Object.values(v).some((m) => typeof m === "function" || Effect.isEffect(m))
+          ? Object.fromEntries(Object.entries(v).map(([k, m]) => [k, wrap(m)]))
+          : v;
+  return wrap(value) as A;
 };
+/**
+ * A Ui with its countdown read from `limitMs`, on a held clock (issue #258): the countdown's start, its timer and the
+ * answer's deadline check all read the one clock, which only the test advances, so no countdown fires by the load.
+ */
+const withTiming = async (limitMs: Effect.Effect<number | null>): Promise<{ ui: WebUi; events: RunEvent[]; held: Held }> => {
+  const events: RunEvent[] = [];
+  const held = heldClock(0);
+  const ui = await run(makeWebUi((e) => Effect.sync(() => void events.push(e)), { limitMs }));
+  return { ui: onClock(ui, held.clock), events, held };
+};
+/** Advances the held clock by `ms` once a sleep of `ms` is registered: the countdown's timer, when it is the one pending. */
+const throughLimit = async (held: Held, ms: number): Promise<void> => {
+  await held.sleepRegistered(ms);
+  held.advance(ms);
+};
+/** Lets the event loop turn once, so an Effect resumed by the held clock runs; nothing time-based is left to happen. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const question = (n: number, text: string): RunEvent extends never ? never : Parameters<WebUi["notify"]>[0] => ({
   _tag: "QuestionPresented",
   question: {
@@ -144,9 +171,17 @@ const question = (n: number, text: string): RunEvent extends never ? never : Par
 } as unknown as Parameters<WebUi["notify"]>[0]);
 const askedOf = (events: RunEvent[]) => events.filter((e): e is Extract<RunEvent, { _tag: "Asked" }> => e._tag === "Asked");
 
+test("a Ui on the held clock times its countdown there: the limit is a pending sleep of the held clock", async () => {
+  const { ui, held } = await withTiming(Effect.succeed(70));
+  const fiber = Effect.runFork(ui.ask(prompts.decisionPrompt));
+  await pendingPrompt(ui);
+  await waitUntil(() => held.pending().includes(70), "the countdown's sleep on the held clock", 2000);
+  await run(Fiber.interrupt(fiber));
+});
+
 test("a counting prompt carries the wait the server times, and expires with NoAnswer naming the question", async () => {
   const limit = 60;
-  const { ui, events } = await withTiming(Effect.succeed(limit));
+  const { ui, events, held } = await withTiming(Effect.succeed(limit));
   await run(ui.notify(question(4, "Which format?")));
   const exit = Effect.runPromiseExit(ui.ask(prompts.decisionPrompt));
   const prompt = await pendingPrompt(ui);
@@ -154,6 +189,9 @@ test("a counting prompt carries the wait the server times, and expires with NoAn
   assert.ok(countdown !== null);
   // The seam: the length the page counts down is the one the server times, from one value.
   assert.equal(countdown.untilMs - countdown.fromMs, limit);
+  await held.sleepRegistered(limit);
+  assert.ok(!events.some((e) => e._tag === "AnswerExpired"), "the prompt expired before its limit passed");
+  held.advance(limit);
   const result = await exit;
   assert.ok(Exit.isFailure(result));
   const error = result.cause.reasons.find((r) => r._tag === "Fail");
@@ -164,12 +202,14 @@ test("a counting prompt carries the wait the server times, and expires with NoAn
 });
 
 test("an answer before the end is taken; nothing expires afterward", async () => {
-  const { ui, events } = await withTiming(Effect.succeed(80));
+  const { ui, events, held } = await withTiming(Effect.succeed(80));
   const fiber = Effect.runFork(ui.ask(prompts.decisionPrompt));
   const prompt = await pendingPrompt(ui);
+  await held.sleepRegistered(80);
   assert.equal(await run(ui.answer(prompt, "yes")), "taken");
   assert.equal(await run(Fiber.join(fiber)), "yes");
-  await sleep(150);
+  assert.ok(!held.pending().includes(80), "the countdown's timer outlived the answer");
+  held.advance(80);
   assert.ok(!events.some((e) => e._tag === "AnswerExpired"));
 });
 
@@ -178,10 +218,10 @@ test("a late timer: an answer after the deadline is refused as expired and fails
   let reads = 0;
   // The first read times the prompt; the timer's own read at the deadline is held back.
   const limitMs = Effect.suspend(() => (++reads === 1 ? Effect.succeed(30) : Deferred.await(release).pipe(Effect.as(30))));
-  const { ui, events } = await withTiming(limitMs);
+  const { ui, events, held } = await withTiming(limitMs);
   const exit = Effect.runPromiseExit(ui.ask(prompts.decisionPrompt));
   const prompt = await pendingPrompt(ui);
-  await sleep(80);
+  await throughLimit(held, 30);
   assert.equal(await run(ui.hold(prompt)), false);
   // The answer's own read of the limit is the third; it is released so the answer can see that the chain still holds.
   await run(Deferred.succeed(release, undefined));
@@ -193,13 +233,17 @@ test("a late timer: an answer after the deadline is refused as expired and fails
 });
 
 test("a hold before the end stops the countdown for good; the answer is still taken", async () => {
-  const { ui, events } = await withTiming(Effect.succeed(50));
+  let reads = 0;
+  const { ui, events, held } = await withTiming(Effect.sync(() => (++reads, 50)));
   const fiber = Effect.runFork(ui.ask(prompts.decisionPrompt));
   const prompt = await pendingPrompt(ui);
   assert.equal(await run(ui.hold(prompt)), true);
   assert.equal(await run(ui.hold(prompt)), false);
   assert.deepEqual(events.at(-1), { _tag: "CountdownStopped", prompt, reason: "held" });
-  await sleep(120);
+  // The hold leaves the timer pending; at its deadline it reads the limit again and finds the prompt held.
+  await throughLimit(held, 50);
+  await waitUntil(() => reads >= 2, "read of the limit at the held countdown's deadline", 2000);
+  await turn();
   assert.ok(!events.some((e) => e._tag === "AnswerExpired"));
   assert.equal(await run(ui.answer(prompt, "done")), "taken");
   assert.equal(await run(Fiber.join(fiber)), "done");
@@ -210,13 +254,15 @@ test("no limit at the ask: no countdown; the limit gone at the deadline: Countdo
   const f1 = Effect.runFork(none.ui.ask(prompts.decisionPrompt));
   const p1 = await pendingPrompt(none.ui);
   assert.equal(askedOf(none.events)[0].countdown, null);
+  assert.deepEqual(none.held.pending(), []);
   assert.equal(await run(none.ui.answer(p1, "a")), "taken");
   await run(Fiber.join(f1));
   let reads = 0;
   const off = await withTiming(Effect.sync(() => (++reads === 1 ? 30 : null)));
   const f2 = Effect.runFork(off.ui.ask(prompts.decisionPrompt));
   const p2 = await pendingPrompt(off.ui);
-  await sleep(100);
+  await throughLimit(off.held, 30);
+  await waitUntil(() => off.events.some((e) => e._tag === "CountdownStopped"), "CountdownStopped(chainOff)", 2000);
   assert.deepEqual(off.events.at(-1), { _tag: "CountdownStopped", prompt: p2, reason: "chainOff" });
   assert.equal(await run(off.ui.answer(p2, "b")), "taken");
   assert.equal(await run(Fiber.join(f2)), "b");
@@ -331,11 +377,13 @@ test("an answer /decide with no question presented carries nothing", async () =>
 });
 
 test("an interruption during the countdown withdraws the prompt and publishes no expiry", async () => {
-  const { ui, events } = await withTiming(Effect.succeed(60));
+  const { ui, events, held } = await withTiming(Effect.succeed(60));
   const fiber = Effect.runFork(ui.ask(prompts.decisionPrompt));
   await pendingPrompt(ui);
+  await held.sleepRegistered(60);
   await run(Fiber.interrupt(fiber));
-  await sleep(120);
+  assert.ok(!held.pending().includes(60), "the countdown's timer outlived the interruption");
+  held.advance(60);
   assert.equal(await run(ui.pending), null);
   assert.ok(!events.some((e) => e._tag === "AnswerExpired"));
 });

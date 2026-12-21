@@ -3,7 +3,6 @@
 // The three are one value, the frame's code is the one derived from it, and the page's line is the one src/prompts.ts
 // computes from the concluded ending.
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { Effect, Result } from "effect";
 import { HttpServer } from "effect/http";
@@ -22,14 +21,10 @@ import { OFF_SETTINGS } from "../src/chain.ts";
 import { initialState, reduce } from "../web/src/state.ts";
 import { fakeTrackerOf, finished, MANAGER_ITEMS, notRefined, startOf, type TestOptions, tempDir, tempRepo, testWiring, trackerAccessOf } from "./helpers.ts";
 import type { FakeTracker } from "./fakeTracker.ts";
+import { waitUntil } from "./eventWait.ts";
 
-const until = async (what: string, condition: () => Promise<boolean>, ms = 30_000): Promise<void> => {
-  for (let waited = 0; waited < ms; waited += 10) {
-    if (await condition()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-};
+/** Waits for the condition, bounded by EVENT_WAIT_MS on a counting clock (issue #258). */
+const until = (what: string, condition: () => boolean | Promise<boolean>): Promise<void> => waitUntil(condition, what);
 const dist = (): string => {
   const d = tempDir("pr-dist-");
   fs.writeFileSync(path.join(d, "index.html"), "<!doctype html><title>Interloq</title>");

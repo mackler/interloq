@@ -18,15 +18,12 @@ import { Tracker, type TrackerShape } from "../src/services.ts";
 import { type ItemId, itemIdOf } from "../src/tracker.ts";
 import { type FakeItem, type FakeTracker, seededId } from "./fakeTracker.ts";
 import { fakeTrackerOf, heldHalt, throughBounds, issue, questionEntry, respond, scriptedItem, startOf, summaryReply, type TestOptions, tempRepo, testWiring, type WiringProbe } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const run = Effect.runPromise;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (what: string, check: () => boolean | Promise<boolean>, ms = 30_000) => {
-  for (let waited = 0; !(await check()); waited += 10) {
-    if (waited > ms) assert.fail(`timed out waiting for ${what}`);
-    await sleep(10);
-  }
-};
+/** Waits for the condition, bounded by EVENT_WAIT_MS on a counting clock (issue #258). */
+const until = (what: string, condition: () => boolean | Promise<boolean>): Promise<void> => waitUntil(condition, what);
 const FAST = { maxTrackerRetries: 1, trackerRetryDelaySeconds: 0.01 };
 const marked = (id: string, title = `item ${id}`): FakeItem => ({ ...scriptedItem, id: Result.getOrThrow(itemIdOf(id)), title, body: `The text of ${id}.`, state: "unrefined", marked: true });
 const q = (id: string) => questionEntry(id, `question ${id}?`, [["A", "a"], ["B", "b"]], { context: "c", default_answer: "A" });
@@ -194,7 +191,7 @@ test("Refine whose comments cannot be read is refused with the tracker's notice;
   assert.deepEqual(await run(h.manager.current), { refinement: [], implementation: null });
   const id = await startRefinement(h, "21");
   // The release is persisted by a detached continuation, so it is awaited rather than read at once.
-  await until("the release recorded", () => chainFile(h).preparation.released.some((r: { item: string }) => r.item === "21"), 120_000);
+  await until("the release recorded", () => chainFile(h).preparation.released.some((r: { item: string }) => r.item === "21"));
   await run(h.manager.stop("test", id));
 });
 

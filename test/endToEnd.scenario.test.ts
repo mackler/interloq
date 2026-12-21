@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { Effect, Layer, Result, Scope } from "effect";
 import { platformLayer } from "../src/platform.ts";
@@ -19,6 +18,7 @@ import { DEFAULT_SETTINGS, runLimitOf } from "../src/chain.ts";
 import { Tracker } from "../src/services.ts";
 import type { RunEvent } from "../src/protocol.ts";
 import { fakeTrackerOf, finished, MANAGER_ITEMS, scriptedItem, scriptedStart, startOf, type TestOptions, tempDir, tempRepo, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const run = Effect.runPromise;
 const noQuestions = { questions_for_user: [] };
@@ -26,13 +26,8 @@ const SUITE = "script/test --all";
 const E2E = "script/e2e --all";
 const passed: SuiteResult = { _tag: "Passed", output: "all passed\n", ms: 1 };
 const failing: SuiteResult = { _tag: "Failed", reason: { kind: "exit", code: 1 }, output: "  1) [chromium] › e2e/layout.spec.ts:10:1 › L10\n    Error: the run scrolls\n  1 failed\n", ms: 5000 };
-const until = async (what: string, condition: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> => {
-  for (let waited = 0; waited < ms; waited += 10) {
-    if (await condition()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-};
+/** Waits for the condition, bounded by EVENT_WAIT_MS on a counting clock (issue #258). */
+const until = (what: string, condition: () => boolean | Promise<boolean>): Promise<void> => waitUntil(condition, what);
 
 test("the chain does not start the next item while the end-to-end command fails, and starts it once it passes", async () => {
   const repo = tempRepo();
