@@ -9,16 +9,15 @@ import { finished, heldClock, scriptedStart, tempRepo, testWiring } from "./help
 
 const noQuestions = { questions_for_user: [] };
 const K = "claude:t1" as ProcessKey;
-const timeout = { timeout: 120_000 };
 
-test("an execution's scripted output reaches the run's Ui in order", timeout, async () => {
+test("an execution's scripted output reaches the run's Ui in order", async () => {
   const output: OutputEvent[] = [{ _tag: "Started", key: K, name: "npm test" }, { _tag: "Printed", key: K, name: "npm test", text: "ok 1\n" }];
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], execScripts: [{ output }] });
   assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring))), 0);
   assert.deepEqual(probe.ui.outputs.filter((e) => e._tag !== "Touched" && e.key === K), output);
 });
 
-test("ticks are printed on the Clock while the call runs, until the run is stopped", timeout, async () => {
+test("ticks are printed on the Clock while the call runs, until the run is stopped", async () => {
   const every = 300;
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [{ output: noQuestions, plan: "v1" }],
@@ -38,7 +37,7 @@ test("ticks are printed on the Clock while the call runs, until the run is stopp
   assert.notEqual(exitCodeOf(exit), 0);
 });
 
-test("ticks with marks print the marked texts and restate their events", timeout, async () => {
+test("ticks with marks print the marked texts and restate their events", async () => {
   const every = 300;
   const K2 = "claude:t2" as ProcessKey;
   const restated: OutputEvent = { _tag: "Started", key: K2, name: "other" };

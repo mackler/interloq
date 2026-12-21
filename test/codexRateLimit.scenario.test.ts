@@ -86,7 +86,7 @@ test("Stop task during the wait ends the run with 130 and records the wait inter
   assert.deepEqual(usageWaits(probe.dir).map((w) => [w.agent, w.outcome]), [["codex", "interrupted"]]);
 });
 
-test("the developer ends the wait early: the review is made again at once and the run ends 0", { timeout: 120_000 }, async () => {
+test("the developer ends the wait early: the review is made again at once and the run ends 0", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [refused, { issues: [] }, { issues: [] }], execs: [finished] });
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));

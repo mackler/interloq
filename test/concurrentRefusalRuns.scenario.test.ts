@@ -112,7 +112,7 @@ const checkEntries = (conversation: string): void => {
   assert.match(found[1]!, /refused 2 times/u, `the step part's entry, written second: ${found[1]}`);
 };
 
-test("(a) the run written first refused a third time while the other succeeds: each entry in its own place", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(a) the run written first refused a third time while the other succeeds: each entry in its own place", async () => {
   const r = runOf();
   try {
     await r.toThirdWait();
@@ -126,7 +126,7 @@ test("(a) the run written first refused a third time while the other succeeds: e
   }
 });
 
-test("(b) Stop task during the third wait: 130, each entry in its own place", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(b) Stop task during the third wait: 130, each entry in its own place", async () => {
   const r = runOf();
   try {
     await r.toThirdWait();
@@ -139,7 +139,7 @@ test("(b) Stop task during the third wait: 130, each entry in its own place", { 
   }
 });
 
-test("(c) the third wait ended early with its id: 0, each entry in its own place", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(c) the third wait ended early with its id: 0, each entry in its own place", async () => {
   const r = runOf();
   try {
     await r.toThirdWait();

@@ -525,7 +525,7 @@ test("an edit of plan.json and plan.md after the last report does not survive th
 // Suite run 1 of issue #193: a poll of plan.json bounded at 2 s interrupted the run before S1 was reported started
 // under the whole suite's load. The test waits for the scripted execution's `after`, which runs once the report is
 // written, raced with the test's abort signal under an explicit timeout, and interrupts the fiber in every case.
-test("an interrupted execution leaves its started step unfinished", { timeout: 60_000 }, async (t) => {
+test("an interrupted execution leaves its started step unfinished", async (t) => {
   let reported!: () => void;
   const started = new Promise<void>((r) => {
     reported = r;

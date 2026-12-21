@@ -260,14 +260,13 @@ const interruptWhileWaiting = (fiber: Fiber.Fiber<number, unknown>): void => {
   assert.equal(fiber.pollUnsafe(), undefined, "the run ended before the interruption was requested");
   fiber.interruptUnsafe();
 };
-const heldTimeout = { timeout: 30_000 };
 /** Issue #44: the code derived from the run's concluded ending, with its parking. */
 const concludedCodeAndParking = (concluded: Ref.Ref<Option.Option<Conclusion>>) => {
   const c = Option.getOrNull(Effect.runSync(Ref.get(concluded)));
   return c === null ? null : { code: exitCodeOfEnding(c.ending), parked: c.parked };
 };
 
-test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the halt's record is written, the code stays 1 (role names)", heldTimeout, async () => {
+test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the halt's record is written, the code stays 1 (role names)", async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 3 } });
@@ -286,7 +285,7 @@ test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the
   assert.ok(!record.includes("**Interrupted by the user.**"), record);
 });
 
-test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable throughout: itemNotReturnedLine, then the halt's record, code 1 (role names)", heldTimeout, async () => {
+test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable throughout: itemNotReturnedLine, then the halt's record, code 1 (role names)", async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   for (let i = 0; i < 4; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 1, trackerRetryDelaySeconds: 3 } });
@@ -306,7 +305,7 @@ test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable 
   assert.ok(record.endsWith(haltRecord(sessionTooLongText("claude", "Prompt is too long"))), record.slice(-400));
 });
 
-test("W2-R1-1 (k3) after the server's fault, an interruption during the relabel leaves its 5 s bound: no answer within 5 s, code 1", heldTimeout, async () => {
+test("W2-R1-1 (k3) after the server's fault, an interruption during the relabel leaves its 5 s bound: no answer within 5 s, code 1", async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   for (let i = 0; i < 10; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ hang: true }], tracker, config: { maxTrackerRetries: 5, trackerRetryDelaySeconds: 10 } });

@@ -51,10 +51,8 @@ const late = () => {
   let get: () => ScriptedUi = () => assert.fail("the Ui is not bound yet");
   return { ui: () => get(), bind: (u: () => ScriptedUi) => void (get = u) };
 };
-// Bounds a gate that never opens, not the run's speed: sized for the suite's parallel load, as the component tests' 120 s testTimeout is.
-const timeout = { timeout: 120_000 };
 
-test("1: the next agreed question is presented before Claude Code replies to the answer before it", timeout, async () => {
+test("1: the next agreed question is presented before Claude Code replies to the answer before it", async () => {
   const l = late();
   const s = scenario([q("Q1"), q("Q2")], { answers: ["A", "B"], replies: [{ output: ack(), gate: presented(l.ui, "Q2") }], closings: [{ output: summaryReply(SUMMARY) }] });
   l.bind(s.ui);
@@ -65,7 +63,7 @@ test("1: the next agreed question is presented before Claude Code replies to the
   assert.ok(promptIndex(sent, answered("Q1", "A")) > 0, "Q1's answer was not sent after the opening");
 });
 
-test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before Q3 (role names)", timeout, async () => {
+test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before Q3 (role names)", async () => {
   const l = late();
   const replies: PlanningStep[] = [{ output: ack() }, { output: ack("Noted.", { follow_ups: [followUpOf("F1", "Which kind?", ["X", "Y"])] }), gate: presented(l.ui, "Q2") }];
   // Q2 is answered only after the reply with the follow-up arrived while Q2 was on the page.
@@ -76,7 +74,7 @@ test("2: a follow-up that arrives while Q2 is shown is asked after Q2 and before
   assert.match(s.conversation(), /\*\*Implementer:\*\* Noted\./);
 });
 
-test("3: a follow-up in the closing reply is asked after the last agreed question, then the summary", timeout, async () => {
+test("3: a follow-up in the closing reply is asked after the last agreed question, then the summary", async () => {
   const s = scenario([q("Q1")], { answers: ["A", "X"], closings: [{ output: ack("", { follow_ups: [followUpOf("F1", "Which kind?", ["X", "Y"])] }) }, { output: summaryReply(SUMMARY) }] });
   succeeded(await s.run());
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1", "F1"]);
@@ -86,7 +84,7 @@ test("3: a follow-up in the closing reply is asked after the last agreed questio
   assert.match(fs.readFileSync(path.join(s.probe.dir, "requirements.md"), "utf8"), /Q1, Q2, Q3: A/);
 });
 
-test("4: the summary waits for a reply still outstanding, and for the follow-up it asks", timeout, async () => {
+test("4: the summary waits for a reply still outstanding, and for the follow-up it asks", async () => {
   const l = late();
   let answeredQ2 = false;
   const replies: PlanningStep[] = [{ output: ack() }, { output: ack("", { follow_ups: [followUpOf("F1", "Which kind?", ["X", "Y"])] }), gate: async () => { while (!answeredQ2) await new Promise((r) => setTimeout(r, 5)); } }];
@@ -100,7 +98,7 @@ test("4: the summary waits for a reply still outstanding, and for the follow-up 
   assert.ok(promptIndex(sent, prompts.LIST_DONE_SENTENCE) > followUpAnswer, "a closing request was sent before the follow-up was answered");
 });
 
-test("5: a reply naming a question unnecessary is said and recorded, and the next question is still presented", timeout, async () => {
+test("5: a reply naming a question unnecessary is said and recorded, and the next question is still presented", async () => {
   const l = late();
   const replies: PlanningStep[] = [{ output: ack() }, { output: ack("", { unnecessary: [{ id: "Q1", reason: "the task settles it" }] }), gate: presented(l.ui, "Q2") }];
   const s = scenario([q("Q1"), q("Q2")], { answers: ["A", "A"], replies, closings: [{ output: summaryReply(SUMMARY) }] });
@@ -112,7 +110,7 @@ test("5: a reply naming a question unnecessary is said and recorded, and the nex
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1", "Q2"]);
 });
 
-test("6: a chosen answer that meets Q2's skip condition: Q2 is never presented, and the note reaches Claude Code", timeout, async () => {
+test("6: a chosen answer that meets Q2's skip condition: Q2 is never presented, and the note reaches Claude Code", async () => {
   const s = scenario([q("Q1"), q("Q2", { question: "Q1", answer: "B" }), q("Q3")], { answers: ["B", "A"], closings: [{ output: summaryReply(`${SUMMARY} Skipped questions: Q2.`) }] });
   succeeded(await s.run());
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1", "Q3"]);
@@ -122,7 +120,7 @@ test("6: a chosen answer that meets Q2's skip condition: Q2 is never presented, 
   assert.ok(s.probe.planner.clarificationPrompts.some((p) => p.includes(answered("Q1", "B")) && p.includes(note)));
 });
 
-test("7: answers given while a request is outstanding go together in the next request, in order", timeout, async () => {
+test("7: answers given while a request is outstanding go together in the next request, in order", async () => {
   const l = late();
   const s = scenario([q("Q1"), q("Q2"), q("Q3")], { answers: ["A", "B", "A"], replies: [{ output: ack(), gate: presented(l.ui, "Q3") }], closings: [{ output: summaryReply(SUMMARY) }] });
   l.bind(s.ui);
@@ -132,14 +130,14 @@ test("7: answers given while a request is outstanding go together in the next re
   assert.ok(together.indexOf(answered("Q1", "A")) < together.indexOf(answered("Q2", "B")));
 });
 
-test("8: /done at Q1 presents no further agreed question and closes with the done instruction", timeout, async () => {
+test("8: /done at Q1 presents no further agreed question and closes with the done instruction", async () => {
   const s = scenario([q("Q1"), q("Q2")], { answers: ["/done"], closings: [{ output: summaryReply(SUMMARY) }] });
   succeeded(await s.run());
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1"]);
   assert.ok(s.probe.planner.clarificationPrompts.some((p) => p.includes(prompts.clarificationDonePrompt)));
 });
 
-test("9: after /done, a follow-up is asked and Q2 never is", timeout, async () => {
+test("9: after /done, a follow-up is asked and Q2 never is", async () => {
   const closings: PlanningStep[] = [{ output: ack("", { follow_ups: [followUpOf("F1", "Which kind?", ["X", "Y"])] }) }, { output: summaryReply(SUMMARY) }];
   const s = scenario([q("Q1"), q("Q2")], { answers: ["/done", "X"], closings });
   succeeded(await s.run());
@@ -148,14 +146,14 @@ test("9: after /done, a follow-up is asked and Q2 never is", timeout, async () =
   assert.ok(sent[1].includes(prompts.clarificationDonePrompt), sent[1]);
 });
 
-test("10: the count reaches the agreed questions not skipped", timeout, async () => {
+test("10: the count reaches the agreed questions not skipped", async () => {
   const s = scenario([q("Q1"), q("Q2", { question: "Q1", answer: "B" }), q("Q3")], { answers: ["B", "A"], closings: [{ output: summaryReply(`${SUMMARY} Skipped questions: Q2.`) }] });
   succeeded(await s.run());
   const counts = s.probe.ui.notified.flatMap((e) => (e._tag === "ClarificationCounted" ? [`${e.answered}/${e.total}`] : []));
   assert.deepEqual(counts, ["1/2", "2/2"]);
 });
 
-test("11: a clarification that ends writes requirements.md with no prompt in between, and the requirements review runs", timeout, async () => {
+test("11: a clarification that ends writes requirements.md with no prompt in between, and the requirements review runs", async () => {
   const s = scenario([q("Q1")], { answers: ["A"], closings: [{ output: summaryReply(SUMMARY) }] });
   succeeded(await s.run());
   assert.equal(fs.readFileSync(path.join(s.probe.dir, "requirements.md"), "utf8"), `${SUMMARY}\n`);
@@ -167,7 +165,7 @@ test("11: a clarification that ends writes requirements.md with no prompt in bet
   assert.equal(s.probe.reviewer.prompts.length, 2, "the requirements review did not run");
 });
 
-test("12: a halt of Claude Code's request ends the run while a question is pending", timeout, async () => {
+test("12: a halt of Claude Code's request ends the run while a question is pending", async () => {
   const l = late();
   const replies: PlanningStep[] = [{ output: ack() }, { sessionTooLong: "Prompt is too long", gate: presented(l.ui, "Q2") }];
   const s = scenario([q("Q1"), q("Q2")], { answers: ["A", { wait: true }], replies });
@@ -178,7 +176,7 @@ test("12: a halt of Claude Code's request ends the run while a question is pendi
   assert.deepEqual(presentedIds(s.probe.ui), ["Q1", "Q2"]);
 });
 
-test("13: a terms request beside the clarification's request: each call's start and end carry its own id, each ended once", timeout, async () => {
+test("13: a terms request beside the clarification's request: each call's start and end carry its own id, each ended once", async () => {
   let termsStarted = false;
   const { id, context, history, question, reason, proposed_answers } = q("Q1");
   const s = scenario(
@@ -209,7 +207,7 @@ const until = (cond: () => boolean) => async (): Promise<void> => {
 };
 const isTransportQuestion = (asked: string) => asked.includes(prompts.transportPrompt);
 
-test("S7-1: the opening request is tried in the background while the questions are answered, and the queued answers follow", timeout, async () => {
+test("S7-1: the opening request is tried in the background while the questions are answered, and the queued answers follow", async () => {
   const l = late();
   let backgroundSleeps = 0;
   const { clock, sleeps } = steppingClock(Date.UTC(2026, 9, 19, 12), (ms) => (ms === BACKGROUND_MS && ++backgroundSleeps === 2 ? Effect.promise(presented(l.ui, "Q2")) : Effect.void));
@@ -235,7 +233,7 @@ test("S7-1: the opening request is tried in the background while the questions a
 const afterFirstTry = (ui: () => ScriptedUi, text: string) => ({ text, when: until(() => ui().said.includes(prompts.backgroundRetryLine("claude", prompts.transportWhat("clarification"), 1, USAGE_LIMIT_RETRY_SECONDS))) });
 const heldClock = () => steppingClock(Date.UTC(2026, 9, 19, 12), (ms) => (ms === BACKGROUND_MS ? Effect.never : Effect.void)).clock;
 
-test("S7-2: once the list is used up with the connection still down, the question is asked; Stop ends the run with AgentUnreachable", timeout, async () => {
+test("S7-2: once the list is used up with the connection still down, the question is asked; Stop ends the run with AgentUnreachable", async () => {
   const l = late();
   const s = scenario([q("Q1"), q("Q2")], { answers: ["A", afterFirstTry(l.ui, "B"), { beside: prompts.TRANSPORT_ANSWERS.stop }], replies: [FAULT, FAULT, FAULT], config: fewRetries }, "unchecked", heldClock());
   l.bind(s.ui);
@@ -247,7 +245,7 @@ test("S7-2: once the list is used up with the connection still down, the questio
   assert.ok(!fs.existsSync(path.join(s.probe.dir, "requirements.md")));
 });
 
-test("S7-3: Retry again at that question runs a full set of attempts, and on success the clarification goes on to the summary", timeout, async () => {
+test("S7-3: Retry again at that question runs a full set of attempts, and on success the clarification goes on to the summary", async () => {
   const l = late();
   const s = scenario([q("Q1"), q("Q2")], { answers: ["A", afterFirstTry(l.ui, "B"), { beside: prompts.TRANSPORT_ANSWERS.retry }], replies: [FAULT, FAULT, FAULT, FAULT, { output: ack() }], closings: [{ output: summaryReply(SUMMARY) }], config: fewRetries }, "unchecked", heldClock());
   l.bind(s.ui);
@@ -260,7 +258,7 @@ test("S7-3: Retry again at that question runs a full set of attempts, and on suc
 
 // Issue #217: an answer given while a question's terms are written ends the request; terms the request saved are kept
 // with their record, their save and record one uninterruptible step.
-test("issue #217: an answer during a hanging terms request is the answer, and nothing about terms is written", timeout, async () => {
+test("issue #217: an answer during a hanging terms request is the answer, and nothing about terms is written", async () => {
   let termsCalled = false;
   const s = scenario(
     [q("Q1")],
@@ -280,7 +278,7 @@ test("issue #217: an answer during a hanging terms request is the answer, and no
   assert.ok(s.probe.ui.said.includes(prompts.termsAbandonedLine(1)));
 });
 
-test("issue #217: an answer while the requested terms are being saved: terms.json and its record are both written", timeout, async () => {
+test("issue #217: an answer while the requested terms are being saved: terms.json and its record are both written", async () => {
   let saving = false;
   let release = () => {};
   const released = new Promise<void>((r) => (release = r));

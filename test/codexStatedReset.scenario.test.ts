@@ -61,7 +61,7 @@ test("(1) a plan review refused with a stated time waits once until it, says and
   assert.equal(waiting?.until, new Date(UNTIL).toISOString());
 });
 
-test("(2) Try again now during the wait makes the next attempt at once; the wait is recorded ended and the run ends 0", { timeout: 120_000 }, async () => {
+test("(2) Try again now during the wait makes the next attempt at once; the wait is recorded ended and the run ends 0", async () => {
   const { wiring, probe } = implementation();
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));

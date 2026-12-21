@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { test } from "node:test";
+import { findTimeoutOverrides, testSourceFiles } from "./sourceTokens.ts";
+import { TEST_TIMEOUT_MS } from "./testTimeout.ts";
 
 // A drift check between .github/workflows/ci.yml and the tools of this machine (the container image in development,
 // the runner in CI), like test/deps.test.ts for the npm packages. It does not prove that the workflow runs on GitHub:
@@ -122,10 +124,46 @@ test("the component tests run in worker threads, set in web/vite.config.ts alone
   noOverride("test:web", /--pool|VITEST_POOL/, "the pool");
 });
 
-// Issue #172 (the suite run of 18 Oct 2026): under npm test's load two property tests of the page took 41 s and 51 s,
-// past the 30 s per-test timeout. The one source of that timeout is web/vite.config.ts.
-test("the component tests' per-test timeout is 120 s, set in web/vite.config.ts alone", async () => {
+// Issue #258: a per-test timeout guards against a hang and never measures speed, so one rule sets it for both runners:
+// TEST_TIMEOUT_MS of test/testTimeout.ts. Issue #172 (the suite run of 18 Oct 2026) had raised Vitest's to 120 s after
+// two property tests took 41 s and 51 s under npm test's load.
+test("the component tests' per-test timeout is TEST_TIMEOUT_MS, set in web/vite.config.ts alone", async () => {
   const config = (await import("../web/vite.config.ts")).default as { test?: { testTimeout?: number } };
-  assert.equal(config.test?.testTimeout, 120_000, "web/vite.config.ts does not set testTimeout to 120 s");
+  assert.equal(config.test?.testTimeout, TEST_TIMEOUT_MS, "web/vite.config.ts does not set testTimeout to TEST_TIMEOUT_MS");
   noOverride("test:web", /--testTimeout|--test-timeout|VITEST_TEST_TIMEOUT/, "the per-test timeout");
+});
+
+test("the unit tests' per-test timeout is TEST_TIMEOUT_MS, passed by package.json's test:unit alone", () => {
+  const scripts = (JSON.parse(readText("package.json") ?? "{}") as { scripts?: Record<string, string> }).scripts ?? {};
+  const flags = (scripts["test:unit"] ?? "").match(/--test-timeout=\S+/g) ?? [];
+  assert.deepEqual(flags, [`--test-timeout=${TEST_TIMEOUT_MS}`], "package.json's test:unit does not pass --test-timeout=TEST_TIMEOUT_MS once");
+  for (const [where, text] of [[".github/workflows/ci.yml", workflow()], ["container/Dockerfile", dockerfile()]] as const) {
+    assert.doesNotMatch(text, /--test-timeout/, `${where} overrides the per-test timeout`);
+  }
+});
+
+test("the override finder finds each form of a per-test timeout and nothing else", () => {
+  const found = (text: string): number => findTimeoutOverrides(text).length;
+  assert.equal(found('test("a", { timeout: 5 }, async () => {});'), 1, "(a) an options object with timeout");
+  assert.equal(found('describe.skip("a", { concurrency: 1, timeout }, () => {});'), 1, "(a) a shorthand timeout");
+  assert.equal(found('const slow = { timeout: 30_000 };\ntest("a", slow, async () => {});'), 1, "(b) a shared options object");
+  assert.equal(found('it("a", async () => {}, 10_000);'), 1, "(c) Vitest's positional timeout");
+  assert.equal(found('test.only("a", () => {}, LIMIT);'), 1, "(c) a positional timeout by name");
+  assert.equal(found("test.setTimeout(900_000);"), 1, "(d) test.setTimeout");
+  assert.equal(found("t.timeout = 5;"), 1, "(d) t.timeout");
+  assert.equal(found("vi.setConfig({ testTimeout: 5 });"), 1, "(d) vi.setConfig");
+  assert.equal(found('const a = Effect.timeout("1 second");'), 0, "Effect.timeout is no override");
+  assert.equal(found('execFile("x", [], { timeout: 5 });'), 0, "a child process's timeout is no override");
+  assert.equal(found('test("a", () => { run({ input: { timeout: 30 } }); });'), 0, "fixture data is no override");
+  assert.equal(found('// test("a", { timeout: 1 }, f)\ntest("b", () => {});'), 0, "a comment is no override");
+  assert.equal(found('const t = `test("a", { timeout: 1 })`;'), 0, "a template is no override");
+});
+
+test("no test file sets its own per-test timeout", () => {
+  const overrides = testSourceFiles(root).flatMap((file) => {
+    const text = fs.readFileSync(new URL(file, root), "utf8");
+    // Every form names timeout or testTimeout, so a file whose text names neither needs no parse.
+    return /timeout|Timeout/.test(text) ? findTimeoutOverrides(text).map((o) => `${file}:${o.line} ${o.form}`) : [];
+  });
+  assert.deepEqual(overrides, [], "these tests set their own timeout; TEST_TIMEOUT_MS of test/testTimeout.ts is the one rule");
 });

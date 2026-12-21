@@ -10,6 +10,7 @@ import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { Result } from "effect";
 import { COLOR_SCHEMES, scopedSchemeCss } from "../src/colorScheme.ts";
+import { TEST_TIMEOUT_MS } from "../test/testTimeout.ts";
 
 /**
  * Issue #39: where INTERLOQ_STAGE_REPORT_DIR names a directory (npm test sets it), Vitest also writes its JSON report
@@ -57,9 +58,8 @@ export default defineConfig({
   build: { outDir: "dist", emptyOutDir: true },
   // Under Vitest, Svelte's browser build, so that components can be mounted in jsdom.
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
-  // testTimeout sized for a loaded machine (a shared CI runner): a passing test is no slower, only a hang reports later.
-  // It is 120 s because under npm test's load two property tests took 41 s and 51 s (the suite run of 18 Oct 2026 in
-  // issue #172's implementation run), past the earlier 30 s.
+  // testTimeout is TEST_TIMEOUT_MS of test/testTimeout.ts, the one hang guard of every test (issue #258): a passing test
+  // is no slower, only a hang reports later.
   // maxWorkers is a quarter of the cores because npm test runs this stage beside the others, and Vitest waits only a
   // fixed 60 s for a forked worker to start, which a fork per core missed on 18 Oct 2026 (issue #172's implementation
   // run) and half the cores missed in issue #41's suite run of 3 Nov 2026; testTimeout does not govern that wait.
@@ -68,7 +68,7 @@ export default defineConfig({
   // chosen because the test files would then share module state and the stubs of src/test-setup.ts.
   // test/ci.test.ts checks each is set here alone.
   test: {
-    environment: "jsdom", include: ["src/**/*.test.ts"], setupFiles: ["src/test-setup.ts"], testTimeout: 120_000, maxWorkers: "25%", pool: "threads",
+    environment: "jsdom", include: ["src/**/*.test.ts"], setupFiles: ["src/test-setup.ts"], testTimeout: TEST_TIMEOUT_MS, maxWorkers: "25%", pool: "threads",
     reporters: STAGE_REPORT_DIR === undefined || STAGE_REPORT_DIR === "" ? ["default"] : ["default", ["json", { outputFile: resolve(process.cwd(), STAGE_REPORT_DIR, "vitest.json") }]],
   },
 });

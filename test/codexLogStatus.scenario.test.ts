@@ -35,7 +35,7 @@ const START = Date.UTC(2026, 10, 27, 0, 13);
 const read = (dir: string, file: string) => fs.readFileSync(path.join(dir, file), "utf8");
 type Waiting = Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
 
-test("a code review whose two parts are refused with #261's halt waits for each, says the wait, and ends 0", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("a code review whose two parts are refused with #261's halt waits for each, says the wait, and ends 0", async () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     tracker: fakeTrackerOf([scriptedItem]),
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],

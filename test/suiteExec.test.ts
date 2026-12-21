@@ -94,7 +94,7 @@ const interruptAndAssert = async <A, E>(fiber: Fiber.Fiber<A, E>): Promise<void>
   assert.ok(Exit.hasInterrupts(exit), `the run settled before its interruption: ${JSON.stringify(exit)}`);
 };
 
-test("an interrupted run kills its process group, and nothing is uncaught", { timeout: 20_000 }, async () => {
+test("an interrupted run kills its process group, and nothing is uncaught", async () => {
   // The shell prints the background sleep's pid on stdout; the test interrupts only once onOutput has delivered it, so
   // a loaded machine cannot interrupt before the pid exists (suite run 1 of issue #49 read a pid file never written).
   let printed = "";
@@ -149,7 +149,7 @@ const withDetached = async (command: string, ceilingMs: number, check: (result: 
   }
 };
 
-test("the ceiling bounds a run whose detached descendant holds the output open", { timeout: 20_000 }, async () => {
+test("the ceiling bounds a run whose detached descendant holds the output open", async () => {
   // A ceiling of 2 s, so that node has printed the pid on a loaded machine; the shell outlives it by far (20 s), and so
   // does the descendant (30 s), so a result under the ceiling plus the slack is the ceiling's.
   const ceilingMs = 2000;
@@ -159,14 +159,14 @@ test("the ceiling bounds a run whose detached descendant holds the output open",
   });
 });
 
-test("a shell that exits while a detached descendant holds the output passes within the grace", { timeout: 20_000 }, async () => {
+test("a shell that exits while a detached descendant holds the output passes within the grace", async () => {
   await withDetached(DETACHED, 60_000, (result, elapsed) => {
     assert.equal(result._tag, "Passed");
     assert.ok(elapsed < SUITE_CLOSE_GRACE_MS + LOADED_SLACK_MS, `the result took ${elapsed} ms`);
   });
 });
 
-test("a shell that exits 3 while a detached descendant holds the output fails with 3 within the grace", { timeout: 20_000 }, async () => {
+test("a shell that exits 3 while a detached descendant holds the output fails with 3 within the grace", async () => {
   await withDetached(`${DETACHED}; exit 3`, 60_000, (result, elapsed) => {
     assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "exit", code: 3 });
     assert.ok(elapsed < SUITE_CLOSE_GRACE_MS + LOADED_SLACK_MS, `the result took ${elapsed} ms`);
@@ -176,7 +176,7 @@ test("a shell that exits 3 while a detached descendant holds the output fails wi
 // W3-R1-2: Stop task during the suite stops reading its output, even when a detached descendant holds it. The writer
 // writes every 50 ms into the inherited output; once the runner destroys its read ends, the next write fails with EPIPE,
 // uncaught in the writer, and the writer exits. While the output is still read, it lives on.
-test("an interrupted run stops reading an output a detached descendant holds, and nothing is uncaught", { timeout: 20_000 }, async () => {
+test("an interrupted run stops reading an output a detached descendant holds, and nothing is uncaught", async () => {
   const pidFile = path.join(DIR, "writer.pid");
   const writer = path.join(DIR, "writer.js");
   fs.writeFileSync(writer, `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => process.stdout.write("x"), 50);`);

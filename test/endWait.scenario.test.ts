@@ -19,7 +19,6 @@ import { sourceOf, ack, finished, heldClock, questionEntry, type ScriptedUi, scr
 const START = Date.UTC(2026, 10, 1, 19, 30);
 const RESET = START + 9_000_000;
 const noQuestions = { questions_for_user: [] };
-const timeout = { timeout: 120_000 };
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 type Announcing = Extract<UiEvent, { _tag: "UsageLimitWaiting" | "TransportRetrying" | "NetworkRetrying" | "TrackerRetrying" }>;
@@ -48,7 +47,7 @@ const pressEvery = (ui: ScriptedUi, done: Promise<unknown>): Promise<string[]> =
 const usageWaits = (dir: string) =>
   fs.readFileSync(path.join(dir, "usage.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.kind === "usage_limit_wait");
 
-test("a usage-limit wait ended early: the call is made again at once and succeeds; the wait's outcome is ended and the checkpoint's note cleared", timeout, async () => {
+test("a usage-limit wait ended early: the call is made again at once and succeeds; the wait's outcome is ended and the checkpoint's note cleared", async () => {
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [{ limit: { reset: { kind: "instant", atMs: RESET }, limitType: "five_hour" } }, { output: noQuestions, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [] }],
@@ -73,7 +72,7 @@ test("a usage-limit wait ended early: the call is made again at once and succeed
   assert.deepEqual(endedEarly(probe.ui), [waiting?.wait]);
 });
 
-test("a call refused again after the early end waits as planLimitWait plans for the new refusal, under a new id", timeout, async () => {
+test("a call refused again after the early end waits as planLimitWait plans for the new refusal, under a new id", async () => {
   const limit = { limit: { reset: { kind: "instant" as const, atMs: RESET }, limitType: "five_hour" } };
   const { wiring, probe } = testWiring(tempRepo(), { steps: [limit, limit, { output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] });
   const held = heldClock(START);
@@ -93,7 +92,7 @@ test("a call refused again after the early end waits as planLimitWait plans for 
   assert.deepEqual(usageWaits(probe.dir).map((w) => w.outcome), ["ended", "ended"]);
 });
 
-test("a Codex review's backoff ended early: the turn is made again at once, and the early end names the wait announced", timeout, async () => {
+test("a Codex review's backoff ended early: the turn is made again at once, and the early end names the wait announced", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [], fault: "socket hang up" }, { issues: [] }, { issues: [] }], execs: [finished] });
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));
@@ -109,7 +108,7 @@ test("a Codex review's backoff ended early: the turn is made again at once, and 
   assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(prompts.waitEndedLine({ kind: "retry", agent: "codex" })));
 });
 
-test("a wait for the network ended early: the call is made again at once", timeout, async () => {
+test("a wait for the network ended early: the call is made again at once", async () => {
   const unreachable = Array.from({ length: 4 }, () => ({ issues: [], fault: "getaddrinfo EAI_AGAIN api.openai.com", faultCode: "EAI_AGAIN" as const }));
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ output: noQuestions, plan: "v1" }], reviews: [...unreachable, { issues: [] }, { issues: [] }], execs: [finished] });
   const held = heldClock(START);
@@ -125,7 +124,7 @@ test("a wait for the network ended early: the call is made again at once", timeo
 });
 
 // G-R1-1: a question can be pending while the clarification's worker waits; ending the wait leaves the question as it is.
-test("G-R1-1: during the first clarification, a worker request's backoff ended early leaves the pending question pending and answerable", timeout, async () => {
+test("G-R1-1: during the first clarification, a worker request's backoff ended early leaves the pending question pending and answerable", async () => {
   const q = (id: string): S.QuestionEntry => questionEntry(id, `question ${id}?`, [["A", "a"], ["B", "b"]], { default_answer: "A", skip_if: null });
   let pressedThen: () => void = () => undefined;
   const afterPress = new Promise<void>((r) => (pressedThen = r));
@@ -153,7 +152,7 @@ test("G-R1-1: during the first clarification, a worker request's backoff ended e
   assert.equal(held.clock.currentTimeMillisUnsafe(), START);
 });
 
-test("a tracker repeat's wait ended early: the write is made again at once and the run goes on", timeout, async () => {
+test("a tracker repeat's wait ended early: the write is made again at once and the run goes on", async () => {
   const fake = await Effect.runPromise(makeFakeTracker([{ ...scriptedItem, state: "refined" }]));
   await Effect.runPromise(fake.failNext("setState", new TrackerUnreachable({ tracker: "GitHub", message: "no answer", status: null })));
   const { wiring, probe } = testWiring(tempRepo(), { tracker: fake, steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] });

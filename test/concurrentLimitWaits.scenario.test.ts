@@ -72,7 +72,7 @@ export const overlapping = (store?: (s: StoreShape) => StoreShape) => {
   return { probe, held, fiber, exit, shortEnded, note };
 };
 
-test("(a) the short wait's end leaves the long wait's note and notifies only its own end; the long wait's end clears it", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(a) the short wait's end leaves the long wait's note and notifies only its own end; the long wait's end clears it", async () => {
   const { probe, held, fiber, exit, shortEnded, note } = overlapping();
   try {
     const { long, short } = await shortEnded();
@@ -90,7 +90,7 @@ test("(a) the short wait's end leaves the long wait's note and notifies only its
   }
 });
 
-test("(b) the long wait ended early after the short one lifted: the note cleared, its end notified, the run ends 0", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(b) the long wait ended early after the short one lifted: the note cleared, its end notified, the run ends 0", async () => {
   const { probe, fiber, exit, shortEnded, note } = overlapping();
   try {
     const { long, short } = await shortEnded();
@@ -105,7 +105,7 @@ test("(b) the long wait ended early after the short one lifted: the note cleared
   }
 });
 
-test("(c) Stop task after the short wait lifted: 130, the note cleared, an end for every begun wait", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(c) Stop task after the short wait lifted: 130, the note cleared, an end for every begun wait", async () => {
   const { probe, fiber, exit, shortEnded, note } = overlapping();
   await shortEnded();
   await Effect.runPromise(Fiber.interrupt(fiber));
@@ -115,7 +115,7 @@ test("(c) Stop task after the short wait lifted: 130, the note cleared, an end f
   assert.deepEqual(folded(probe.ui.notified).limitWaits, []);
 });
 
-test("(d) Stop task while a wait's line is being written: every begun wait's end is notified after it", { timeout: 3 * RUN_LEVEL_MS }, async () => {
+test("(d) Stop task while a wait's line is being written: every begun wait's end is notified after it", async () => {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((r) => (release = r));
   let reached: () => void = () => undefined;
