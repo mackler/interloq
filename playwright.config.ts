@@ -2,6 +2,7 @@
 // `npm test` builds the page before it runs these.
 import { defineConfig } from "@playwright/test";
 import { SERVERS } from "./e2e/ports.ts";
+import { EXPECT_WAIT_MS, SERVER_START_TIMEOUT_MS, TEST_TIMEOUT_MS_E2E } from "./e2e/timing.ts";
 
 // E2E_SCENARIOS (comma-separated) starts only the servers a single test needs, so that one test runs in a short command.
 const only = process.env.E2E_SCENARIOS?.split(",").filter((s) => s !== "") ?? [];
@@ -13,8 +14,8 @@ export default defineConfig({
   // parallel: a passing wait returns at once, so only a genuine hang takes longer to report. Issue #75: with the tests
   // in parallel on this host at load 20 and more, waits of 20 s and the long scenario's 60 s were exceeded (e2e (6), L18,
   // and the long scenario's (9), L4-L6), so each was tripled, with the test's own limit.
-  timeout: 360_000,
-  expect: { timeout: 60_000 },
+  timeout: TEST_TIMEOUT_MS_E2E,
+  expect: { timeout: EXPECT_WAIT_MS },
   // Issue #75: the tests run on half of each machine's cores (eight here, two on the CI runner), from this one value,
   // which both read; test/ci.test.ts checks that nothing else sets it. One worker was the setting from the first
   // e2e commit (fd202b4), with no reason recorded. What must stay apart is the run of a scenario server, which holds
@@ -34,6 +35,6 @@ export default defineConfig({
     env: { SCENARIO: scenario, PORT: String(port), INTERLOQ_E2E_RUNNER_PID: String(process.pid) },
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: SERVER_START_TIMEOUT_MS,
   })),
 });

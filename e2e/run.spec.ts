@@ -11,6 +11,7 @@ import type { LimitWaitBasis } from "../src/limitReset.ts";
 import { limitWaitStatus } from "../web/src/state.ts";
 import { limitRefusalsLine } from "../src/prompts.ts";
 import { longWaitEndText, purposeLabel, FULL_SUITE_PHASE, partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
+import { BRIEF_ASSERT_MS, CALL_HOLD_MS, EXPECT_WAIT_MS, QUICK_WAIT_MS, RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS, SHORT_WAIT_MS } from "./timing.ts";
 
 // Plan step 5.2: the page against the server over scripted agents (e2e/server.ts), one server per scenario. Every test
 // fails on an uncaught error or a console error in any of its pages (e2e/fixtures.ts, finding 10 of docs/gui-review.md).
@@ -1078,7 +1079,7 @@ test.describe("the tests of the chain server, in order", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const first = await startFromTab(page, url("chain"), "implementation");
     const control = page.getByRole("region", { name: CHAIN_SWITCH_LABEL });
-    await expect(control.getByRole("status")).toContainText(/Run 2 of the chain: item #(\d+)/, { timeout: 60_000 });
+    await expect(control.getByRole("status")).toContainText(/Run 2 of the chain: item #(\d+)/, { timeout: EXPECT_WAIT_MS });
     const second = /item #(\d+)/.exec((await control.getByRole("status").textContent()) ?? "")?.[1];
     expect(second).not.toBe(first);
     // Issue #229: the rail's column shows the chain's runs as one closed line, not the list, inside the column.
@@ -1137,7 +1138,7 @@ test.describe("the tests of the chainQueue server, in order", () => {
     await listTabOf(page, "implementation").click();
     const control = page.getByRole("region", { name: CHAIN_SWITCH_LABEL });
     const queueChoice = control.getByRole("radiogroup", { name: CHAIN_SOURCE_LABEL }).getByText(CHAIN_SOURCE_TEXTS.queue, { exact: true });
-    await expect(queueChoice).toBeVisible({ timeout: 10_000 });
+    await expect(queueChoice).toBeVisible({ timeout: QUICK_WAIT_MS });
     await queueChoice.click();
     const queued = ["5", "3"];
     for (const item of queued) await listOf(page).locator(`button[name=queue-add][data-item="${item}"]`).click();
@@ -1150,7 +1151,7 @@ test.describe("the tests of the chainQueue server, in order", () => {
     await expect(asking(page, DATABASE)).toBeVisible();
     await pane(page).locator("input[name=answer], textarea[name=answer]").fill("PostgreSQL");
     await pane(page).locator("input[name=answer], textarea[name=answer]").press("Enter");
-    await expect(control.getByRole("status")).toContainText(`Run 2 of the chain: item #${order[0]}`, { timeout: 60_000 });
+    await expect(control.getByRole("status")).toContainText(`Run 2 of the chain: item #${order[0]}`, { timeout: EXPECT_WAIT_MS });
     await expect(control.locator("li[data-queued]")).toHaveCount(1);
     await expect(control.locator("li[data-queued]").first()).toHaveAttribute("data-queued", order[1]!);
   });
@@ -1173,7 +1174,7 @@ test.describe("the tests of the chainAdopt server, in order", () => {
     await expect(control.getByRole("status")).toContainText(`Run 1 of the chain: item #${first}`);
     await pane(page).locator("input[name=answer], textarea[name=answer]").fill("PostgreSQL");
     await pane(page).locator("input[name=answer], textarea[name=answer]").press("Enter");
-    await expect(control.getByRole("status")).toContainText(/Run 2 of the chain: item #(\d+)/, { timeout: 60_000 });
+    await expect(control.getByRole("status")).toContainText(/Run 2 of the chain: item #(\d+)/, { timeout: EXPECT_WAIT_MS });
     const second = /Run 2 of the chain: item #(\d+)/.exec((await control.getByRole("status").textContent()) ?? "")?.[1];
     expect(second).not.toBe(first);
   });
@@ -1191,7 +1192,7 @@ test.describe("the tests of the prepare server, in order", () => {
     const control = page.getByRole("region", { name: PREPARATION_SWITCH_LABEL });
     await control.locator("label.switch").click();
     const row = listOf(page).locator("li", { hasText: "Marked item 151" });
-    await expect(row).toContainText(preparedMarkText(1), { timeout: 60_000 });
+    await expect(row).toContainText(preparedMarkText(1), { timeout: EXPECT_WAIT_MS });
     await row.locator("button[name=start]").click();
     await expect(asking(page, DATABASE)).toBeVisible();
     // Gather Requirements lists its steps, but no review cycle ran in it before the question. Bring Up to Date (issue #216)
@@ -1255,7 +1256,7 @@ test.describe("the tests of the tabStates server, in order", () => {
 test.describe("the tests of the suiteParts server, in order", () => {
   test.describe.configure({ mode: "default" });
   test("(42) the Full test suite's three parts listed not started before the first runs, then each running before passed", async ({ page }) => {
-    test.setTimeout(WHOLE_RUN_END_MS + 180_000);
+    test.setTimeout(RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     // W2-R1-S49-1: one statement of the Full test suite row's toggle, which the page's record and the test body both use.
     const suiteToggle = { toggles: 'nav[aria-label="Progress of the run"] li.entry > button.rail-toggle', label: FULL_SUITE_PHASE };
@@ -1280,21 +1281,21 @@ test.describe("the tests of the suiteParts server, in order", () => {
     await expect(page.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
     // S49: the parts are found inside the region the open Full test suite disclosure controls.
     const toggle = page.locator(suiteToggle.toggles).filter({ has: page.locator("[data-label]", { hasText: new RegExp(`^${suiteToggle.label}$`) }) });
-    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 5_000 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: BRIEF_ASSERT_MS });
     const region = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
-    await expect(region.locator("[data-suite-part]")).toHaveCount(3, { timeout: 5_000 });
+    await expect(region.locator("[data-suite-part]")).toHaveCount(3, { timeout: BRIEF_ASSERT_MS });
     const seen = () => page.evaluate(() => (window as unknown as { partStates: string[][] }).partStates);
     expect((await seen())[0]).toEqual(["notStarted", "notStarted", "notStarted"]);
     for (const i of [0, 1, 2]) {
-      await expect.poll(async () => (await seen()).some((states) => states[i] === "running"), { timeout: 30_000, message: `part ${i + 1} shown running` }).toBe(true);
-      await expect.poll(async () => (await seen()).some((states) => states[i] === "passed"), { timeout: 30_000, message: `part ${i + 1} shown passed` }).toBe(true);
+      await expect.poll(async () => (await seen()).some((states) => states[i] === "running"), { timeout: SHORT_WAIT_MS, message: `part ${i + 1} shown running` }).toBe(true);
+      await expect.poll(async () => (await seen()).some((states) => states[i] === "passed"), { timeout: SHORT_WAIT_MS, message: `part ${i + 1} shown passed` }).toBe(true);
     }
     const states = await seen();
     for (const i of [0, 1, 2]) expect(states.findIndex((s) => s[i] === "running"), `part ${i + 1} running before passed`).toBeLessThan(states.findIndex((s) => s[i] === "passed"));
     expect(states.findIndex((s) => s.includes("running")), "no part running in the first list").toBeGreaterThan(0);
     await expect(region.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText("12 passed, 0 failed, 3 skipped");
     await expect(region.locator("[data-suite-part]").first().locator("[data-part-counts]")).toHaveText(partCountsText({ passed: 12, failed: 0, skipped: 3 }, "whole"));
-    await toHaveEnded(page, "Completed", 60_000);
+    await toHaveEnded(page, "Completed", EXPECT_WAIT_MS);
   });
 });
 
@@ -1303,7 +1304,7 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
   // Issue #264 (W2-R3-1): two waits of one code review overlap; the short one ends and the long one's notice and its
   // Try again now stay; the control then ends the long one, and the run completes.
   test("(43) a long wait's notice and Try again now stay through a short wait's end, and the control ends the long wait", async ({ page }) => {
-    test.setTimeout(WHOLE_RUN_END_MS + 180_000);
+    test.setTimeout(RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     await startFromTab(page, url("concurrentLimitWaits"), "implementation");
     const notice = page.locator("[data-long-wait-notice]");
@@ -1314,8 +1315,8 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     // the waits announced. It returns the long wait's fields, from which the test computes its activity line.
     type Wait = { wait: number; agent: "codex"; purpose: string; fromMs: number; untilMs: number; limitType: string | null; basis: LimitWaitBasis; refusalUrl: string | null; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
     type Frame = { type: string; incarnation?: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } & Partial<Wait> } }[] }[]; event?: { _tag: string; event?: { _tag: string; wait?: number } } };
-    const announced = await page.evaluate(async () => {
-      const deadline = Date.now() + 30_000;
+    const announced = await page.evaluate(async (waitMs) => {
+      const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<Frame[]>((resolve) => {
           const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
@@ -1339,7 +1340,7 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
         if (Date.now() > deadline) return null;
         await new Promise((r) => setTimeout(r, 500));
       }
-    });
+    }, SHORT_WAIT_MS);
     expect(announced).not.toBe(null);
     const { incarnation, run, short, long } = announced!;
     // W3-R1-1, W3-R1-S26-1: the full dashboard's status line shows the long wait's activity line, the wait the
@@ -1351,10 +1352,10 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     // The short wait is ended by the server's endWait frame (issue #215); the test keeps its socket open past the wait's
     // end event and reads the step part's next call, Codex's review, which the server holds 5 s (W4-R1-S35-1).
     const call = await page.evaluate(
-      async ({ incarnation, run, wait }) =>
+      async ({ incarnation, run, wait, waitMs }) =>
         new Promise<{ callId: string; purpose: string } | string>((resolve) => {
           const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
-          const deadline = setTimeout(() => (ws.close(), resolve("the step part's next call never started")), 30_000);
+          const deadline = setTimeout(() => (ws.close(), resolve("the step part's next call never started")), waitMs);
           let ended = false;
           ws.onmessage = (m) => {
             const f = JSON.parse(String(m.data)) as { type: string; event?: { _tag: string; event?: { _tag: string; wait?: number; agent?: string; purpose?: string; callId?: string } } };
@@ -1368,12 +1369,12 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
             }
           };
         }),
-      { incarnation, run, wait: short.wait },
+      { incarnation, run, wait: short.wait, waitMs: SHORT_WAIT_MS },
     );
     expect(typeof call).not.toBe("string");
     const { callId, purpose } = call as { callId: string; purpose: string };
     // While that call runs, the status line is its label, as the reducer labels a call.
-    await expect(status).toHaveText(`${roleName("codex")} — ${purposeLabel(purpose)}`, { timeout: 5_000 });
+    await expect(status).toHaveText(`${roleName("codex")} — ${purposeLabel(purpose)}`, { timeout: BRIEF_ASSERT_MS });
     // W3-R1-S26-3: the page has shown the short wait's end once the full dashboard counts one wait still running.
     await expect(page.locator("section.dashboard[data-limit-waits]").first()).toHaveAttribute("data-limit-waits", "1");
     await expect(notice).toBeVisible();
@@ -1381,8 +1382,8 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     await expect(endWait).toBeEnabled();
     // Only once the call's end is read does the status line return to A's status.
     const callEnded = await page.evaluate(
-      async (callId) => {
-        const deadline = Date.now() + 30_000;
+      async ({ callId, waitMs }) => {
+        const deadline = Date.now() + waitMs;
         for (;;) {
           const frames = await new Promise<{ type: string; runs?: { events: { event: { _tag: string; event?: { _tag: string; callId?: string } } }[] }[] }[]>((resolve) => {
             const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
@@ -1401,12 +1402,12 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
           await new Promise((r) => setTimeout(r, 250));
         }
       },
-      callId,
+      { callId, waitMs: SHORT_WAIT_MS },
     );
     expect(callEnded, "the step part's call ended").toBe(true);
     await expect(status).toHaveText(longLine);
     await endWait.click();
-    await expect(notice).toHaveCount(0, { timeout: 30_000 });
+    await expect(notice).toHaveCount(0, { timeout: SHORT_WAIT_MS });
     await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
   });
 });
@@ -1416,15 +1417,15 @@ test.describe("the tests of the repeatedLimitWait server, in order", () => {
   // Issue #264 (W3-R1-1, S51): the plan review refused twice with the same text: after the second refusal the full
   // dashboard's status line shows the run's aggregate line, with the count and the latest try, as conversation.md does.
   test("(44) a repeated refusal's status line is the run's aggregate line, and Try again now then completes the run", async ({ page }) => {
-    test.setTimeout(WHOLE_RUN_END_MS + 180_000);
+    test.setTimeout(RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     await startFromTab(page, url("repeatedLimitWait"), "implementation");
     const endWait = page.locator('button[name="end-wait"]').first();
     await expect(endWait).toBeVisible({ timeout: WHOLE_RUN_END_MS });
     await endWait.click();
     type Wait = { wait: number; agent: string; limitType: string | null; untilMs: number; fromMs: number; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
-    const second = await page.evaluate(async () => {
-      const deadline = Date.now() + 60_000;
+    const second = await page.evaluate(async (waitMs) => {
+      const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<{ type: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } } }[] }[] }[]>((resolve) => {
           const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
@@ -1444,12 +1445,12 @@ test.describe("the tests of the repeatedLimitWait server, in order", () => {
         if (Date.now() > deadline) return null;
         await new Promise((r) => setTimeout(r, 500));
       }
-    });
+    }, EXPECT_WAIT_MS);
     expect(second).not.toBe(null);
     const w = second!;
     expect(w.refusals).toBe(2);
     const status = page.locator("[data-dashboard-above] [data-status]").first();
-    await expect(status).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: 30_000 });
+    await expect(status).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: SHORT_WAIT_MS });
     await endWait.click();
     await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
   });

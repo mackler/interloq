@@ -5,15 +5,9 @@ import { test as base, expect, type Page } from "@playwright/test";
 import type { Ending } from "../src/ending.ts";
 import { LIST_TAB, runTabsLabel, TAB_TEXTS } from "../src/prompts.ts";
 import type { RunMode } from "../src/runMode.ts";
+import { BRIEF_ASSERT_MS, EXPECT_WAIT_MS, INSTANT_CHECK_MS, SETTINGS_WAIT_MS } from "./timing.ts";
 
-/** The wait for the `long` scenario's first prompt: its run reaches its idle pause only after its review cycles, about
- * 1.3 s each under the suite's load (suite run 2 of issue #13's run, 4 Nov 2026). The one source for both spec files. */
-export const LONG_FIRST_PROMPT_MS = 300_000;
-/** The timeout of every test of a `long` server: the first prompt's wait plus the rest of the test. */
-export const LONG_TEST_TIMEOUT_MS = 480_000;
-/** The wait for a scripted run of several phases to end, or to reach its execution, under the suite's load: in issue
- * #219's suite run 2 six phases at about 13 s a review cycle did not end within the default 60 s. */
-export const WHOLE_RUN_END_MS = 240_000;
+export { LONG_FIRST_PROMPT_MS, LONG_TEST_TIMEOUT_MS, WHOLE_RUN_END_MS } from "./timing.ts";
 
 export const test = base.extend<{ pageErrors: string[] }>({
   pageErrors: async ({}, use) => {
@@ -67,9 +61,9 @@ export const openSettings = async (page: Page) => {
  */
 export const closeSettings = async (page: Page) => {
   const button = page.locator("button[name=settings]");
-  if ((await button.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)) !== "true") return;
-  await button.click({ timeout: 5_000 });
-  await expect(button).toHaveAttribute("aria-expanded", "false", { timeout: 2_000 });
+  if ((await button.getAttribute("aria-expanded", { timeout: SETTINGS_WAIT_MS }).catch(() => null)) !== "true") return;
+  await button.click({ timeout: BRIEF_ASSERT_MS });
+  await expect(button).toHaveAttribute("aria-expanded", "false", { timeout: SETTINGS_WAIT_MS });
 };
 /** Issue #290: Stop task, pressed in the settings menu; its confirmation opens as before. */
 export const stopTask = async (page: Page) => {
@@ -92,28 +86,28 @@ export const toTheList = async (page: Page, mode: RunMode) => {
     // page, the tab's and Stop's included; it is confirmed first, not reopened.
     const dialog = page.locator("dialog[open]");
     if (await dialog.isVisible()) {
-      await dialog.locator("button[name=confirm-end]").click({ timeout: 5_000 }).catch(() => undefined);
-      await expect(dialog).toHaveCount(0, { timeout: 5_000 });
+      await dialog.locator("button[name=confirm-end]").click({ timeout: BRIEF_ASSERT_MS }).catch(() => undefined);
+      await expect(dialog).toHaveCount(0, { timeout: BRIEF_ASSERT_MS });
     }
     // S103: a settings menu an earlier attempt opened and left open covers the tabs, and a click the popup intercepts
     // is never dispatched, so the menu would stay open for every later attempt; it is closed first.
     await closeSettings(page);
-    await tabOf(page, mode).click({ timeout: 5_000 });
+    await tabOf(page, mode).click({ timeout: BRIEF_ASSERT_MS });
     if (await listOf(page).isVisible()) return;
     if (!(await dialog.isVisible())) {
       // Issue #290: Stop task stands in the settings menu, present only while the run is in progress.
-      if ((await settings.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)) === "false") await settings.click({ timeout: 2_000 }).catch(() => undefined);
-      if (await stop.isEnabled({ timeout: 1_000 }).catch(() => false)) await stop.click({ timeout: 2_000 });
+      if ((await settings.getAttribute("aria-expanded", { timeout: SETTINGS_WAIT_MS }).catch(() => null)) === "false") await settings.click({ timeout: SETTINGS_WAIT_MS }).catch(() => undefined);
+      if (await stop.isEnabled({ timeout: INSTANT_CHECK_MS }).catch(() => false)) await stop.click({ timeout: SETTINGS_WAIT_MS });
       else await closeSettings(page);
     }
     if (await dialog.isVisible()) {
       // S38: the confirmation closes without acting if the run ends before it is confirmed, which the check covers.
-      await dialog.locator("button[name=confirm-end]").click({ timeout: 5_000 }).catch(() => undefined);
-      await expect(dialog).toHaveCount(0, { timeout: 5_000 });
+      await dialog.locator("button[name=confirm-end]").click({ timeout: BRIEF_ASSERT_MS }).catch(() => undefined);
+      await expect(dialog).toHaveCount(0, { timeout: BRIEF_ASSERT_MS });
     }
-    await back.click({ timeout: 5_000 });
-    await expect(listOf(page)).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 60_000 });
+    await back.click({ timeout: BRIEF_ASSERT_MS });
+    await expect(listOf(page)).toBeVisible({ timeout: SETTINGS_WAIT_MS });
+  }).toPass({ timeout: EXPECT_WAIT_MS });
 };
 
 /**

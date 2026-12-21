@@ -32,6 +32,9 @@ import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOp
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
+import { CALL_HOLD_MS, PLANNING_HOLD_MS } from "./timing.ts";
+/** The step part's refusal's stated reset, ten minutes ahead: data of the scenario, not a wait of the test. */
+const TEN_MINUTES_MS = 600_000;
 
 const noQuestions = { questions_for_user: [] };
 // S39 (W2-R1-2): a context long enough to overflow its region beside the analysis.
@@ -151,7 +154,7 @@ export const SCENARIOS: Record<string, TestOptions> = {
   // waits on the plan writer's question; a timed gate, since the test cannot reach into the server to release one.
   tabStates: askedInPlanReview({
     steps: [
-      { output: { questions_for_user: [questionOf({ context: "c", question: "Which database should the service use?", terms: [], options: [] })] }, plan: "1. [ ] the step\n", gate: () => new Promise<void>((r) => setTimeout(r, 20_000)) },
+      { output: { questions_for_user: [questionOf({ context: "c", question: "Which database should the service use?", terms: [], options: [] })] }, plan: "1. [ ] the step\n", gate: () => new Promise<void>((r) => setTimeout(r, PLANNING_HOLD_MS)) },
       { output: noQuestions },
     ],
     reviews: [{ issues: [] }, { issues: [] }],
@@ -500,7 +503,7 @@ SCENARIOS.longLimitWait = {
 // the refusal arrives.
 SCENARIOS.longLimitWaitLate = {
   ...SCENARIOS.longLimitWait,
-  steps: [{ output: noQuestions, plan: "1. [ ] the step\n", gate: () => new Promise<void>((r) => setTimeout(r, 20_000)) }],
+  steps: [{ output: noQuestions, plan: "1. [ ] the step\n", gate: () => new Promise<void>((r) => setTimeout(r, PLANNING_HOLD_MS)) }],
 };
 // Issue #264 (W2-R3-1): an implementation run whose code review has a whole part and a step part, both refused for a
 // usage limit at once: the whole part until two days away, the step part until ten minutes away, so two waits overlap.
@@ -508,7 +511,7 @@ SCENARIOS.concurrentLimitWaits = {
   steps: [{ output: noQuestions, plan: "v1" }],
   reviews: [{ issues: [] }, { issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 2 * 86_400_000, "UTC")}.` }, { issues: [] }],
   // W4-R1-S35-1: the step part's call after its wait's end is held 5 s, so the page shows it running.
-  partReviews: { "stage-1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + 600_000, "UTC")}.` }, { issues: [], gate: () => new Promise<void>((r) => setTimeout(r, 5_000)), callEvents: true }] },
+  partReviews: { "stage-1": [{ issues: [], failure: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(Date.now() + TEN_MINUTES_MS, "UTC")}.` }, { issues: [], gate: () => new Promise<void>((r) => setTimeout(r, CALL_HOLD_MS)), callEvents: true }] },
   execs: [finished],
   execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
 };

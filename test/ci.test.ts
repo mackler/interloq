@@ -94,6 +94,14 @@ test("the image pins the bats and bashly this machine runs, and the Playwright t
 
 // Issue #75 (requirements Q3): the end-to-end tests run on half of each machine's cores. The one source of the worker
 // count is playwright.config.ts, which this machine and the CI runner both read; nothing else may set it.
+// Issue #258: Playwright's test timeout and expect timeout are the named tiers of e2e/timing.ts.
+test("playwright.config.ts takes its timeout and expect.timeout from e2e/timing.ts", async () => {
+  const config = (await import("../playwright.config.ts")).default as { timeout?: number; expect?: { timeout?: number } };
+  const timing = await import("../e2e/timing.ts");
+  assert.equal(config.timeout, timing.TEST_TIMEOUT_MS_E2E);
+  assert.equal(config.expect?.timeout, timing.EXPECT_WAIT_MS);
+});
+
 test("the end-to-end worker count is 50% of the cores, set in playwright.config.ts alone", async () => {
   const config = (await import("../playwright.config.ts")).default;
   assert.equal(config.workers, "50%", "playwright.config.ts does not set workers to 50%");

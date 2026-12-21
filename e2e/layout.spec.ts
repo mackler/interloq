@@ -11,6 +11,7 @@ import { FIGURE_NARROW } from "./figures.ts";
 import { FIGURE_VIEW_MARGIN } from "../web/src/figureView.ts";
 import { PHASE_KINDS } from "../src/uiEvents.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Display } from "../src/colorScheme.ts";
+import { BRIEF_ASSERT_MS, CALL_HOLD_MS, COMPACT_OUTPUT_TEST_TIMEOUT_MS, EXPECT_WAIT_MS, LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS, LIVE_FIRST_PROCESS_MS, LIVE_LINES_MS, LIVE_OUTPUT_TEST_TIMEOUT_MS, QUICK_WAIT_MS, SETTINGS_WAIT_MS, SHORT_WAIT_MS } from "./timing.ts";
 
 // Finding 7 of docs/gui-review.md, decision Q3: the layout adapts. At M3's expanded width (840 px and wider) the rail
 // and both columns are side by side; below it, one column at a time, chosen by its title, and a prompt selects "You and
@@ -578,7 +579,7 @@ test.describe("the tests of the tabs server, in order", () => {
     for (let left = await queued.count(); left > 0; left = await queued.count()) {
       const label = (await queued.first().locator(".headline").textContent())?.trim() ?? "";
       await queued.first().getByRole("button", { name: queueRemoveName(label), exact: true }).click();
-      await expect(queued).toHaveCount(left - 1, { timeout: 10_000 });
+      await expect(queued).toHaveCount(left - 1, { timeout: QUICK_WAIT_MS });
     }
   }
 
@@ -605,9 +606,9 @@ test.describe("the tests of the tabs server, in order", () => {
         buttons.map((b) => b.getAttribute("data-item")).filter((item): item is string => item !== null && item !== "41").slice(0, 2));
       for (const [i, item] of ["41", ...others].entries()) {
         await listOf(page).locator(`button[name=queue-add][data-item="${item}"]`).click();
-        await expect(queued).toHaveCount(i + 1, { timeout: 10_000 });
+        await expect(queued).toHaveCount(i + 1, { timeout: QUICK_WAIT_MS });
       }
-      await expect(queued).toHaveCount(3, { timeout: 10_000 });
+      await expect(queued).toHaveCount(3, { timeout: QUICK_WAIT_MS });
       const problems = await editor.evaluate((section, title) => {
         const out: string[] = [];
         const TOLERANCE = 0.5;
@@ -1518,11 +1519,11 @@ test.describe("the tests of the planSteps server, in order", () => {
       await listControl.locator("input[name=chain-runs]").press("Enter");
       await expect(async () => {
         await page.reload();
-        await expect(page.getByText("connected", { exact: true })).toBeVisible({ timeout: 5_000 });
+        await expect(page.getByText("connected", { exact: true })).toBeVisible({ timeout: BRIEF_ASSERT_MS });
         await toTheList(page, "implementation");
-        await expect(listControl.locator("input[name=chain]")).toBeChecked({ timeout: 2_000 });
-        await expect(listControl.locator("input[name=chain-runs]")).toHaveValue("1", { timeout: 2_000 });
-      }).toPass({ timeout: 30_000 });
+        await expect(listControl.locator("input[name=chain]")).toBeChecked({ timeout: SETTINGS_WAIT_MS });
+        await expect(listControl.locator("input[name=chain-runs]")).toHaveValue("1", { timeout: SETTINGS_WAIT_MS });
+      }).toPass({ timeout: SHORT_WAIT_MS });
       const start = listOf(page).locator("li").first().locator("button[name=start]:not([disabled])");
       await expect(start).toBeVisible();
       const item = (await start.getAttribute("data-item")) ?? "";
@@ -1847,7 +1848,7 @@ test.describe("the tests of the permissionLong server, in order", () => {
     await expect(page.locator('[role="alert"], [data-notice="messages"] li').filter({ hasText: reason })).toBeVisible();
     // The room is measured again when the line appears (an observer of the run's children or of its size), and the
     // analysis is laid out again after it; the layout settles within a few frames, so the check is retried until then.
-    await expect(async () => questionAndFirstAnswerAtTheTop()).toPass({ timeout: 5_000 });
+    await expect(async () => questionAndFirstAnswerAtTheTop()).toPass({ timeout: BRIEF_ASSERT_MS });
     await page.getByRole("group", { name: "Proposed answers" }).getByRole("button").first().click();
     await toHaveEnded(page, "Completed");
   });
@@ -2057,17 +2058,17 @@ test.describe("the tests of the liveOutput server, in order", () => {
       // every marker read below, so the test waits for the ticks alone to fill the panel: 1,000 ticks of 300 ms.
       // The 180 s and 330 s waits can take 510 s together, and in suite run 2 of issue #13's run (4 Nov 2026) a timeout
       // of 600 s ran out at the first step after them, so the test has 900 s.
-      test.setTimeout(900_000);
+      test.setTimeout(LIVE_OUTPUT_TEST_TIMEOUT_MS);
       const size = `${width} × ${height}`;
       await page.setViewportSize({ width, height });
       await startTask(page, layoutUrl("liveOutput"));
       const live = LIVE(page);
-      await expect(live.locator("[data-live-processes]")).toContainText(LIVE_LONG_NAME, { timeout: 180_000 });
+      await expect(live.locator("[data-live-processes]")).toContainText(LIVE_LONG_NAME, { timeout: LIVE_FIRST_PROCESS_MS });
       const screen = live.locator("[data-live-screen]");
       const handle = live.locator("[data-live-resize]");
       const section = LIVE_SECTION(page);
       const above = section.locator("[data-dashboard-above]");
-      await expect(screen.locator("[data-live-line]")).toHaveCount(1000, { timeout: 330_000 });
+      await expect(screen.locator("[data-live-line]")).toHaveCount(1000, { timeout: LIVE_LINES_MS });
       // Issue #219's suite run 2: scrollIntoViewIfNeeded waits for the panel to be stable, and a panel that receives a
       // line every 300 ms need not settle under load, so the scroll waits for nothing; every assertion after it waits.
       await live.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
@@ -2222,7 +2223,7 @@ test.describe("the tests of the liveOutput server, in order", () => {
       // The height is remembered across a reload.
       if (lastSize) {
         await page.reload();
-        await expect(handle).toHaveAttribute("aria-valuenow", String(max), { timeout: 60_000 });
+        await expect(handle).toHaveAttribute("aria-valuenow", String(max), { timeout: EXPECT_WAIT_MS });
       }
     });
   }
@@ -2236,12 +2237,12 @@ test.describe("the tests of the liveOutputQuestion server, in order", () => {
   test("(L37) the compact panel anchored under a question at 1280 × 800, 640 × 400 and 390 × 844", async ({ page }) => {
     // Issue #219's suite run 2: four question waits of 60 s and the wait for the run's execution can together pass the
     // configured 360 s under the suite's load.
-    test.setTimeout(600_000);
+    test.setTimeout(COMPACT_OUTPUT_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     await startTask(page, layoutUrl("liveOutputQuestion"));
     const firstCard = pane(page).getByRole("group", { name: "Proposed answers" }).getByRole("button").first();
     for (let i = 1; i <= 4; i++) {
-      await expect(asking(page, `How should message ${i} show its time?`)).toBeVisible({ timeout: 60_000 });
+      await expect(asking(page, `How should message ${i} show its time?`)).toBeVisible({ timeout: EXPECT_WAIT_MS });
       await firstCard.click();
     }
     const compact = page.locator(".dashboard-compact");
@@ -2438,7 +2439,7 @@ test.describe("the tests of the narrationNote server, in order", () => {
       await startTask(page, layoutUrl("narrationNote"));
       const claude = page.locator("[data-claude]").first();
       const note = claude.locator("[data-claude-running]");
-      await expect(note).toBeVisible({ timeout: 60_000 });
+      await expect(note).toBeVisible({ timeout: EXPECT_WAIT_MS });
       await claude.scrollIntoViewIfNeeded();
       const outer = await box(claude);
       const inner = await box(note);
@@ -2707,7 +2708,7 @@ const timeBelowName = (row: Locator): Promise<string[]> =>
 test.describe("the tests of the suitePartsLayout server, in order", () => {
   test.describe.configure({ mode: "default" });
   test("(L50) the suite's parts at 1280 × 800, 640 × 400 and 390 × 844: inside the open row's region, indented, unclipped", async ({ page }) => {
-    test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+    test.setTimeout(LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     await startTask(page, layoutUrl("suitePartsLayout"));
     const nav = page.getByRole("navigation", { name: "Progress of the run" });
@@ -2718,7 +2719,7 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
         await page.locator("details.progress > summary, details.progress summary").first().click();
         await expect(page.locator("details.progress")).toHaveAttribute("open", "");
       }
-      await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: width === 1280 ? WHOLE_RUN_END_MS : 10_000 });
+      await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: width === 1280 ? WHOLE_RUN_END_MS : QUICK_WAIT_MS });
       const problems = await nav.evaluate((rail) => {
         const out: string[] = [];
         const row = [...rail.querySelectorAll(".entry")].find((e) => e.querySelector("[data-suite-parts]") !== null);
@@ -2753,14 +2754,14 @@ test.describe("the tests of the suitePartsLayout server, in order", () => {
   // Issue #261 (S6): the running part's indicator and time, and an ended part's mark and counts, inside their rows and
   // the rail's column at every width.
   test("(L50a) the parts' marks, time and counts at 1280 × 800, 640 × 400 and 390 × 844: inside their rows and the column", async ({ page }) => {
-    test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+    test.setTimeout(LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS);
     await page.setViewportSize({ width: 1280, height: 800 });
     // The run L50 started is shown where it still runs; started here where this test runs alone.
     await page.goto(layoutUrl("suitePartsLayout"));
     const nav = page.getByRole("navigation", { name: "Progress of the run" });
-    if (!(await nav.waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsLayout"));
+    if (!(await nav.waitFor({ state: "visible", timeout: BRIEF_ASSERT_MS }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsLayout"));
     await expect(nav.locator("[data-suite-part]")).toHaveCount(3, { timeout: WHOLE_RUN_END_MS });
-    await expect(nav.locator("[data-suite-part]").nth(1)).toHaveAttribute("data-suite-part", "running", { timeout: 30_000 });
+    await expect(nav.locator("[data-suite-part]").nth(1)).toHaveAttribute("data-suite-part", "running", { timeout: SHORT_WAIT_MS });
     for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
       const size = `${width} × ${height}`;
       await page.setViewportSize({ width, height });
@@ -2807,11 +2808,11 @@ test.describe("the tests of the suitePartsShortLayout server, in order", () => {
   for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
     const size = `${width} × ${height}`;
     test(`(L50b) the running part's time below its name at ${size}`, async ({ page }) => {
-      test.setTimeout(WHOLE_RUN_END_MS + 120_000);
+      test.setTimeout(LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS);
       await page.setViewportSize({ width, height });
       await page.goto(layoutUrl("suitePartsShortLayout"));
       const nav = page.getByRole("navigation", { name: "Progress of the run" });
-      if (!(await nav.locator("[data-suite-part]").first().waitFor({ state: "attached", timeout: 5000 }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsShortLayout"));
+      if (!(await nav.locator("[data-suite-part]").first().waitFor({ state: "attached", timeout: BRIEF_ASSERT_MS }).then(() => true, () => false))) await startTask(page, layoutUrl("suitePartsShortLayout"));
       if (width < 840 && (await page.locator("details.progress").getAttribute("open")) === null) {
         await page.locator("details.progress > summary, details.progress summary").first().click();
         await expect(page.locator("details.progress")).toHaveAttribute("open", "");
@@ -3114,7 +3115,7 @@ test.describe("the tests of the longLimitWaitLate server, in order", () => {
       expect(scrolled.overflows, `the region above the panel overflows at ${size}`).toBe(true);
       expect(scrolled.scrollTop, `the region above the panel scrolled at ${size}`).toBeGreaterThan(0);
       await expect(notice, `the notice still absent once the region was scrolled at ${size}`).toHaveCount(0);
-      await expect(notice).toBeVisible({ timeout: 60_000 });
+      await expect(notice).toBeVisible({ timeout: EXPECT_WAIT_MS });
       if (height >= 450) await expect.poll(() => bothInView(page), { message: `Try again now and the link in view at ${size}` }).toEqual([]);
       else await expect.poll(() => oneInView(page, "button"), { message: `Try again now in view at ${size}` }).toEqual([]);
       // As L51: at 450 pixels and taller both in view unscrolled; below, the panel hidden, Try again now in view
@@ -3145,8 +3146,8 @@ test.describe("the tests of the longLimitWaitRepeated server, in order", () => {
     await expect(endWait).toBeVisible({ timeout: WHOLE_RUN_END_MS });
     await endWait.click();
     type Wait = { limitType: string | null; untilMs: number; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
-    const second = await page.evaluate(async () => {
-      const deadline = Date.now() + 60_000;
+    const second = await page.evaluate(async (waitMs) => {
+      const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<{ type: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } } }[] }[] }[]>((resolve) => {
           const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/ws");
@@ -3166,10 +3167,10 @@ test.describe("the tests of the longLimitWaitRepeated server, in order", () => {
         if (Date.now() > deadline) return null;
         await new Promise((r) => setTimeout(r, 500));
       }
-    });
+    }, EXPECT_WAIT_MS);
     expect(second).not.toBe(null);
     const w = second!;
-    await expect(panel.locator("[data-status]").first()).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: 30_000 });
+    await expect(panel.locator("[data-status]").first()).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: SHORT_WAIT_MS });
     for (const [width, height] of [[1280, 800], [640, 400], [390, 844]] as const) {
       const size = `${width} × ${height}`;
       await page.setViewportSize({ width, height });
