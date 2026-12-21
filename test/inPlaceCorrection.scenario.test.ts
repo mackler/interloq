@@ -6,7 +6,6 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Effect, Fiber, Result } from "effect";
 import { exitCodeOf, program } from "../src/program.ts";
 import { decodeServer } from "../src/protocol.ts";
@@ -752,6 +751,27 @@ test("W2-R2-1 (iii) a batch reviewed by the next cycle: the rail says reviewed b
   assert.deepEqual(railLinesOf(probe, COMPLETED), ["1 correction made in place after cycle 2; reviewed by cycle 3."]);
 });
 
+/**
+ * A wait bounded by `ms` (S120, W3-R1-22-1, W3-R2-22-1): its timer is cleared as soon as either side settles, so a wait
+ * that succeeds leaves no timer holding the process open, and `stop` rejects it at once.
+ */
+const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+  new Promise<A>((resolve, reject) => {
+    let settled = false;
+    const end = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stop.removeEventListener("abort", onAbort);
+      settle();
+    };
+    const onAbort = (): void => end(() => reject(new Error(`stopped before ${what}`)));
+    const timer = setTimeout(() => end(() => reject(new Error(`timed out after ${ms} ms: ${what}`))), ms);
+    if (stop.aborted) { onAbort(); return; }
+    stop.addEventListener("abort", onAbort, { once: true });
+    promise.then((a) => end(() => resolve(a)), (e: unknown) => end(() => reject(e)));
+  });
+
 test("W2-R2-1 (iv) the in-place call interrupted: the run ends 130, no line after the scheduled one claims the batch made, and the rail says not completed", async () => {
   const A = "W1-R1-1-1";
   let entered: () => void = () => {};
@@ -769,14 +789,19 @@ test("W2-R2-1 (iv) the in-place call interrupted: the run ends 130, no line afte
     partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty()] },
   });
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
+  const stop = new AbortController();
   try {
-    const bound = <T>(p: Promise<T>, what: string): Promise<T> => Promise.race([p, sleep(60_000).then(() => Promise.reject(new Error(`timed out waiting for ${what}`)))]);
-    await bound(reached, "the in-place call");
-    await Effect.runPromise(Fiber.interrupt(fiber));
-    assert.equal(exitCodeOf(await bound(Effect.runPromise(Fiber.await(fiber)), "the run's end")), 130);
+    await bounded(reached, 60_000, "the in-place call", stop.signal);
+    await bounded(Effect.runPromise(Fiber.interrupt(fiber)), 10_000, "the first interruption of the run", stop.signal);
+    assert.equal(exitCodeOf(await bounded(Effect.runPromise(Fiber.await(fiber)), 10_000, "the run's fiber to end", stop.signal)), 130);
   } finally {
     release();
-    await Effect.runPromise(Fiber.interrupt(fiber));
+    try {
+      await bounded(Effect.runPromise(Fiber.interrupt(fiber)), 10_000, "the second interruption of the run", stop.signal);
+      await bounded(Effect.runPromise(Fiber.await(fiber)), 60_000, "the run's end", stop.signal);
+    } finally {
+      stop.abort();
+    }
   }
   const after = afterScheduled(read(probe.dir, "conversation.md"));
   for (const claim of CLAIMS) assert.ok(!after.includes(claim), `${claim}: ${after.slice(0, 2000)}`);
