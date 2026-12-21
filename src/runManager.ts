@@ -138,8 +138,12 @@ export type ChainPersistence = Readonly<{ save: (kept: KeptState) => Effect.Effe
  * published itself.
  */
 export type HaltReport = Readonly<{ halted: readonly number[]; unconfirmed: readonly number[] }>;
-/** How long `haltAll` waits for the faulted runs to end, then for their interruption (issue #158). */
-export type HaltBounds = Readonly<{ graceMs: number; interruptMs: number }>;
+/**
+ * How long `haltAll` waits for the faulted runs to end, then for their interruption (issue #158). `interrupting`, a
+ * test's seam (issue #258), runs each late run's interruption, `Fiber.interrupt` of its fiber, given with the run's id;
+ * none in the live bounds, where the interruption runs as it is.
+ */
+export type HaltBounds = Readonly<{ graceMs: number; interruptMs: number; interrupting?: (run: number, interrupt: Effect.Effect<void>) => Effect.Effect<void> }>;
 export const SERVER_FAULT_GRACE_MS = 10_000;
 export const SERVER_FAULT_INTERRUPT_MS = 2_000;
 const LIVE_BOUNDS: HaltBounds = { graceMs: SERVER_FAULT_GRACE_MS, interruptMs: SERVER_FAULT_INTERRUPT_MS };
@@ -810,7 +814,9 @@ export const makeRunManager = (
         const within = (ms: number) => (r: Run) => Fiber.await(r.fiber).pipe(Effect.timeoutOption(`${ms} millis`), Effect.map(Option.isSome));
         const graced = yield* Effect.forEach(runs, within(bounds.graceMs), { concurrency: "unbounded" });
         const late = runs.filter((_, i) => !graced[i]);
-        yield* Effect.forEach(late, (r) => Effect.forkDetach(Fiber.interrupt(r.fiber)), { discard: true });
+        // Issue #258: started at once, so the interruption is requested before the interruption's bound is waited on.
+        const interrupting = bounds.interrupting ?? ((_: number, interrupt: Effect.Effect<void>) => interrupt);
+        yield* Effect.forEach(late, (r) => Effect.forkDetach(interrupting(r.id, Fiber.interrupt(r.fiber)), { startImmediately: true }), { discard: true });
         const interrupted = yield* Effect.forEach(late, within(bounds.interruptMs), { concurrency: "unbounded" });
         const stuck = late.filter((_, i) => !interrupted[i]);
         // Every tab sees a stuck run ended; its own onExit, if it ever comes, then finds no run to end.
