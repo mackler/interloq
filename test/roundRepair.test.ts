@@ -169,7 +169,6 @@ for (const [what, extra] of [["a BigInt", 1n], ["a cycle", (() => { const c: Rec
   });
 }
 
-/** Each review defect of RoundInvalid. */
 /** A scripted issue as the plan review's record holds it: `S.EffectReview` drops the correction scope `issue` states
  * (issue #267). */
 const planIssue = (id: string): Review["issues"][number] => {
@@ -178,6 +177,7 @@ const planIssue = (id: string): Review["issues"][number] => {
   return rest;
 };
 
+/** Each review defect of RoundInvalid. */
 const REVIEW_CASES: readonly Readonly<{ name: string; refused: Review }>[] = [
   { name: "duplicateIssues", refused: { issues: [issue("P1-R1-1", "first"), issue("P1-R1-1", "second")] } },
   { name: "emptyIds", refused: { issues: [issue("P1-R1-1"), issue("")] } },
