@@ -67,3 +67,27 @@ test("W2-R3-1: an implementation run whose ignorePaths name colon-prefixed entri
   assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
   assert.ok(fs.existsSync(path.join(probe.dir, "work-review-1", "changes.diff")), "the work was not reviewed");
 });
+
+// W4-R1-1 (work review 4 of the run of 20 Dec 2026 of issue #267): git add refuses a pathspec inside a submodule, so an
+// ignorePaths entry beneath a tracked gitlink halted the run at its baseline.
+test("W4-R1-1: an implementation run whose ignorePaths entry lies beneath a tracked submodule writes its baseline, reviews its work and ends 0", async () => {
+  const repo = tempRepo();
+  const inner = path.join(repo, "vendor");
+  fs.mkdirSync(path.join(inner, "generated"), { recursive: true });
+  fs.writeFileSync(path.join(inner, "generated", "g.txt"), "g\n");
+  git(inner, "init", "-q");
+  git(inner, "add", ".");
+  git(inner, "commit", "-qm", "inner");
+  git(repo, "add", "vendor");
+  git(repo, "commit", "-qm", "an embedded repository");
+  const { wiring, probe } = testWiring(repo, {
+    steps: [{ output: noQuestions, plan: "v1" }],
+    reviews: [{ issues: [] }, { issues: [] }],
+    execs: [finished],
+    config: { ignorePaths: ["vendor/generated"] },
+  });
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0, probe.ui.said.join("\n"));
+  assert.ok(fs.existsSync(path.join(probe.dir, "baseline.json")), "no baseline.json");
+  assert.ok(fs.existsSync(path.join(probe.dir, "work-review-1", "changes.diff")), "the work was not reviewed");
+});

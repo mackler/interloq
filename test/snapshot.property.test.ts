@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Effect } from "effect";
 import fc from "fast-check";
-import { ancestorsOf, compareSnapshots, ignoredFrom, ignoreQueryOf, decodeStatusV2, excluded, excludedIndexPaths, reachableExclusions, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
+import { ancestorsOf, compareSnapshots, gitlinksOf, ignoredFrom, ignoreQueryOf, decodeStatusV2, excluded, excludedIndexPaths, reachableExclusions, type Snapshot, type SnapshotEntry, type StatusRecord, type WorkingTreeEntry } from "../src/snapshot.ts";
 import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { tempRepo , TEST_ROOT } from "./helpers.ts";
@@ -239,6 +239,23 @@ test("property: reachableExclusions keeps exactly the paths with no proper ances
       const links = new Set(linkList);
       const beyond = (p: string): boolean => [...links].some((l) => p.startsWith(l + "/"));
       assert.deepEqual(reachableExclusions(paths, links), paths.filter((p) => !beyond(p)));
+    }),
+    RUNS,
+  );
+});
+
+// W4-R1-1 (work review 4 of the run of 20 Dec 2026 of issue #267): git add refuses a pathspec inside a submodule, so
+// the Store reads the gitlinks of the index listing.
+const stageMode = fc.constantFrom("100644", "100755", "120000", "160000");
+const stagePath = fc.array(fc.stringMatching(/^[a-z \n.]{1,6}$/).filter((x) => x !== "." && x !== ".."), { minLength: 1, maxLength: 3 }).map((xs) => xs.join("/"));
+const stageRecord = fc.record({ mode: stageMode, object: fc.stringMatching(/^[0-9a-f]{40}$/), stage: fc.constantFrom("0", "1", "2", "3"), path: stagePath });
+
+test("property: gitlinksOf gives exactly the paths of mode 160000 records", () => {
+  fc.assert(
+    fc.property(fc.array(stageRecord, { maxLength: 8 }), (records) => {
+      const listing = records.map((r) => `${r.mode} ${r.object} ${r.stage}\t${r.path}\0`).join("");
+      const expected = new Set(records.filter((r) => r.mode === "160000").map((r) => r.path));
+      assert.deepEqual([...gitlinksOf(listing)].sort(), [...expected].sort());
     }),
     RUNS,
   );

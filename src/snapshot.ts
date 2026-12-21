@@ -97,7 +97,8 @@ const configuredExclusions = (ignorePaths: readonly string[]): readonly string[]
  * exclusion, which git would otherwise normalize (`.`, `./a`), refuse (`../a`) or, with a NUL, split into pathspecs.
  * A path in `noExclusion` gets none, for either of two reasons: git ignores it, and git refuses an add whose exclusion
  * names a path it ignores (issue #271); or it lies beyond a symbolic link, which git lists no path beyond and refuses in
- * an exclusion (W1-R4-1 of the run of 2 Dec 2026 of issue #267).
+ * an exclusion (W1-R4-1 of the run of 2 Dec 2026 of issue #267), or beneath a tracked submodule (a gitlink), since git
+ * refuses any pathspec inside one (W4-R1-1 of work review 4 of the run of 20 Dec 2026 of issue #267).
  */
 export const stagingPathspecs = (ignorePaths: readonly string[], noExclusion: ReadonlySet<string>): readonly string[] => [
   ".",
@@ -118,6 +119,18 @@ export const ancestorsOf = (path: string): readonly string[] => {
  */
 export const reachableExclusions = (paths: readonly string[], links: ReadonlySet<string>): readonly string[] =>
   paths.filter((p) => !ancestorsOf(p).some((a) => links.has(a)));
+
+/**
+ * W4-R1-1 (work review 4 of the run of 20 Dec 2026 of issue #267): the paths of the gitlinks (mode 160000, a submodule,
+ * populated or not) among the NUL-separated records of `git ls-files -s -z`, each `<mode> <object> <stage>\t<path>`.
+ */
+export const gitlinksOf = (stageListing: string): ReadonlySet<string> =>
+  new Set(
+    stageListing
+      .split("\0")
+      .filter((record) => record.startsWith("160000 "))
+      .map((record) => record.slice(record.indexOf("\t") + 1)),
+  );
 
 /**
  * Issue #271: the paths stagingPathspecs may exclude, the records directory first, which the Store asks git whether it

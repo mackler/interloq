@@ -1138,6 +1138,60 @@ test("colon exclusion: writeBaseline, changeRecord and a second changeRecord suc
   assert.match(changes(repo), /\+further change/);
 });
 
+// W4-R1-1 (work review 4 of the run of 20 Dec 2026 of issue #267): git add refuses a pathspec inside a submodule, so an
+// ignorePaths entry beneath a tracked gitlink must not abort building the tree. The real index stays untouched.
+const indexBytes = (repo: string): Buffer => fs.readFileSync(path.join(repo, ".git", "index"));
+const succeedsKeepingIndex = async <A, E>(repo: string, label: string, effect: Effect.Effect<A, E>): Promise<void> => {
+  const before = indexBytes(repo);
+  await succeeds(label, effect);
+  assert.ok(indexBytes(repo).equals(before), `${label} changed .git/index`);
+};
+const populatedSubmodule = (repo: string): void => {
+  const inner = path.join(repo, "vendor");
+  fs.mkdirSync(path.join(inner, "generated"), { recursive: true });
+  fs.writeFileSync(path.join(inner, "generated", "g.txt"), "g\n");
+  execFileSync("git", ["-C", inner, "init", "-q"]);
+  execFileSync("git", ["-C", inner, "-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
+  execFileSync("git", ["-C", inner, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "inner"]);
+  git(repo, "add", "vendor");
+  commit(repo, "an embedded repository");
+};
+
+test("submodule exclusion: writeBaseline and changeRecord succeed with an ignorePaths entry beneath a populated submodule", async () => {
+  const repo = tempRepo();
+  populatedSubmodule(repo);
+  const store = await storeOf(repo, ["vendor/generated"]);
+  await run(store.init("task"));
+  await succeedsKeepingIndex(repo, "writeBaseline", store.writeBaseline());
+  write(repo, "a.txt", "x\nedited beside a submodule\n");
+  await succeedsKeepingIndex(repo, "changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /\+edited beside a submodule/);
+});
+
+test("submodule exclusion: writeBaseline and changeRecord succeed with an ignorePaths entry beneath an unpopulated submodule", async () => {
+  const repo = tempRepo();
+  const head = git(repo, "rev-parse", "HEAD").trim();
+  git(repo, "update-index", "--add", "--cacheinfo", `160000,${head},vendor`);
+  git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "a gitlink alone");
+  const store = await storeOf(repo, ["vendor/generated"]);
+  await run(store.init("task"));
+  await succeedsKeepingIndex(repo, "writeBaseline", store.writeBaseline());
+  write(repo, "a.txt", "x\nedited beside a gitlink\n");
+  await succeedsKeepingIndex(repo, "changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /\+edited beside a gitlink/);
+});
+
+test("submodule exclusion: a submodule committed between the baseline and the change record", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo, ["vendor/generated"]);
+  await run(store.init("task"));
+  await succeedsKeepingIndex(repo, "writeBaseline", store.writeBaseline());
+  populatedSubmodule(repo);
+  await succeedsKeepingIndex(repo, "changeRecord", store.changeRecord(1, null));
+  await succeedsKeepingIndex(repo, "second changeRecord", store.changeRecord(1, null));
+  assert.match(changes(repo), /Subproject commit|vendor/);
+});
+
 // Issue #264: one line of conversation.md replaced in place, for the run of refusals of one limit.
 const entryOfText = (text: string): string => `file:${createHash("sha256").update(text).digest("hex")}`;
 const conversationOf = (repo: string): string => fs.readFileSync(path.join(repo, "plan-review", TEST_ROOT, "conversation.md"), "utf8");

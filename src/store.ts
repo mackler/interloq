@@ -15,7 +15,7 @@ import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
-import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, temporaryNameOf, compareJournaled, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
+import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, gitlinksOf, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, temporaryNameOf, compareJournaled, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
 import { decodeText } from "./state.ts";
 import { carriedPlan, type EarlierPlan, type EarlierRunRecords, latestQualifying, legacyEndingOf } from "./earlierPlan.ts";
 import type { ItemId } from "./tracker.ts";
@@ -379,10 +379,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const build = Effect.gen(function* () {
           if (yield* exists(index)) yield* io("copy", index, fs.copyFile(index, temporary));
           const env = { GIT_INDEX_FILE: temporary };
-          // W1-R4-1 (the run of 2 Dec 2026 of issue #267): read every time a tree is built, so a directory replaced by a
-          // link during the run is caught; a path beyond a link gets neither check-ignore nor an exclusion.
+          // An exclusion path is unreachable, and gets neither check-ignore nor an exclusion, where a proper ancestor is a
+          // symbolic link (W1-R4-1 of the run of 2 Dec 2026 of issue #267), which git lists no path beyond, or a tracked
+          // gitlink (W4-R1-1 of work review 4 of the run of 20 Dec 2026), since git add refuses a pathspec inside a
+          // submodule. Both are read every time a tree is built, the gitlinks from the copied index, so a directory
+          // replaced by a link or a submodule committed during the run is caught.
           const candidates = exclusionPaths(ignorePaths);
-          const reachable = reachableExclusions(candidates, yield* linkedAncestors(candidates));
+          const gitlinks = gitlinksOf(yield* git(["ls-files", "-s", "-z"], env));
+          const reachable = reachableExclusions(candidates, new Set([...(yield* linkedAncestors(candidates)), ...gitlinks]));
           const ignored = yield* ignoredOf(reachable);
           const noExclusion = new Set([...ignored, ...candidates.filter((p) => !reachable.includes(p))]);
           yield* writeText(staging, stagingPathspecs(ignorePaths, noExclusion).map((p) => p + "\0").join(""));
