@@ -1641,9 +1641,9 @@ export function unknownStepText(id: string, ids: readonly string[]): string {
 export const STEP_NOT_RECORDED = "The report could not be recorded; the program ends this call.";
 /** The denial of an edit of plan.json or plan.md (issue #6, F1): the program writes both from the plan Claude Code returns. */
 export const planFilesDenied = (root: RunRoot): string => `${runDir(root)}/plan.json and ${runDir(root)}/plan.md are written by the program from the plan you return; do not edit them.`;
-/** The denial of an edit outside the run's records directory during a planning call (behavior 3; issue #120: the run's own). */
 /** Issue #269: the denial of an in-place call's edit of the run's records. */
 export const inPlaceRecordsDenied = (root: RunRoot): string => `This call may not write under ${runDir(root)}/: it edits the project, and Interloq writes the run's records.`;
+/** The denial of an edit outside the run's records directory during a planning call (behavior 3; issue #120: the run's own). */
 export const planningEditDenied = (root: RunRoot): string => `During a planning phase, only files under ${runDir(root)}/ may be written.`;
 /** The denial of any other tool during a planning call. */
 export const planningToolDenied = (root: RunRoot): string => `During a planning phase, only reading and writing under ${runDir(root)}/ are permitted.`;

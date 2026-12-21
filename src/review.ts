@@ -369,15 +369,15 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
     // Issue #269: the in-place call of a code review is meant to change the project, as an execution call is, so it takes
     // no project snapshot either; its records guard stays.
     const mode = (yield* RunKind).mode;
+    // Issue #285: the chain of the session's requests since its self-contained root, from which a new session is given
+    // what a refused request relied on.
+    const chain = yield* Ref.make(replay);
+    const ui = yield* Ui;
     /**
      * One call, retried after a transport fault (issue #26). The baselines are taken once, before the first attempt, and
      * every attempt, failed ones included, and every retry is checked against them; the records guard of a read-only
      * call replays the program's own writes since then (the Store's journal).
      */
-    // Issue #285: the chain of the session's requests since its self-contained root, from which a new session is given
-    // what a refused request relied on.
-    const chain = yield* Ref.make(replay);
-    const ui = yield* Ui;
     const call = (text: string) =>
       Effect.gen(function* () {
         const capability = yield* Ref.get(capabilityNow);
@@ -544,12 +544,6 @@ type LoopAnswers = Readonly<{ accepting: boolean; answers: ReadonlyMap<BesideKey
 export type LoopEnd = Readonly<{ result: LoopResult; round: number; made: readonly MadeInPlace[]; pending: readonly PendingCorrection[] }>;
 
 /**
- * Issue #243: `continueFrom`, the end of a loop of the same subject that ran before in this phase, whose round numbers
- * this loop continues, so no round file of it is overwritten. The questions this loop opens beside the review (its
- * limits and unchanged files) live in the loop's own scope and are cancelled when it ends; a dispute's question lives in
- * the run's scope (OpenQuestions), since its answer applies after the loop too.
- */
-/**
  * Issue #243: the registry's entry of a dispute the interpreter opens beside the run. Issue #269, S34: its targets are
  * the ids its decision concerns.
  */
@@ -571,6 +565,12 @@ export const openDisputeOf = (key: BesideKey, heading: string, subject: SubjectI
 /** Issue #269, S14: a repair turn's prompt with the cycle's note after it, once; unchanged where the cycle has none. */
 export const withCycleNote = (prompt: string, note: string | null): string => (note === null ? prompt : `${prompt}\n\n${note}`);
 
+/**
+ * Issue #243: `continueFrom`, the end of a loop of the same subject that ran before in this phase, whose round numbers
+ * this loop continues, so no round file of it is overwritten. The questions this loop opens beside the review (its
+ * limits and unchanged files) live in the loop's own scope and are cancelled when it ends; a dispute's question lives in
+ * the run's scope (OpenQuestions), since its answer applies after the loop too.
+ */
 export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>, continueFrom: LoopEnd | null = null): Effect.Effect<LoopEnd, RunError, Services> =>
   Effect.scoped(Effect.gen(function* () {
     const loopScope = yield* Effect.scope;

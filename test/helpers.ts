@@ -55,10 +55,10 @@ type Review = typeof S.Review.Type;
 type LogEntry = typeof S.LogEntry.Type;
 const { defaultConfig } = S;
 
-/** The records root of every run of testLayer, and of a store a test makes itself (issue #120). */
 /** Issue #264: the zone a scripted Codex refusal's stated time is read in, UTC as in the developer's containers, as the live adapter reads it. */
 const SCRIPTED_CODEX_ZONE = "UTC" as TimeZoneName;
 
+/** The records root of every run of testLayer, and of a store a test makes itself (issue #120). */
 export const TEST_ROOT: RunRoot = runRootOf("implementation", "1", "2026-01-01T00:00:00.000Z");
 /** An earlier implementation run of the scripted item 1, whose plan a run may take (issue #180). */
 export const EARLIER_ROOT: RunRoot = runRootOf("implementation", "1", "2025-12-31T00:00:00.000Z");

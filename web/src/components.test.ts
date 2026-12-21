@@ -74,7 +74,6 @@ const one = (root: ParentNode, selector: string): HTMLElement => {
   if (el === null) throw new Error(`no element matching ${selector}`);
   return el;
 };
-/** Issue #137: the question pane's section headed `heading`, a Disclosure, by its button's name. */
 /** Issue #290: opens the settings menu, where the alert switches and Stop task now stand. */
 const openSettings = (root: ParentNode) => {
   const button = one(root, "button[name=settings]");
@@ -82,6 +81,7 @@ const openSettings = (root: ParentNode) => {
   flushSync();
   expect(button.getAttribute("aria-expanded")).toBe("true");
 };
+/** Issue #137: the question pane's section headed `heading`, a Disclosure, by its button's name. */
 const sectionToggle = (root: ParentNode, heading: string): HTMLButtonElement | undefined => [...root.querySelectorAll<HTMLButtonElement>(".pane button.toggle")].find((b) => b.textContent?.trim() === heading);
 /** Opens every collapsed section of the question pane, as the user does to read the context and the attached material. */
 const openSections = (root: ParentNode) => {
