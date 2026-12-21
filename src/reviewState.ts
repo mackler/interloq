@@ -705,11 +705,6 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
 };
 
 /**
- * Issue #269: a batch made at the end of cycle `round`: each correction made gets `made`, each not made becomes work, so
- * it leaves for planning at the next end and is never tried in place again; then the loop goes on as the end of a
- * collecting round does, to the next cycle's review or, at the limit, the leave.
- */
-/**
  * Issue #269, S12: both batch events lead here: the reviewed file is observed, so the next cycle's response is measured
  * from the change record the batch left, before the batch's cycle ends (afterBatch).
  */
@@ -718,6 +713,11 @@ const observeBatch = (s: ReviewState, round: number, issues: readonly CollectedI
   commands: [{ kind: "ObserveFile", stage: "batch" }],
 });
 
+/**
+ * Issue #269: a batch made at the end of cycle `round`: each correction made gets `made`, each not made becomes work, so
+ * it leaves for planning at the next end and is never tried in place again; then the loop goes on as the end of a
+ * collecting round does, to the next cycle's review or, at the limit, the leave.
+ */
 const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIssue[], madeIds: ReadonlySet<string>): Transition => {
   const inBatch = new Set<string>(issues.map((c) => c.id));
   const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const, withoutReview: false }));

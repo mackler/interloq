@@ -1509,7 +1509,6 @@ export const workEffectReviewRule = (kind: "plan" | "work"): string => {
   const work = kind === "plan" ? "the work the plan would produce" : "the work";
   return `Every issue has ${WORK_EFFECT_FIELD}: what would differ in ${work} if your position were adopted. Where something would differ, give { "kind": "differs", "difference": … }, naming the code, tests, files committed or delivered behavior that would differ; where nothing in ${work} would differ and the point concerns only what the review records, give { "kind": "none" }. A point you raise again, by its id or as a repetition under a new id, on which you and the planner both state that nothing in ${work} would differ, is not put to the user: the planner's disposition stands. So raise such a point again only where you name a difference.`;
 };
-/** Issue #183: Claude Code's rule on stating a disposition's effect on the work, in the plan's and the work's responses. */
 /**
  * Issue #269: the four kinds of a correction of the code review, stated once from the schema's literals, so that both
  * agents read the same definitions and can agree.
@@ -1528,6 +1527,7 @@ const CORRECTION_SCOPE_CONSEQUENCES = `Where in doubt, give "work"; a non-trivia
 export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: what carrying out its correction would change, one of four kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${CORRECTION_SCOPE_CONSEQUENCES}`;
 /** Issues #267 and #269: Claude Code's rule on stating what carrying out each correction it accepts changes, in the code review's response. */
 export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: what carrying out the correction you accept would change, one of four kinds. ${CORRECTION_SCOPE_DEFINITIONS} It is ignored on a disposition that does not accept the issue. ${CORRECTION_SCOPE_CONSEQUENCES}`;
+/** Issue #183: Claude Code's rule on stating a disposition's effect on the work, in the plan's and the work's responses. */
 export const WORK_EFFECT_RESPONSE_RULE = `Every disposition has ${WORK_EFFECT_FIELD}. On a disposition that does not accept the issue in full, state what would differ in the work (for the plan, in the work the plan would produce) if Codex's position were adopted, naming the code, tests, files committed or delivered behavior, as { "kind": "differs", "difference": … }, or give { "kind": "none" } where nothing would differ. On an accepted disposition it is ignored. A disagreement on which both you and Codex state that nothing in the work would differ is not put to the user, and your disposition stands; where either of you names a difference, the user decides, and his options name that difference. State a difference only where one exists: a stated difference stops the run to ask the user.`;
 
 export function planRespondPrompt(root: RunRoot, phase: number, round: number, checks: StepChecks): string {
@@ -5729,7 +5729,6 @@ export const FINDINGS_RULES = `For each issue you accepted or partially accepted
 - 'unresolved': the rule on whether to ask requires the user's knowledge or decision; the program puts it to him in a follow-up clarification.
 - 'reopened': the user answered the point, but what his answer rested on changed; set changed to what changed; the program puts it to him again in the follow-up clarification.
 requirements is the complete requirements.md with every 'answered' and 'corrected' finding written in, or null where there is none; the program writes it.`;
-/** The validation repair turn of a refused classification (issue #47). */
 /** Issue #267: one problem of an amendment of an execution's report. */
 export function amendmentProblemText(problem: AmendmentProblem): string {
   switch (problem.kind) {
@@ -5754,10 +5753,6 @@ export const recordsAmendmentInvalidText = (problems: readonly AmendmentProblem[
 export const RECORDS_AMENDMENT_RULE = "Return in amendments exactly one entry for each correction listed below, with its id and, in text, what to add to or correct in the execution's report; give no entry for any other id, and no blank text.";
 /** Issue #267: the repair turn of an amendment refused for its problems. */
 export const recordsAmendmentRepairPrompt = (problems: readonly AmendmentProblem[]): string => validationRepairPrompt(problems.map(amendmentProblemText), [RECORDS_AMENDMENT_RULE]);
-/**
- * Issue #267: the amendment of execution k's report that applies the corrections its code review collected, which both
- * agents stated change only the run's records; in the code review's own session, read-only.
- */
 /** Issue #267, S10: what the amendment prompt says of a self-correction overridden by the same cycle's disposition. */
 const OVERRIDDEN_SELF_CORRECTION_SENTENCE = "a self-correction overridden by the same cycle's disposition has no effect and does not qualify the accepted correction.";
 /** Issue #267, S10: one entry of a collected id's log as the amendment prompt shows it, from the fields the log persists. */
@@ -5791,6 +5786,10 @@ ${reportedChecksText({ outcome, plan: "" })}
 The test-first record it reported, per step:
 ${testFirst}`;
 };
+/**
+ * Issue #267: the amendment of execution k's report that applies the corrections its code review collected, which both
+ * agents stated change only the run's records; in the code review's own session, read-only.
+ */
 export function recordsAmendmentPrompt(root: RunRoot, phase: number, issues: readonly CollectedIssue[], entries: readonly LogEntry[], outcome: ExecOutcome): string {
   return `In code review ${phase} you accepted the corrections below, and you and Codex both stated that each changes only the report of execution phase ${phase}, ${recordPath(root, { kind: "execution", phase })}, and nothing in the project. Interloq applies them by an amendment of that report, recorded beside it, without a new plan.
 You cannot use any tool and cannot modify any file in this call: the report and the corrections are below. Answer with the final structured output only.
@@ -5865,6 +5864,7 @@ export const inPlaceReviewText = (record: InPlaceCorrectionFile, root: RunRoot):
   `At the end of cycle ${record.round}, Claude Code made these accepted corrections in place, recorded in ${runDir(root)}/${subjectDir({ work: record.phase })}/in-place-${record.round}.json:
 ${record.corrections.map((c) => `- ${c.id} (first accepted in cycle ${c.round}): ${inPlaceOutcomeText(c.outcome)}`).join("\n")}
 The trivial edits are in changes.diff: review them as any change. The amendments of the report are in ${recordPath(root, { kind: "reportAmendment", phase: record.phase })}. Raise a check that failed, a correction reported not made, or an amendment that does not correct what its issue asked, as an issue under these rules.`;
+/** The validation repair turn of a refused classification (issue #47). */
 export const findingsRepairPrompt = (problems: readonly FindingProblem[]): string => validationRepairPrompt(problems.map(findingProblemText), [FINDINGS_RULES]);
 /** Issue #47: what became of one accepted finding of the requirements review, said and written. */
 export function requirementsFindingLine(finding: ClarificationFinding | WrittenFinding): string {

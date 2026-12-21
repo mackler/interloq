@@ -164,11 +164,6 @@ type ReviewCallKind = "review" | "repair";
 export type ReviewPartPrompt = Readonly<{ part: prompts.ReviewPart; prompt: (root: RunRoot, round: number, thread: ReviewThread) => string; shortened: ((root: RunRoot, round: number, thread: ReviewThread) => string) | null }>;
 const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], number>> = { minor: 0, major: 1, blocking: 2 };
 /**
- * Issue #252: the parts' reviews of one cycle merged, in part order. An id already in the log as the cycle began is kept
- * once, under its id: the first part's issue, at the highest severity any part gave it, with each later part's evidence
- * appended. New ids are unique across the parts by then (the collision repair turn).
- */
-/**
  * Issues #267 and #269: the kind of a logged id raised by two parts, their common kind, and `work` where they differ;
  * nothing where the issues carry no kind (every review but the code review's).
  */
@@ -180,6 +175,11 @@ const mergedScope = (kept: Review["issues"][number], next: Review["issues"][numb
  */
 const mergedEffect = (kept: Review["issues"][number], next: Review["issues"][number]): Partial<S.EffectIssue> =>
   isEffectIssue(kept) && isEffectIssue(next) ? { [S.WORK_EFFECT_FIELD]: kept[S.WORK_EFFECT_FIELD].kind === "none" ? next[S.WORK_EFFECT_FIELD] : kept[S.WORK_EFFECT_FIELD] } : {};
+/**
+ * Issue #252: the parts' reviews of one cycle merged, in part order. An id already in the log as the cycle began is kept
+ * once, under its id: the first part's issue, at the highest severity any part gave it, with each later part's evidence
+ * appended. New ids are unique across the parts by then (the collision repair turn).
+ */
 export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, parts: readonly Readonly<{ key: string; review: T }>[]): T => {
   const issues: T["issues"][number][] = [];
   for (const { key, review } of parts) {
