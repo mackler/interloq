@@ -16,7 +16,7 @@ export const testSourceTokens = (text: string): readonly SourceToken[] => {
   const visit = (node: ts.Node): void => {
     const children = node.getChildren(source);
     if (children.length === 0) {
-      if (node.kind !== ts.SyntaxKind.EndOfFileToken) {
+      if (node.kind !== ts.SyntaxKind.EndOfFileToken && node.kind !== ts.SyntaxKind.SyntaxList) {
         tokens.push({ kind: node.kind, text: node.getText(source), line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
       }
       return;
@@ -31,6 +31,9 @@ export interface TimeoutOverride {
   readonly line: number;
   readonly form: string;
 }
+
+/** Whether the tokens from `i` on have the given texts, in order. */
+const textsAt = (tokens: readonly SourceToken[], i: number, ...texts: readonly string[]): boolean => texts.every((t, k) => tokens[i + k]?.text === t);
 
 const OPEN = new Set(["(", "[", "{"]);
 const CLOSE = new Set([")", "]", "}"]);
@@ -120,11 +123,11 @@ export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] =
   const found: TimeoutOverride[] = [];
   tokens.forEach((t, i) => {
     const before = tokens[i - 1]?.text;
-    if (t.kind === ts.SyntaxKind.Identifier && t.text === "test" && before !== "." && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "setTimeout") {
+    if (before !== "." && textsAt(tokens, i, "test", ".", "setTimeout")) {
       found.push({ line: t.line, form: "test.setTimeout" });
     }
-    if (t.text === "t" && before !== "." && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "timeout") found.push({ line: t.line, form: "t.timeout" });
-    if (t.text === "vi" && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "setConfig" && tokens[i + 3]?.text === "(") {
+    if (before !== "." && textsAt(tokens, i, "t", ".", "timeout")) found.push({ line: t.line, form: "t.timeout" });
+    if (textsAt(tokens, i, "vi", ".", "setConfig", "(")) {
       const first = argumentsAt(tokens, i + 3).args[0];
       if (first !== undefined && objectWith(first, declared, "testTimeout")) found.push({ line: t.line, form: "vi.setConfig testTimeout" });
     }
@@ -167,3 +170,22 @@ export const auditedSourceFiles = (root: URL): readonly string[] =>
 export const timeoutOverridesUnder = (root: URL): readonly string[] =>
   auditedSourceFiles(root).flatMap((file) =>
     findTimeoutOverrides(fs.readFileSync(new URL(file, root), "utf8")).map((o) => `${file}:${o.line} ${o.form}`));
+
+export interface WallClockRead {
+  readonly line: number;
+  readonly read: string;
+}
+
+/** Every executable read of the computer's clock in a source text. */
+export const findWallClockReads = (text: string): readonly WallClockRead[] => {
+  const tokens = testSourceTokens(text);
+  const at = (i: number, ...texts: readonly string[]): boolean => textsAt(tokens, i, ...texts);
+  return tokens.flatMap((t, i): WallClockRead[] => {
+    if (tokens[i - 1]?.text === ".") return [];
+    if (at(i, "Date", ".", "now", "(")) return [{ line: t.line, read: "Date.now()" }];
+    if (at(i, "performance", ".", "now", "(")) return [{ line: t.line, read: "performance.now()" }];
+    if (at(i, "process", ".", "hrtime")) return [{ line: t.line, read: "process.hrtime" }];
+    if (at(i, "new", "Date", "(", ")")) return [{ line: t.line, read: "new Date()" }];
+    return [];
+  });
+};

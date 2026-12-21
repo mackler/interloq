@@ -1077,13 +1077,15 @@ describe("App and the draft", () => {
       f.dispatchEvent(new Event("change", { bubbles: true }));
       flushSync();
     };
+    // Issue #258: each test fixes the browser's Date at FIXED_NOW before the control resolves the hour.
     const hourIso = () => {
-      const now = new Date();
+      const now = new Date(FIXED_NOW);
       const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 7, 0);
       return (at.getTime() > now.getTime() ? at : new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1, 7, 0)).toISOString();
     };
 
     test("chain pending survives a tab switch", async () => {
+      fixedNow();
       const { root, ws } = await begin();
       select(root, "implementation");
       commitField(root, "chain-runs", "3");
@@ -1095,7 +1097,8 @@ describe("App and the draft", () => {
     });
 
     test("chain pending queued across a restart", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(FIXED_NOW);
       const { root, ws } = await begin();
       select(root, "implementation");
       ws.close();
@@ -2856,7 +2859,7 @@ describe("TimelineRail: the busy indicator", () => {
   afterEach(() => vi.useRealTimers());
 
   test("it is indeterminate: a progressbar without a value, and no element sized or moved by a value", () => {
-    const root = showRail({ busy: true, executing: false, timeline: [active], callStartedAt: new Date().toISOString() });
+    const root = showRail({ busy: true, executing: false, timeline: [active], callStartedAt: new Date(fixedNow()).toISOString() });
     const bar = one(root, "[role=progressbar]");
     expect(bar.getAttribute("aria-label")).toBe(prompts.stepWorkingLabel("phaseStep"));
     for (const attribute of ["aria-valuenow", "aria-valuemin", "aria-valuemax", "value"]) expect(bar.hasAttribute(attribute)).toBe(false);
