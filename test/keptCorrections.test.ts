@@ -5,7 +5,7 @@ import * as K from "../src/keptCorrections.ts";
 import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
 import type { IssueId, LogEntry } from "../src/schema.ts";
 import type * as S from "../src/schema.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, leastElapsedMs } from "./longPassageFixture.ts";
 
 const id = (s: string) => s as IssueId;
 const review = (i: string, action: "accepted" | "partially_accepted" | "rejected", kept: string[], extra: Partial<LogEntry> = {}): LogEntry =>
@@ -102,12 +102,12 @@ test("over a large document the validation fails with CorrectionDropped and name
 // dropped passage is built in bounded time.
 test("the validation over a long text with a dropped long passage builds its repair prompt within 250 ms", () => {
   const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
-  const start = performance.now();
   const r = validation({ text: LONG_FIELD });
-  const elapsed = performance.now() - start;
   assert.ok(Result.isFailure(r));
   assert.equal(r.failure.error._tag, "CorrectionDropped");
   assert.equal(r.failure.budget, "keptCorrections");
   assert.ok(r.failure.repair.includes(JSON.stringify(LONG_CLOSEST_RUN)));
+  // W2-R1-5-1: a warm validation, the least of five calls after one warm-up.
+  const elapsed = leastElapsedMs(() => validation({ text: LONG_FIELD }), 5);
   assert.ok(elapsed < 250, `the validation took ${Math.round(elapsed)} ms`);
 });

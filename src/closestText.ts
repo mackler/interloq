@@ -98,18 +98,19 @@ type Closest = { least: number; runs: string[] };
 
 /**
  * Folds one candidate into the closest runs, in document order: a smaller distance replaces them, an equal one is
- * appended where new and not full. The run's text is sliced only where the candidate is kept.
+ * appended where new and not full. The run's text, text[from, to), is sliced only where the candidate is kept, and no
+ * closure is allocated per candidate (work review 2 of the run of 20 Dec 2026 of issue #267, W2-R1-5-1).
  */
-const keep = (state: Closest, distance: number, slice: () => string): void => {
+const keep = (state: Closest, distance: number, text: string, from: number, to: number): void => {
   if (distance > state.least) return;
   if (distance < state.least) {
     state.least = distance;
-    state.runs = [slice()];
+    state.runs = [text.slice(from, to)];
     return;
   }
   if (state.runs.length >= CLOSEST_RUNS_NAMED) return;
-  const text = slice();
-  if (!state.runs.includes(text)) state.runs.push(text);
+  const run = text.slice(from, to);
+  if (!state.runs.includes(run)) state.runs.push(run);
 };
 
 /**
@@ -129,7 +130,7 @@ const foldText = (state: Closest, text: string, wanted: readonly string[]): void
     let lcs = runLcs(exits, i, first);
     for (let end = first; end <= i + n + slack && end <= words.length; end++) {
       if (end > first) lcs += 1 - (exits.columnAtBottom[end - 1]! >= i ? 1 : 0);
-      keep(state, n + (end - i) - 2 * lcs, () => text.slice(words[i]!.start, words[end - 1]!.end));
+      keep(state, n + (end - i) - 2 * lcs, text, words[i]!.start, words[end - 1]!.end);
     }
   }
 };

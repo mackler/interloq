@@ -20,3 +20,19 @@ export const LONG_PASSAGE = ws(LONG_PASSAGE_WORDS)
 
 /** The run repeated LONG_FIELD_COPIES times, joined by spaces. */
 export const LONG_FIELD = Array.from({ length: LONG_FIELD_COPIES }, () => LONG_CLOSEST_RUN).join(" ");
+
+/**
+ * The least elapsed time of `times` calls of `run`, in milliseconds, after one warm-up call that is not counted (work
+ * review 2 of the run of 20 Dec 2026 of issue #267, W2-R1-5-1): a regression slows every call, a burst of the machine's
+ * load only some, as test/replayCapacity.test.ts holds its bound.
+ */
+export const leastElapsedMs = (run: () => unknown, times: number): number => {
+  run();
+  let least = Infinity;
+  for (let k = 0; k < times; k++) {
+    const start = performance.now();
+    run();
+    least = Math.min(least, performance.now() - start);
+  }
+  return least;
+};

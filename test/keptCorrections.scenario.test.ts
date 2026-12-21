@@ -271,7 +271,7 @@ test("(m) a large plan: a dropped passage gets the repair turn naming the closes
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): a long dropped passage over a long step still gets
 // the repair turn naming the closest run; the time of the search is bounded by (11) of test/closestText.test.ts and the
 // validation's test in test/keptCorrections.test.ts.
-test("(n) a long dropped passage in a large plan: the repair turn names the closest run and the run ends without a halt", async () => {
+test("(n) a long dropped passage in a large plan: the repair turn names the closest run and the run ends without a halt", { timeout: 120_000 }, async () => {
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [
       { output: { ...noQuestions, plan: plan("Start.", LONG_FIELD) } },
