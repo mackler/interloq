@@ -12,6 +12,7 @@ import { Cause, Effect, Exit } from "effect";
 import { closestText } from "../src/closestText.ts";
 import { prepareQuestionList } from "../src/gatherRequirements.ts";
 import { Store } from "../src/services.ts";
+import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE } from "./longPassageFixture.ts";
 import { questions285, reply1of285, reply2of285, review285 } from "./run285Replies.ts";
 import { entryOf, finished, presentedQuestions, issue, respond, runFails, runRefinement, runTask, summaryReply, tempRepo, testLayer } from "./helpers.ts";
 
@@ -265,4 +266,25 @@ test("(m) a large plan: a dropped passage gets the repair turn naming the closes
   assert.equal(code, 1);
   assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length > 0);
   assert.ok(probe.planner.prompts[3]!.includes(JSON.stringify(ws)));
+});
+
+// Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): a long dropped passage over a long step still gets
+// the repair turn naming the closest run; the time of the search is bounded by (11) of test/closestText.test.ts and the
+// validation's test in test/keptCorrections.test.ts.
+test("(n) a long dropped passage in a large plan: the repair turn names the closest run and the run ends without a halt", async () => {
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [
+      { output: { ...noQuestions, plan: plan("Start.", LONG_FIELD) } },
+      { output: answer([["P1-R1-1", "accepted"]], [["P1-R1-1", [LONG_PASSAGE]]], plan(`Do ${LONG_PASSAGE}.`, LONG_FIELD)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan("Do it.", LONG_FIELD)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${LONG_PASSAGE} now.`, LONG_FIELD)) },
+    ],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  let code: number | undefined;
+  await assert.doesNotReject(async () => { code = await runTask(layer); });
+  assert.equal(code, 1);
+  assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length > 0);
+  assert.ok(probe.planner.prompts[3]!.includes(JSON.stringify(LONG_CLOSEST_RUN)));
 });

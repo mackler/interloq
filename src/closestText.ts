@@ -14,6 +14,9 @@
  * - Where no candidate exists, or the least distance d* has 2·d* > n, nothing is named (a correction dropped).
  * - Otherwise every candidate at d*, in document order (text, start word, end word), identical strings once, the first
  *   CLOSEST_RUNS_NAMED of them.
+ * - The LCS of the passage and every candidate run of a text comes from one seaweed combing of that text
+ *   (seaweedExits, runLcs; code review 1 of the run of 20 Dec 2026 of issue #267, W1-R1-1), so a text of W words costs
+ *   O(W × n) where it cost O(W × n²).
  */
 
 export const CLOSEST_RUNS_NAMED = 3;
@@ -36,13 +39,58 @@ const runsOf = (found: readonly string[]): ClosestRuns | null => {
 };
 
 /**
- * One LCS row against the passage's words, extended by one word of the run: row[j] is the LCS of the run so far and
- * the passage's first j words. Returns a new row.
+ * Where each seaweed leaves the grid whose rows are the passage's words and whose columns are a text's words.
+ * bottomOf[k]: the bottom position where the seaweed entering at the top of column k leaves, -1 where it leaves through
+ * the right side. columnAtBottom[p]: the column whose top seaweed leaves at bottom position p, -1 where a seaweed from
+ * the left side leaves there.
  */
-const extendRow = (row: readonly number[], wanted: readonly string[], word: string): readonly number[] => {
-  const next = new Array<number>(wanted.length + 1).fill(0);
-  for (let j = 1; j <= wanted.length; j++) next[j] = wanted[j - 1] === word ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!);
-  return next;
+export type SeaweedExits = Readonly<{ bottomOf: Int32Array; columnAtBottom: Int32Array }>;
+
+/**
+ * The seaweed combing of the grid (Tiskin's semi-local string comparison), O(rows × columns) time and O(rows + columns)
+ * memory. Seaweeds are labeled along the start boundary, the left side from the bottom row up (0 to n - 1), then the
+ * top from the left (n to n + W - 1). At each cell the seaweed from the left and the one from the top bounce, the first
+ * going down and the second right, where the words match or where they have crossed before (the left one's label is
+ * the larger); otherwise they cross.
+ */
+export const seaweedExits = (wanted: readonly string[], words: readonly string[]): SeaweedExits => {
+  const n = wanted.length;
+  const across = Int32Array.from({ length: n }, (_, row) => n - 1 - row);
+  const down = Int32Array.from({ length: words.length }, (_, column) => n + column);
+  for (let row = 0; row < n; row++) {
+    const want = wanted[row];
+    for (let column = 0; column < words.length; column++) {
+      const fromLeft = across[row]!;
+      const fromTop = down[column]!;
+      if (want === words[column] || fromLeft > fromTop) {
+        across[row] = fromTop;
+        down[column] = fromLeft;
+      }
+    }
+  }
+  const bottomOf = new Int32Array(words.length).fill(-1);
+  const columnAtBottom = new Int32Array(words.length).fill(-1);
+  for (let p = 0; p < words.length; p++) {
+    const label = down[p]!;
+    if (label >= n) {
+      bottomOf[label - n] = p;
+      columnAtBottom[p] = label - n;
+    }
+  }
+  return { bottomOf, columnAtBottom };
+};
+
+/**
+ * The LCS of the passage and words[start..end), for 0 <= start <= end <= W: the run's length less the top seaweeds of
+ * its columns that leave through the bottom before end (a seaweed never leaves left of where it entered). O(end - start).
+ */
+export const runLcs = (exits: SeaweedExits, start: number, end: number): number => {
+  let crossing = 0;
+  for (let k = start; k < end; k++) {
+    const b = exits.bottomOf[k]!;
+    if (b >= 0 && b < end) crossing++;
+  }
+  return end - start - crossing;
 };
 
 /** The closest runs seen so far: the least distance and at most CLOSEST_RUNS_NAMED distinct texts at it. */
@@ -64,16 +112,24 @@ const keep = (state: Closest, distance: number, slice: () => string): void => {
   if (!state.runs.includes(text)) state.runs.push(text);
 };
 
-/** Folds the candidate runs of one text, in order of start word then end word, into the closest runs. */
+/**
+ * Folds the candidate runs of one text, in order of start word then end word, into the closest runs. One combing per
+ * text, then each start's first candidate counted directly and each later end in O(1): the run extended by word j
+ * gains the crossing of the top seaweed that leaves at bottom position j where it entered at a column >= start. So a
+ * text of W words costs O(W × n), n the passage's words.
+ */
 const foldText = (state: Closest, text: string, wanted: readonly string[]): void => {
   const n = wanted.length;
   const slack = Math.floor(n / 2);
   const words = wordsOf(text);
+  const exits = seaweedExits(wanted, words.map((w) => w.text));
   for (let i = 0; i < words.length; i++) {
-    let row: readonly number[] = new Array<number>(n + 1).fill(0);
-    for (let m = 1; m <= n + slack && i + m <= words.length; m++) {
-      row = extendRow(row, wanted, words[i + m - 1]!.text);
-      if (Math.abs(m - n) <= slack) keep(state, n + m - 2 * row[n]!, () => text.slice(words[i]!.start, words[i + m - 1]!.end));
+    const first = i + Math.max(1, n - slack);
+    if (first > words.length) break;
+    let lcs = runLcs(exits, i, first);
+    for (let end = first; end <= i + n + slack && end <= words.length; end++) {
+      if (end > first) lcs += 1 - (exits.columnAtBottom[end - 1]! >= i ? 1 : 0);
+      keep(state, n + (end - i) - 2 * lcs, () => text.slice(words[i]!.start, words[end - 1]!.end));
     }
   }
 };
