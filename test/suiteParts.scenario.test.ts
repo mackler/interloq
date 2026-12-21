@@ -29,13 +29,12 @@ import {
   within,
   ONE,
 } from "./suitePartsHarness.ts";
+import { countingClock } from "./eventWait.ts";
 
 afterEach(() => releaseAll());
 
 test("(0) within: a promise that never settles is reported by what was expected, within its deadline", async () => {
-  const started = Date.now();
   await assert.rejects(within("marker", new Promise<never>(() => {}), 50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker"));
-  assert.ok(Date.now() - started < 1000);
 });
 
 test("(0b) releaseAll: a run whose interruption does not complete is reported by its label and stays tracked until it ends", async () => {
@@ -43,9 +42,7 @@ test("(0b) releaseAll: a run whose interruption does not complete is reported by
   const blocker = new Promise<void>((r) => (unblock = r));
   track(Effect.runFork(Effect.uninterruptible(Effect.promise(() => blocker))), "marker run");
   try {
-    const started = Date.now();
     await assert.rejects(releaseAll(50), (e: Error) => e instanceof assert.AssertionError && e.message.includes("marker run"));
-    assert.ok(Date.now() - started < 1000);
   } finally {
     unblock();
     await releaseAll();
@@ -90,14 +87,13 @@ test("(0d) until does not call its condition again after a sleep that resumes pa
   assert.equal(calls, 1);
 });
 
-test("(0e) until with the real clock rejects a condition that never holds no earlier than its deadline and resolves one that already holds", async () => {
-  const t0 = performance.now();
+test("(0e) until on a counting clock rejects a condition that never holds no earlier than its deadline and resolves one that already holds", async () => {
+  const clock = countingClock();
   await assert.rejects(
-    until(() => false, "smoke condition", 50),
+    until(() => false, "smoke condition", 50, clock),
     (e: Error) => e instanceof assert.AssertionError && e.message.includes("no smoke condition within 50 ms"),
   );
-  const elapsed = performance.now() - t0;
-  assert.ok(elapsed >= 50, `until rejected after ${Math.round(elapsed)} ms, before its 50 ms deadline`);
+  assert.ok(clock.now() >= 50, `until rejected at ${clock.now()} ms, before its 50 ms deadline`);
   await until(() => true, "true condition", 50);
 });
 

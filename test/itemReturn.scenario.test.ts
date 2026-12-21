@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { Clock, Deferred, Effect, Fiber, Option, Ref } from "effect";
 import { ServerFault, trackerFailureText, TrackerUnreachable } from "../src/errors.ts";
-import { type Conclusion, exitCodeOf, type FaultSignal, makeFaultSignal, program, type Wiring } from "../src/program.ts";
+import { type Conclusion, exitCodeOf, type FaultSignal, makeFaultSignal, program, RETURN_AFTER_FAULT_MS, type Wiring } from "../src/program.ts";
 import { exitCodeOfEnding } from "../src/ending.ts";
 import { haltRecord, itemReturnedLine, serverFaultRecord, sessionTooLongText } from "../src/prompts.ts";
 import type { ItemState } from "../src/tracker.ts";
@@ -188,11 +188,15 @@ test("(h) a halt with nothing uncommitted, and a Stop task with leftovers, retur
   assert.equal(await stateOf(stop.probe), "refined");
 });
 
-/** The server's fault during the first planning call, which hangs. */
+/**
+ * The server's fault during the first planning call, which hangs. Issue #258: the run is on `heldClock`, so the relabel's
+ * bound (RETURN_AFTER_FAULT_MS) and its tracker waits pass only when a test advances the clock. `ended` awaits the run.
+ */
 const faultedAtPlanning = async (options: TestOptions = {}) => {
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ hang: true }], ...options });
   const signal = Effect.runSync(makeFaultSignal);
-  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring, signal)));
+  const held = heldClock(0);
+  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring, signal)).pipe(Effect.provideService(Clock.Clock, held.clock)));
   await new Promise<void>((resolve) => {
     const tick = setInterval(() => {
       if (probe.planner.prompts.length > 0) {
@@ -202,16 +206,13 @@ const faultedAtPlanning = async (options: TestOptions = {}) => {
     }, 5);
   });
   await sleep(10);
-  const faultedAt = Date.now();
   await Effect.runPromise(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
-  const ended = await Effect.runPromise(Fiber.await(fiber).pipe(Effect.timeoutOption("20 seconds")));
-  if (Option.isNone(ended)) return assert.fail("the run did not end within 20 s of the fault");
-  return { probe, exit: ended.value, faultedAt };
+  return { probe, held, fiber, ended: () => Effect.runPromise(Fiber.await(fiber)) };
 };
 
 test("(i) the server fault halts with 1, writes its record, then labels the item refined and says the line", async () => {
-  const { probe, exit } = await faultedAtPlanning();
-  assert.equal(exitCodeOf(exit), 1);
+  const { probe, ended } = await faultedAtPlanning();
+  assert.equal(exitCodeOf(await ended()), 1);
   assert.equal(await stateOf(probe), "refined");
   assert.ok(said(probe).includes(itemReturnedLine(item)), said(probe));
   const record = conversation(probe);
@@ -221,8 +222,8 @@ test("(i) the server fault halts with 1, writes its record, then labels the item
 test("(i) after the fault, a write applied and answered with a server error is read back as done", async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   Effect.runSync(tracker.failAfterNext("setState", unreachable(500), "refined"));
-  const { probe, exit } = await faultedAtPlanning({ tracker });
-  assert.equal(exitCodeOf(exit), 1);
+  const { probe, ended } = await faultedAtPlanning({ tracker });
+  assert.equal(exitCodeOf(await ended()), 1);
   assert.ok(said(probe).includes(itemReturnedLine(item)), said(probe));
   assert.ok(!said(probe).includes("could not label item"), said(probe));
 });
@@ -230,10 +231,13 @@ test("(i) after the fault, a write applied and answered with a server error is r
 test("(i) after the fault, a tracker unreachable on every attempt is said within the bound and the code stays 1", async () => {
   const tracker = fakeTrackerOf([scriptedItem]);
   for (let i = 0; i < 10; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
-  const { probe, exit, faultedAt } = await faultedAtPlanning({ tracker });
-  assert.equal(exitCodeOf(exit), 1);
+  const { probe, held, fiber, ended } = await faultedAtPlanning({ tracker });
+  // Issue #258: the relabel waits on its bound, held on the test clock; it is abandoned once the clock passes the bound.
+  await held.sleepRegistered(RETURN_AFTER_FAULT_MS);
+  assert.equal(fiber.pollUnsafe(), undefined, "the run ended before the relabel's bound passed");
+  held.advance(RETURN_AFTER_FAULT_MS);
+  assert.equal(exitCodeOf(await ended()), 1);
   assert.ok(said(probe).includes("could not label item"), said(probe));
-  assert.ok(Date.now() - faultedAt < 15_000, "the relabeling after the fault was not bounded");
 });
 
 test("(j) a refinement run's halt leaves its item unrefined", async () => {

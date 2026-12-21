@@ -12,6 +12,8 @@ import type { StoreShape } from "../src/services.ts";
 import { FileSystemError } from "../src/errors.ts";
 import { Option, Result } from "effect";
 import { finished, heldClock, scriptedStart, type ScriptedSuiteResult, tempRepo, type TestOptions, testWiring } from "./helpers.ts";
+import { countingClock, type CountingClock } from "./eventWait.ts";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 
 export const START = Date.UTC(2026, 10, 26, 9, 0, 0);
 export const iso = (ms: number): string => new Date(ms).toISOString();
@@ -78,28 +80,25 @@ export const releaseAll = async (ms = 2000): Promise<void> => {
   if (outcome === "late") throw new assert.AssertionError({ message: `runs still alive after ${ms} ms: ${tracked.map((t) => t.label).join(", ")}` });
 };
 
-/** `p`, or a failure naming what was expected when it has not settled within `ms`. */
-export const within = <A>(what: string, p: Promise<A>, ms = 2000): Promise<A> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new assert.AssertionError({ message: `no ${what} within ${ms} ms` })), ms);
-  });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+/** `p`, or a failure naming what was expected when it has not settled within `ms` on a counting clock. */
+export const within = <A>(what: string, p: Promise<A>, ms = EVENT_WAIT_MS): Promise<A> => {
+  const stop = new AbortController();
+  const late = countingClock()
+    .sleep(ms, stop.signal)
+    .then((): never => {
+      throw new assert.AssertionError({ message: `no ${what} within ${ms} ms` });
+    });
+  return Promise.race([p, late]).finally(() => stop.abort());
 };
 
-/** The clock `until` measures its bound on and sleeps with; `REAL_CLOCK` by default, a test's own clock in (0c) and (0d). */
-export type UntilClock = Readonly<{ now: () => number; sleep: (ms: number) => Promise<void> }>;
-export const REAL_CLOCK: UntilClock = {
-  now: () => performance.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-};
+/** The clock `until` measures its bound on and sleeps with: a fresh counting clock by default, a test's own in (0c) to (0e). */
+export type UntilClock = CountingClock;
 
 /**
- * Waits until `test` holds, or fails naming what was waited for. The bound is measured on `clock` (`performance.now()`
- * and a 10 ms timer by default), so a slow condition or a timer that resumes late never stretches it, and the condition
- * is never called again once the bound has passed.
+ * Waits until `test` holds, or fails naming what was waited for. The bound is measured on `clock`, a counting clock by
+ * default, so it reads no wall clock, and the condition is never called again once the bound has passed.
  */
-export const until = async (test: () => boolean, what: string, ms = 2000, clock: UntilClock = REAL_CLOCK): Promise<void> => {
+export const until = async (test: () => boolean, what: string, ms = EVENT_WAIT_MS, clock: UntilClock = countingClock()): Promise<void> => {
   const deadline = clock.now() + ms;
   const late = (): boolean => clock.now() >= deadline;
   if (test()) return;
