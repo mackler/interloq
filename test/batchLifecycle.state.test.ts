@@ -26,13 +26,7 @@ const begin = (extra: Partial<ReviewSetup> = {}, countMinor = true): Transition 
 const last = (t: Transition): ReviewCommand => t.commands[t.commands.length - 1]!;
 const said = (t: Transition): string => t.commands.flatMap((c) => (c.kind === "Say" ? [c.text] : c.kind === "Converse" ? [c.markdown] : [])).join("\n");
 const notified = (t: Transition): readonly UiEvent[] => t.commands.flatMap((c) => (c.kind === "Notify" ? [c.event] : []));
-const counted = (t: Transition): number | undefined => notified(t).flatMap((e) => (e._tag === "ReviewReceived" ? [e.counted] : [])).at(-1);
 const batches = (t: Transition) => notified(t).flatMap((e) => (e._tag === "CorrectionsBatched" ? [e] : []));
-const call = (t: Transition): Extract<ReviewCommand, { kind: "CallReviewer" }> => {
-  const c = last(t);
-  assert.equal(c.kind, "CallReviewer", JSON.stringify(c));
-  return c as Extract<ReviewCommand, { kind: "CallReviewer" }>;
-};
 
 type Effect = "none" | "differs";
 type Spec = readonly [id: string, scope: S.CorrectionScope, effect: Effect, severity?: "major" | "minor"];
