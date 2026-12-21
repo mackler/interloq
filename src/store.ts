@@ -25,13 +25,13 @@ import { type GitState, type MergeRefusal, PARK_NO_VERIFY, ParkRecordSchema } fr
 import { parkedMergeRefusedText } from "./prompts.ts";
 import { SuiteRecordSchema } from "./testCounts.ts";
 
+/** A git command's exit code and what it printed (issue #271). */
+type GitExit = Readonly<{ code: number; out: string; err: string }>;
+
 /**
  * The store of one run of one project (issue #120): its records are under <project>/plan-review/<root>/, a root that
  * allocateRunRoot created. `ignorePaths` are the paths the change detection ignores (config).
  */
-/** A git command's exit code and what it printed (issue #271). */
-type GitExit = Readonly<{ code: number; out: string; err: string }>;
-
 export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readonly string[]): Effect.Effect<StoreShape, never, Platform> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

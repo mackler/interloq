@@ -5975,11 +5975,6 @@ export const issueUpdatedLine = (item: string): string => `${UPDATE_PHASE}: Inte
 export const issueObsoleteLine = (item: string, reason: string, labeled: boolean): string =>
   `Item ${item} is already built or replaced (${reason}), so no question is asked. ${labeled ? "Interloq labeled it obsolete; it is in neither tab's list." : "No obsoleteLabel is configured, so it stays unrefined."} Interloq never closes an issue: close it yourself if it should be closed.`;
 
-/**
- * Issue #278: the sentence a RecordsChanged halt adds where a changed path is named like a temporary file of Interloq's
- * own record writes (`isOwnTemporary` of src/snapshot.ts), since such a file points at Interloq rather than an agent;
- * "" for none.
- */
 /** Issue #265: the implementer's guarded call as a halt of the records guard names it. */
 export const guardedCallPhrase = (call: Exclude<GuardedCall, "reviewTurn">): string => {
   switch (call) {
@@ -5993,6 +5988,11 @@ export const guardedCallPhrase = (call: Exclude<GuardedCall, "reviewTurn">): str
       return "a correction made in place";
   }
 };
+/**
+ * Issue #278: the sentence a RecordsChanged halt adds where a changed path is named like a temporary file of Interloq's
+ * own record writes (`isOwnTemporary` of src/snapshot.ts), since such a file points at Interloq rather than an agent;
+ * "" for none.
+ */
 export const ownTemporaryNote = (paths: readonly string[]): string =>
   paths.length === 0
     ? ""

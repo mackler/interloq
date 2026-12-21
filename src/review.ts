@@ -152,15 +152,15 @@ const bothChecks =
     const a = first(reply);
     return Result.isFailure(a) ? a : second(a.success.value);
   };
+/** Issue #268: whether a part's request is its full one or its shorter one (`ReviewPartPrompt.shortened`). */
+type RequestDetail = "full" | "shortened";
+/** Code review 2, W1-R1-3-1: whether a review call is an ordinary review request or a repair turn of a reply. */
+type ReviewCallKind = "review" | "repair";
 /** Issue #252: a part of a code review's cycle with its prompt for a round and the thread it is sent to. */
 /**
  * `shortened` (issue #268, decision Q1 step 2): the part's shorter request, which a new thread is given after the full one
  * filled its context window on a first request; a code review's stage part alone has one, every other part null.
  */
-/** Issue #268: whether a part's request is its full one or its shorter one (`ReviewPartPrompt.shortened`). */
-type RequestDetail = "full" | "shortened";
-/** Code review 2, W1-R1-3-1: whether a review call is an ordinary review request or a repair turn of a reply. */
-type ReviewCallKind = "review" | "repair";
 export type ReviewPartPrompt = Readonly<{ part: prompts.ReviewPart; prompt: (root: RunRoot, round: number, thread: ReviewThread) => string; shortened: ((root: RunRoot, round: number, thread: ReviewThread) => string) | null }>;
 const SEVERITY_RANK: Readonly<Record<Review["issues"][number]["severity"], number>> = { minor: 0, major: 1, blocking: 2 };
 /**

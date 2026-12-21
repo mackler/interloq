@@ -850,7 +850,6 @@ const roundBegan = (timeline: readonly TimelineEntry[], subject: SubjectId, roun
   const next: TimelineEntry = s < 0 ? { ...entry, groups: withRound(entry.groups, subject, round) } : { ...entry, steps: entry.steps.map((st, i) => (i === s ? { ...st, groups: withRound(st.groups, subject, round) } : st)) };
   return timeline.map((e, i) => (i === index ? next : e));
 };
-/** The timeline with every open group of the subject, in the entries and in their steps, changed by `f`. */
 /**
  * W2-R2-1 of the run of 20 Dec 2026 of issue #267: what happens to a loop's batches of corrections made in place: a
  * batch scheduled, its outcome, a review of cycle `round` (which reviews the batch of the cycle before it), and the loop's
@@ -885,6 +884,7 @@ const withBatchEvent = (g: RoundGroup, e: BatchEvent): RoundGroup => ({ ...g, ba
 /** W2-R2-1: every group of the timeline, done or not, a step's included; the run's end settles them all. */
 const everyGroup = (timeline: readonly TimelineEntry[], f: (g: RoundGroup) => RoundGroup): readonly TimelineEntry[] =>
   timeline.map((e) => ({ ...e, groups: e.groups.map(f), steps: e.steps.map((st) => ({ ...st, groups: st.groups.map(f) })) }));
+/** The timeline with every open group of the subject, in the entries and in their steps, changed by `f`. */
 const openGroups = (timeline: readonly TimelineEntry[], subject: SubjectId, f: (g: RoundGroup) => RoundGroup): readonly TimelineEntry[] => {
   const each = (groups: readonly RoundGroup[]) => groups.map((g) => (sameSubject(g.subject, subject) && !g.done ? f(g) : g));
   return timeline.map((e) => ({ ...e, groups: each(e.groups), steps: e.steps.map((st) => ({ ...st, groups: each(st.groups) })) }));

@@ -223,6 +223,19 @@ export const errorCode = (e: unknown): string | null => {
 };
 
 /**
+ * The reset a usage-limit or quota refusal keeps (issue #264): the one Codex's session file recorded for an exhausted
+ * window wins; where it recorded none, the time to try again the classified text states, read in the zone the Codex CLI
+ * writes its local times in; none where no zone is known or the text states no time Interloq reads.
+ */
+const statedReset = (session: LimitReset, message: string, zone: TimeZoneName | null): LimitReset => {
+  if (session.kind !== "unknown" || zone === null) return session;
+  const at = codexRetryTimeIn(message, zone);
+  return at === null ? session : { kind: "localTime", at };
+};
+
+export type CodexFailureKind = Readonly<{ kind: "permanent" }> | Readonly<{ kind: "transport" }> | Readonly<{ kind: "resumeFailed" }> | Readonly<{ kind: "contextFull" }> | LimitRefusal;
+const CODEX_PERMANENT: CodexFailureKind = { kind: "permanent" };
+/**
  * What a failed Codex turn is, by its message, the code of the thrown value if any, and the reset Codex's session file
  * recorded (issue #251, `unknown` where none). The evidence is read in this order: a refusal no wait can fix
  * (`codexNoWaitFixes`), a 401 or a 403 is permanent; then, on a turn that resumed its thread (`resumed`), the CLI's
@@ -241,19 +254,6 @@ export const errorCode = (e: unknown): string | null => {
  * Codex message's text): a usage limit or a quota whose classified text states a time to try again keeps that time,
  * read in `zone`, where the session file recorded no reset (`statedReset`); `zone` null reads nothing.
  */
-/**
- * The reset a usage-limit or quota refusal keeps (issue #264): the one Codex's session file recorded for an exhausted
- * window wins; where it recorded none, the time to try again the classified text states, read in the zone the Codex CLI
- * writes its local times in; none where no zone is known or the text states no time Interloq reads.
- */
-const statedReset = (session: LimitReset, message: string, zone: TimeZoneName | null): LimitReset => {
-  if (session.kind !== "unknown" || zone === null) return session;
-  const at = codexRetryTimeIn(message, zone);
-  return at === null ? session : { kind: "localTime", at };
-};
-
-export type CodexFailureKind = Readonly<{ kind: "permanent" }> | Readonly<{ kind: "transport" }> | Readonly<{ kind: "resumeFailed" }> | Readonly<{ kind: "contextFull" }> | LimitRefusal;
-const CODEX_PERMANENT: CodexFailureKind = { kind: "permanent" };
 export const classifyCodex = (failure: string | CodexFailureText, code: string | null = null, reset: LimitReset = UNKNOWN_RESET, resumed = false, zone: TimeZoneName | null = null): CodexFailureKind => {
   const message = typeof failure === "string" ? failure : classifiedText(failure);
   const statuses = statusesIn(message);

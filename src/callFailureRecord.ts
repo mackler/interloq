@@ -79,7 +79,7 @@ export const failureLineOf = (input: FailureInput, secrets: readonly string[]): 
   };
 };
 
-/** The fields of a claude_call_failed line of usage.jsonl that a CallFailure gives (all but the version, kind, agent and time). */
+/** The fields of a claude_call_failed line of usage.jsonl that a CallFailure gives (all but the version, kind and time). */
 export type CallFailedFields = Omit<ClaudeCallFailedUsage, "version" | "kind" | "time">;
 
 /** A CallFailure as the fields of its line, the reset of a rejection as an ISO instant. */

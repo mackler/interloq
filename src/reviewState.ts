@@ -1327,9 +1327,9 @@ const roundCounts = (s: ReviewState): { accepted: number; selfCount: number } =>
   selfCount: s.current.response!.self_corrections.length,
 });
 
-/** Behaviour 7's identical-content check (issue #243: a line, asking nothing), then the end of the round. */
 /** Issue #269, S21: the observations but those taken after a batch, in order, which the identical-content check compares. */
 const nonBatchObservations = (s: ReviewState): readonly Observation[] => s.observations.filter((o) => o.stage !== "batch");
+/** Behaviour 7's identical-content check (issue #243: a line, asking nothing), then the end of the round. */
 /**
  * Content identical to an earlier observation is a recorded line. The observations taken after a batch are left out
  * (S21): they are the baseline of the response measurement alone, so they neither suppress, add nor are named by a line.
