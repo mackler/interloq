@@ -531,11 +531,6 @@ export const analysisProgress = (decision: number, question: number | null, chec
     yield* ui.say(prompts.analysisProgressLine(decision, question, check));
   });
 
-/**
- * The review procedure, as the interpreter of src/reviewState.ts: every command of a transition is executed
- * against the services, and the command that yields an event (the last of its batch) drives the next
- * transition. The pauses, the log update and the progress checks are all in `advance`.
- */
 /** W2-R2-1: the answers to a loop's own beside questions, and whether it still accepts one. */
 type LoopAnswers = Readonly<{ accepting: boolean; answers: ReadonlyMap<BesideKey, string> }>;
 
@@ -565,6 +560,11 @@ export const openDisputeOf = (key: BesideKey, heading: string, subject: SubjectI
 /** Issue #269, S14: a repair turn's prompt with the cycle's note after it, once; unchanged where the cycle has none. */
 export const withCycleNote = (prompt: string, note: string | null): string => (note === null ? prompt : `${prompt}\n\n${note}`);
 
+/**
+ * The review procedure, as the interpreter of src/reviewState.ts: every command of a transition is executed
+ * against the services, and the command that yields an event (the last of its batch) drives the next
+ * transition. The pauses, the log update and the progress checks are all in `advance`.
+ */
 /**
  * Issue #243: `continueFrom`, the end of a loop of the same subject that ran before in this phase, whose round numbers
  * this loop continues, so no round file of it is overwritten. The questions this loop opens beside the review (its

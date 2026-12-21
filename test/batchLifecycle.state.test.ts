@@ -55,7 +55,6 @@ const settle = (t: Transition, response: TestEvent): Transition => {
 };
 const drained = (t: Transition): Transition => (last(t).kind === "AwaitBoundary" ? advance(t.state, { kind: "BoundaryReached", answers: [] }) : t);
 
-
 const made = (t: Transition) => notified(t).flatMap((e) => (e._tag === "CorrectionsMade" ? [e] : []));
 const CLAIMS = ["were made", "was made", "reviewed by", "reviews them", "reviews it"];
 
