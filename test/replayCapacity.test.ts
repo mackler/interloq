@@ -21,12 +21,6 @@ import { OFF_SETTINGS } from "../src/chain.ts";
 const EVENTS = 10_000;
 const REPLAY_LIMIT_MS = 1000;
 const RETAINED_LIMIT_BYTES = 50 * 1024 * 1024;
-// Issue #18's suite run 2: a machine loaded for the whole of one round of five replays failed the bound although the
-// replay was unchanged. Where a round has no replay under the bound, the test pauses and measures another round, up to
-// REPLAY_EXTRA_ROUNDS more; the bound is asserted on the best replay of all rounds. A failing run takes at most four
-// pauses of 15 s and twenty more replays, about 70 s on a machine as loaded as that suite run, nothing on a quiet one.
-const REPLAY_PAUSE_MS = 15_000;
-const REPLAY_EXTRA_ROUNDS = 4;
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc") as () => void;
@@ -51,7 +45,6 @@ const eventOf = (i: number): UiEvent =>
 test("measurement: a run of 10,000 events, its retained size, and the time to replay it to one client", async (t) => {
   const repo = tempRepo();
   const options: TestOptions = { steps: [{ output: { questions_for_user: [] }, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] };
-  let publishMs = 0;
   const tracker = fakeTrackerOf(MANAGER_ITEMS);
   const wiringOf = (ui: Parameters<Parameters<typeof makeRunManager>[0]>[0]) => {
     const { wiring, probe } = testWiring(repo, { ...options, tracker });
@@ -73,9 +66,7 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
             Effect.suspend(() => {
               if (!first) return probe.planner.planning(prompt, schema);
               first = false;
-              const began = performance.now();
               return Effect.forEach(Array.from({ length: EVENTS }, (_, i) => i), (i) => (i % 5 === 4 ? runUi.say(`Planning phase 1, round ${i}: Claude Code response ...`) : runUi.notify(eventOf(i))), { discard: true }).pipe(
-                Effect.tap(() => Effect.sync(() => void (publishMs = performance.now() - began))),
                 Effect.andThen(probe.planner.planning(prompt, schema)),
               );
             }),
@@ -97,10 +88,11 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
   const retained = heap() - before;
   const size = JSON.stringify({ type: "replay", runs }).length;
 
-  // Rounds of five replays to one client each: a regression in the code slows every sample of every round, a burst of
-  // load on the machine only some, so the best sample measures the code and the bound holds on a loaded machine (a shared
-  // CI runner). A further round is measured, after a pause, only where a round had no sample under the bound.
-  const rounds: number[][] = [];
+  // Five replays to one client each, each measured as the processor time (user plus system, process.cpuUsage) this process
+  // spent from opening the socket to receiving the replay: the server's work and the test's client's, both in this
+  // process (decision Q1 of issue #258), never the computer's clock, so another process's load does not count. A
+  // regression slows every sample, a burst of this process's own garbage collection only some, so the best is asserted.
+  const samples: number[] = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -109,35 +101,30 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
         yield* Effect.addFinalizer(() => web.closeAll);
         const address = (yield* HttpServer.HttpServer).address;
         const port = address._tag === "UnixPathAddress" ? 0 : address.port;
-        const replayOnce = () =>
+        const replayCpuMs = () =>
           Effect.promise(
             () =>
               new Promise<number>((resolve, reject) => {
-                const began = performance.now();
+                const began = process.cpuUsage();
                 const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
                 ws.onmessage = (e) => {
                   const m = JSON.parse(String(e.data)) as ServerMessage;
                   if (m.type !== "replay") return;
                   ws.close();
-                  resolve(performance.now() - began);
+                  const { user, system } = process.cpuUsage(began);
+                  resolve((user + system) / 1000);
                 };
                 ws.onerror = () => reject(new Error("the WebSocket failed"));
               }),
           );
-        for (let round = 0; round <= REPLAY_EXTRA_ROUNDS; round++) {
-          if (round > 0) yield* Effect.promise(() => sleep(REPLAY_PAUSE_MS));
-          const samples: number[] = [];
-          for (let sample = 0; sample < 5; sample++) samples.push(yield* replayOnce());
-          rounds.push(samples);
-          if (Math.min(...samples) < REPLAY_LIMIT_MS) break;
-        }
+        for (let sample = 0; sample < 5; sample++) samples.push(yield* replayCpuMs());
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
-  const replayMs = Math.min(...rounds.flat());
-  const roundsShown = rounds.map((r) => r.map(Math.round));
+  const replayMs = Math.min(...samples);
+  const samplesShown = samples.map(Math.round);
 
-  const figures = { events: count, replayBytes: size, replayMs: Math.round(replayMs), replayRounds: roundsShown, retainedBytes: retained, publishMs: Math.round(publishMs) };
+  const figures = { events: count, replayBytes: size, replayCpuMs: Math.round(replayMs), replayCpuSamples: samplesShown, retainedBytes: retained };
   t.diagnostic(`replay capacity: ${JSON.stringify(figures)}`);
   console.log(`replay capacity: ${JSON.stringify(figures)}`);
   assert.ok(count >= EVENTS, `only ${count} events`);
@@ -145,7 +132,10 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
   // about 230 ms to publish them all, copying included: well within the criterion, so chunked storage was not built
   // (E6). The criterion stays as the regression bound, on the best of five replays (27 Sep 2026: tolerant of load).
   // Issue #18: suite run 1, 185 ms best at a publish of 2 s; suite run 2, 2,003 ms best at a publish of 11 s, the same
-  // 3.7 MB payload, so the machine and not the code was slower; the best is now taken over further rounds after a pause.
-  assert.ok(replayMs < REPLAY_LIMIT_MS, `the best replay of ${rounds.length} round(s) took ${replayMs} ms (rounds: ${roundsShown.map((r) => `[${r.join(", ")}]`).join(", ")})`);
+  // 3.7 MB payload, so the machine and not the code was slower. Issue #258 (decision Q1): processor time in place of the
+  // computer's clock. Measured 21 Dec 2026 at load 9 to 10 over five runs of this file: the best of five 311, 439, 400,
+  // 391 and 398 ms (single samples 311 to 953 ms), under half the 1 s limit, so the limit stays; the best's spread across
+  // runs, 128 ms, is under half the limit, so issue #18's further rounds after a pause are removed.
+  assert.ok(replayMs < REPLAY_LIMIT_MS, `the best replay took ${replayMs} ms of processor time (samples: ${samplesShown.join(", ")})`);
   assert.ok(retained < RETAINED_LIMIT_BYTES, `${retained} bytes retained`);
 });
