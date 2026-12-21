@@ -26,7 +26,7 @@ import { Decider, type DeciderShape, EXECUTION_PURPOSE, Planner, type PlannerSha
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 /** How often a wait for background commands looks at the call's state (issue #154). */
-const BACKGROUND_POLL_MS = 50;
+export const BACKGROUND_POLL_MS = 50;
 
 /**
  * What a callback of the SDK can fail with: the user stopping, a record that could not be written, malformed callback
@@ -355,8 +355,11 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
       yield* ui.notify({ _tag: "AgentCallStarted", agent, purpose, callId });
       const controller = new AbortController();
       const callbackFailure = yield* Deferred.make<never, CallbackError>();
+      // Issue #258: every callback, the hooks included, runs with the call's own context, so the call's Clock governs the
+      // background wait as it governs the call.
+      const context = yield* Effect.context<never>();
       const inCallback: InCallback = (effect, fallback) =>
-        Effect.runPromise(
+        Effect.runPromiseWith(context)(
           effect.pipe(
             Effect.catch((e: CallbackError) =>
               Deferred.fail(callbackFailure, e).pipe(

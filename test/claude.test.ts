@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import type { CanUseTool, HookCallback, HookInput, HookJSONOutput, Options, PermissionResult, PreToolUseHookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Clock, Effect, Exit, Fiber, Layer } from "effect";
-import { callFailure, claudeEnv, makeClaudePlanner, makeClaudePlannerWith, toSdkAnswers } from "../src/claude.ts";
+import { BACKGROUND_POLL_MS, callFailure, claudeEnv, makeClaudePlanner, makeClaudePlannerWith, toSdkAnswers } from "../src/claude.ts";
 import { FileSystemError, type RunError } from "../src/errors.ts";
 import type { NamedEnd } from "../src/claudeEvents.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
@@ -25,9 +25,11 @@ import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { bashResult, bashUse, changed, monitorResult, monitorUse, noTasksChanged, notification, started, watchChanged, watchNotification, watchStarted, watchSummary, watchUpdated } from "./backgroundMessages.ts";
 import { assistantText, assistantTool, failure, FakeSdk, init, limitError, limitResult, messages, rateLimit, reportStep, success, type Script } from "./fakeSdk.ts";
-import { noDecider, noReporter, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, questionOf, para, plain, term , TEST_ROOT } from "./helpers.ts";
+import { heldClock, noDecider, noReporter, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, questionOf, para, plain, term , TEST_ROOT } from "./helpers.ts";
 import { planningCall } from "../src/review.ts";
 import { after, afterReply } from "../src/sessionReplay.ts";
+import { waitUntil } from "./eventWait.ts";
+import { within } from "./suitePartsHarness.ts";
 import { ASK } from "../src/retry.ts";
 import { USAGE_LIMIT_MARGIN_SECONDS } from "../src/retry.ts";
 import { timeOfDayIn, USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
@@ -1325,16 +1327,67 @@ const callReportHook = (options: Options): Promise<HookJSONOutput> =>
   reportHookOf(options)({ hook_event_name: "PreToolUse", tool_name: "StructuredOutput", tool_input: {} } as PreToolUseHookInput, undefined, { signal: new AbortController().signal });
 const reasonOf = (output: HookJSONOutput): string => (output as { reason?: string; hookSpecificOutput?: { permissionDecisionReason?: string } }).reason ?? (output as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason ?? "";
 const blockOf = (output: HookJSONOutput): string | undefined => (output as { decision?: string }).decision;
-/** "pending" while the promise has not settled after a short real wait. */
-const stillPending = async (promise: Promise<unknown>): Promise<boolean> => (await Promise.race([promise.then(() => "settled"), sleep(150).then(() => "pending")])) === "pending";
+/** Issue #258: a background test's held clock, and its call run with that clock as its Clock. */
+const onHeld = () => {
+  const held = heldClock(0);
+  return { held, exec: <A, E>(effect: Effect.Effect<A, E, Decider>): Promise<A> => run(effect.pipe(Effect.provideService(Clock.Clock, held.clock))) };
+};
+/**
+ * Issue #258: advances the held clock one poll at a time until the hook settles. A task's end is seen by the hook's wait
+ * at its next poll, and a bound is reached by advancing to it, never by the machine's speed.
+ */
+const throughPolls = async <A>(held: ReturnType<typeof heldClock>, promise: Promise<A>): Promise<A> => {
+  let settled = false;
+  void promise.then(() => (settled = true), () => (settled = true));
+  for (;;) {
+    await waitUntil(() => settled || held.pending().includes(BACKGROUND_POLL_MS), "poll or end of the hook's wait");
+    if (settled) return promise;
+    held.advance(BACKGROUND_POLL_MS);
+  }
+};
 const SUITE = "sbt testFull > /tmp/full.log";
 const finishedReport = { status: "finished", summary: "done", question: "", remaining_work: "", missing: "", checks: [], test_first: [] };
 const endOf = (id: string, file: string) => ({ taskId: id, status: "completed" as const, outputFile: file, summary: `summary of ${id}` });
 /** An end named as the fake messages announce its task (`started` describes task id as `task <id>`; issue #161). */
 const namedEndOf = (id: string, file: string): NamedEnd => ({ end: endOf(id, file), name: `task ${id}` });
 
+/** Issue #258: whether a promise settled within a fixed number of macrotask turns, the held clock unadvanced. */
+const settledWithin = async (promise: Promise<unknown>, turns = 20): Promise<boolean> => {
+  let settled = false;
+  void promise.then(() => (settled = true), () => (settled = true));
+  for (let i = 0; i < turns && !settled; i++) await new Promise((resolve) => setImmediate(resolve));
+  return settled;
+};
+
+test("issue #258: the Stop hook's wait polls on the call's own clock", async () => {
+  const held = heldClock(0);
+  let open = (): void => undefined;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  let hook: Promise<HookJSONOutput> | undefined;
+  const script: Script = (call) => (async function* () {
+    yield init();
+    yield started("t1");
+    hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
+    await gate;
+    yield notification("t1", "completed", "/tmp/t1.out");
+    held.advance(BACKGROUND_POLL_MS);
+    await hook;
+    yield success(finishedReport);
+  })();
+  const fake = await planner([script], [], {}, {}, 2_000);
+  const outcome = run(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Clock.Clock, held.clock)));
+  try {
+    await waitUntil(() => held.pending().includes(BACKGROUND_POLL_MS), "poll of the hook's wait on the held clock", 2000);
+    assert.equal(await settledWithin(hook!), false, "the hook's wait ended while its task ran");
+  } finally {
+    open();
+  }
+  assert.equal((await outcome).status, "finished");
+});
+
 test("issue #154 regression: a turn ended while a background command runs waits for it, continues the same query, and finishes with nothing asked", async () => {
   const seen: { pendingAfterLevel?: boolean; stop?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield assistantTool("Bash", { command: SUITE, run_in_background: true });
@@ -1344,13 +1397,13 @@ test("issue #154 regression: a turn ended while a background command runs waits 
     const hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
     // The SDK's usual order: the level signal without the task before its notification.
     yield changed([]);
-    seen.pendingAfterLevel = await stillPending(hook);
+    seen.pendingAfterLevel = !(await settledWithin(hook));
     yield notification("t1", "completed", "/tmp/t1.out");
-    seen.stop = await hook;
+    seen.stop = await throughPolls(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(seen.pendingAfterLevel, true, "the level signal without the task ended the wait");
   assert.ok(seen.stop !== undefined);
   assert.equal(blockOf(seen.stop), "block");
@@ -1400,23 +1453,24 @@ test("issue #154: the notification before the level signal ends the wait too", a
 
 test("issue #154: two tasks: no report is accepted while either runs, and each denial carries only the new ends", async () => {
   const results: { whileA?: boolean; a?: HookJSONOutput; whileB?: boolean; b?: HookJSONOutput; idle?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("A");
     const first = callReportHook(call.options);
-    results.whileA = await stillPending(first);
+    results.whileA = !(await settledWithin(first));
     yield notification("A", "completed", "/tmp/a.out");
-    results.a = await first;
+    results.a = await throughPolls(held, first);
     yield started("B");
     const second = callReportHook(call.options);
-    results.whileB = await stillPending(second);
+    results.whileB = !(await settledWithin(second));
     yield notification("B", "completed", "/tmp/b.out");
-    results.b = await second;
+    results.b = await throughPolls(held, second);
     results.idle = await callReportHook(call.options);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(results.whileA, true);
   assert.equal(results.whileB, true);
   assert.equal(decision(results.a ?? {}), "deny");
@@ -1429,18 +1483,19 @@ test("issue #154: two tasks: no report is accepted while either runs, and each d
 
 test("issue #154: past the bound of one wait the command still runs: the Stop hook blocks with stillRunningText, a report is denied, and the next wait ends with the command", async () => {
   const results: { stop1?: HookJSONOutput; report?: HookJSONOutput; stop2?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
-    results.stop1 = await callStopHook(call.options, [shellTask("t1", SUITE)]);
-    results.report = await callReportHook(call.options);
+    results.stop1 = await throughPolls(held, callStopHook(call.options, [shellTask("t1", SUITE)]));
+    results.report = await throughPolls(held, callReportHook(call.options));
     const again = callStopHook(call.options, [shellTask("t1", SUITE)]);
     yield notification("t1", "completed", "/tmp/t1.out");
-    results.stop2 = await again;
+    results.stop2 = await throughPolls(held, again);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 200);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(blockOf(results.stop1 ?? {}), "block");
   assert.equal(reasonOf(results.stop1 ?? {}), prompts.stillRunningText(["task t1"]));
   assert.equal(decision(results.report ?? {}), "deny");
@@ -1494,6 +1549,7 @@ test("issue #154: after a recorded stop neither hook waits, and the outcome is n
 
 test("issue #154: an interruption while a hook waits ends the call, and the hook answers nothing", async () => {
   let hook: Promise<HookJSONOutput> | null = null;
+  const { held, exec } = onHeld();
   let reached: () => void = () => {};
   const waiting = new Promise<void>((resolve) => (reached = resolve));
   const script: Script = (call) => (async function* () {
@@ -1504,11 +1560,11 @@ test("issue #154: an interruption while a hook waits ends the call, and the hook
     await aborted(call.options);
   })();
   const fake = await planner([script], [], {}, {}, 60_000);
-  const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
-  await Promise.race([waiting, sleep(10_000).then(() => assert.fail("the Stop hook was not reached within 10 s"))]);
+  const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider), Effect.provideService(Clock.Clock, held.clock)));
+  await within("the Stop hook reached", waiting);
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.ok(hook !== null);
-  assert.deepEqual(await Promise.race([hook, sleep(2_000).then(() => "still waiting")]), {});
+  assert.deepEqual(await within("the hook's end after its call", hook), {});
 });
 
 test("issue #154: a transport retry starts its wait state afresh", async () => {
@@ -1532,12 +1588,14 @@ test("issue #154: a transport retry starts its wait state afresh", async () => {
 // Issue #154, W1-R1-1: a hook's wait ends with its call, however the call ends, and says nothing after it.
 const BOUND = 600;
 /** What the page and conversation.md hold when executing returned, and whether anything was added past the bound. */
-const quietAfter = async (fake: Awaited<ReturnType<typeof planner>>, hook: Promise<HookJSONOutput> | null): Promise<void> => {
+const quietAfter = async (fake: Awaited<ReturnType<typeof planner>>, hook: Promise<HookJSONOutput> | null, held: ReturnType<typeof heldClock>): Promise<void> => {
   const saidAtReturn = fake.ui.said.length;
   const conversationAtReturn = conversationOf(fake.dir);
   assert.ok(hook !== null, "the hook was not called");
-  assert.deepEqual(await Promise.race([hook, sleep(BOUND / 4).then(() => "still waiting")]), {}, "the hook went on waiting after its call ended");
-  await sleep(BOUND * 2);
+  // The call's abort ends the hook at once; then nothing past the bound may say or write anything.
+  assert.deepEqual(await within("the hook's end after its call", hook), {}, "the hook went on waiting after its call ended");
+  held.advance(BOUND * 2);
+  await settledWithin(new Promise<never>(() => undefined));
   assert.deepEqual(fake.ui.said.slice(saidAtReturn), [], "a line was said after the call ended");
   assert.equal(conversationOf(fake.dir), conversationAtReturn, "conversation.md was written after the call ended");
 };
@@ -1561,34 +1619,45 @@ for (const [name, callHook] of [
 ] as const) {
   test(`issue #154 (W1-R1-1): the ${name}'s wait ends when its call ends normally, and nothing is said after it`, async () => {
     const { script, hook } = endsWithTaskPending(callHook);
+    const { held, exec } = onHeld();
     const fake = await planner([script], [], {}, {}, BOUND);
-    const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+    const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
     assert.ok(outcome.status === "aborted");
     assert.equal(outcome.question, prompts.backgroundKilledText(["task t1"]));
-    await quietAfter(fake, hook());
+    await quietAfter(fake, hook(), held);
   });
 }
 
 test("issue #154 (W1-R1-1): a transport failure ends the first attempt's wait, and the retry starts afresh", async () => {
   let hook: Promise<HookJSONOutput> | null = null;
   let hookAtSecond: boolean | undefined;
+  const { held, exec } = onHeld();
+  let open = (): void => undefined;
+  const gate = new Promise<void>((resolve) => (open = resolve));
   const first: Script = (call) => (async function* () {
     yield init("session-exec");
     yield started("t1");
     hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
-    await sleep(50);
+    await gate;
     throw econnreset();
   })();
   const second: Script = () => (async function* () {
     yield init("session-exec");
-    hookAtSecond = hook !== null && !(await stillPending(hook));
+    hookAtSecond = hook !== null && (await settledWithin(hook));
     yield success(finishedReport);
   })();
   const fake = await planner([first, second], [], quickRetry, {}, BOUND);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const executing = exec(fake.planner.executing("implement the plan", noReporter));
+  // The first attempt's hook polls on the held clock while its attempt is active; then the gate fails the attempt.
+  await held.sleepRegistered(BACKGROUND_POLL_MS);
+  assert.equal(await settledWithin(hook!), false, "the hook ended while its attempt was active");
+  open();
+  await held.sleepRegistered(10);
+  held.advance(10);
+  const outcome = await executing;
   assert.equal(outcome.status, "finished");
   assert.equal(hookAtSecond, true, "the first attempt's hook was still waiting when the retry began");
-  await quietAfter(fake, hook);
+  await quietAfter(fake, hook, held);
   assert.ok(!fake.ui.said.includes(prompts.backgroundStillRunningLine(["task t1"])), fake.ui.said.join("\n"));
 });
 
@@ -1609,15 +1678,16 @@ test("issue #154: BACKGROUND_SUITE_SENTENCE describes the wait the hooks impleme
   assert.ok(executePrompt.includes(sentence));
   // The adapter's side: the call made with that prompt answers a turn ended while the command runs with the same phrase.
   let stop: HookJSONOutput | undefined;
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
-    stop = await callStopHook(call.options, [shellTask("t1", SUITE)]);
+    stop = await throughPolls(held, callStopHook(call.options, [shellTask("t1", SUITE)]));
     yield notification("t1", "completed", "/tmp/t1.out");
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 100);
-  assert.equal((await run(fake.planner.executing(executePrompt, noReporter))).status, "finished");
+  assert.equal((await exec(fake.planner.executing(executePrompt, noReporter))).status, "finished");
   assert.equal(fake.sdk.calls[0].prompt, executePrompt);
   assert.ok(reasonOf(stop ?? {}).includes(prompts.KEEPS_SESSION_OPEN));
 });
@@ -1654,6 +1724,7 @@ test("issue #161: no hook of an execution call denies the Monitor tool", async (
 
 test("issue #161 regression (GitLab issue #75 of iou-notes, Monitor alone): a turn ended while a watch runs waits for it, and the report after its end finishes the call", async () => {
   const seen: { pending?: boolean; stop?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
@@ -1661,13 +1732,13 @@ test("issue #161 regression (GitLab issue #75 of iou-notes, Monitor alone): a tu
     const hook = callStopHook(call.options, [watchTask]);
     yield noTasksChanged();
     yield watchUpdated(WATCH);
-    seen.pending = await stillPending(hook);
+    seen.pending = !(await settledWithin(hook));
     yield watchEnds();
-    seen.stop = await hook;
+    seen.stop = await throughPolls(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(seen.pending, true, "the Stop hook did not wait for the watch");
   assert.equal(blockOf(seen.stop ?? {}), "block");
   assert.equal(reasonOf(seen.stop ?? {}), prompts.backgroundEndedText([watchEnd]));
@@ -1682,17 +1753,18 @@ test("issue #161 regression (GitLab issue #75 of iou-notes, Monitor alone): a tu
 
 test("issue #161: a report returned while a watch runs is denied, and the denial carries the watch's end", async () => {
   const results: { pending?: boolean; report?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
     const hook = callReportHook(call.options);
-    results.pending = await stillPending(hook);
+    results.pending = !(await settledWithin(hook));
     yield watchEnds();
-    results.report = await hook;
+    results.report = await throughPolls(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(results.pending, true);
   assert.equal(decision(results.report ?? {}), "deny");
   assert.equal(reasonOf(results.report ?? {}), `${prompts.REPORT_WHILE_RUNNING_DENIED} ${prompts.backgroundEndedText([watchEnd])}`);
@@ -1701,17 +1773,18 @@ test("issue #161: a report returned while a watch runs is denied, and the denial
 
 test("issue #161: past the bound of one wait the watch still runs: the Stop hook names it as running, and the next end of the turn waits again", async () => {
   const results: { stop1?: HookJSONOutput; stop2?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
-    results.stop1 = await callStopHook(call.options, [watchTask]);
+    results.stop1 = await throughPolls(held, callStopHook(call.options, [watchTask]));
     const again = callStopHook(call.options, [watchTask]);
     yield watchEnds();
-    results.stop2 = await again;
+    results.stop2 = await throughPolls(held, again);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 200);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(blockOf(results.stop1 ?? {}), "block");
   assert.equal(reasonOf(results.stop1 ?? {}), prompts.stillRunningText([WATCH_NAME]));
   assert.equal(reasonOf(results.stop2 ?? {}), prompts.backgroundEndedText([watchEnd]));
@@ -1733,6 +1806,7 @@ test("issue #161: a call the SDK ends while a watch is pending is aborted, namin
 
 test("issue #161: a background command and a watch together (the GitLab issue #75 transcript): both are named, and the wait ends only when both have ended", async () => {
   const seen: { afterCommand?: boolean; stop?: HookJSONOutput } = {};
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield assistantTool("Bash", { command: SUITE, run_in_background: true });
@@ -1741,13 +1815,13 @@ test("issue #161: a background command and a watch together (the GitLab issue #7
     yield* watchBegins();
     const hook = callStopHook(call.options, [shellTask("t1", SUITE), watchTask]);
     yield notification("t1", "completed", "/tmp/t1.out");
-    seen.afterCommand = await stillPending(hook);
+    seen.afterCommand = !(await settledWithin(hook));
     yield watchEnds();
-    seen.stop = await hook;
+    seen.stop = await throughPolls(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(seen.afterCommand, true, "the wait ended with the watch still running");
   assert.equal(reasonOf(seen.stop ?? {}), prompts.backgroundEndedText([namedEndOf("t1", "/tmp/t1.out"), watchEnd]));
   assert.ok(fake.ui.said.includes(prompts.backgroundWaitLine(["task t1", WATCH_NAME])), fake.ui.said.join("\n"));

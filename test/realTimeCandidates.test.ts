@@ -17,7 +17,6 @@ const YIELD = "a yield in a loop bounded by a count of polls or a counting clock
 const REAL = "a real-process test, whose processes keep real time";
 const HELD = "the configured one-second wait, counted down on a held or instant clock (S13)";
 const TIMING = "webUi.test.ts's Ui on the held clock (S13)";
-const S14 = "moved by S14";
 
 /** Each match the scan finds, `<file>: <match>`, with the reason it may stay. */
 export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
@@ -27,13 +26,8 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/chain.scenario.test.ts: sleep(300)", PAUSE],
   ["test/chain.scenario.test.ts: sleep(50)", PAUSE],
   ["test/chain.scenario.test.ts: sleep(500)", PAUSE],
-  ["test/claude.test.ts: Promise.race(", S14],
-  ["test/claude.test.ts: sleep(10)", S14],
-  ["test/claude.test.ts: sleep(10_000)", S14],
-  ["test/claude.test.ts: sleep(150)", S14],
-  ["test/claude.test.ts: sleep(2_000)", S14],
-  ["test/claude.test.ts: sleep(50)", S14],
-  ["test/claude.test.ts: sleep(BOUND * 2)", S14],
+  ["test/claude.test.ts: sleep(10)", PAUSE],
+  ["test/claude.test.ts: sleep(50)", FAKE],
   ["test/codex.test.ts: sleep(10)", PAUSE],
   ["test/codexExec.test.ts: sleep(20)", REAL],
   ["test/codexExec.test.ts: sleep(settle)", REAL],
