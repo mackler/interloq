@@ -1,6 +1,7 @@
-// A test file's source as tokens (issue #258): read through TypeScript's parser, so comments are no tokens and a
-// string, template or regular-expression literal is one token whose text is never searched. test/ci.test.ts finds the
-// per-test timeout overrides on it, and test/wallClock.test.ts the reads of the wall clock.
+// A test file's source as TypeScript reads it (issue #258). test/wallClock.test.ts finds the reads of the wall clock on
+// its tokens: comments are no tokens, and a string, template or regular-expression literal is one token whose text is
+// never searched. test/ci.test.ts finds the per-test timeout overrides on its syntax tree, its names resolved through
+// TypeScript's own checker, so scopes, type arguments and parentheses are TypeScript's.
 import * as fs from "node:fs";
 import ts from "typescript";
 
@@ -32,122 +33,137 @@ export interface TimeoutOverride {
   readonly form: string;
 }
 
-/** Whether the tokens from `i` on have the given texts, in order. */
-const textsAt = (tokens: readonly SourceToken[], i: number, ...texts: readonly string[]): boolean => texts.every((t, k) => tokens[i + k]?.text === t);
-
-const OPEN = new Set(["(", "[", "{"]);
-const CLOSE = new Set([")", "]", "}"]);
-
-/** The arguments of the call whose `(` is at `open`, each its tokens, and the index after its `)`. */
-const argumentsAt = (tokens: readonly SourceToken[], open: number): { readonly args: readonly (readonly SourceToken[])[]; readonly end: number } => {
-  const args: SourceToken[][] = [[]];
-  let depth = 0;
-  for (let i = open; i < tokens.length; i++) {
-    const t = tokens[i].text;
-    if (OPEN.has(t)) depth++;
-    if (CLOSE.has(t)) depth--;
-    if (depth === 0) return { args: args.filter((a) => a.length > 0), end: i + 1 };
-    if (i === open) continue;
-    if (depth === 1 && t === ",") args.push([]);
-    else args[args.length - 1].push(tokens[i]);
-  }
-  return { args: args.filter((a) => a.length > 0), end: tokens.length };
-};
-
-/** Each token with its bracket depth within `tokens`, an opening bracket counted at its own depth. */
-const withDepth = (tokens: readonly SourceToken[]): readonly (readonly [SourceToken, number])[] => {
-  let depth = 0;
-  return tokens.map((t) => {
-    if (OPEN.has(t.text)) depth++;
-    if (CLOSE.has(t.text)) depth--;
-    return [t, depth] as const;
-  });
-};
-
-/**
- * Whether an object literal's tokens, `{` first, name `name` as a property at its top level: after `{` or `,`, and
- * followed by `:` (a keyed property) or `,` or `}` (a shorthand one). A name after `:` is a value, never a property.
- */
-const hasProperty = (object: readonly SourceToken[], name: string): boolean =>
-  object[0]?.text === "{" &&
-  withDepth(object).some(([t, depth], i) => {
-    const before = object[i - 1]?.text;
-    const next = object[i + 1]?.text;
-    return depth === 1 && t.kind === ts.SyntaxKind.Identifier && t.text === name && (before === "{" || before === ",") && (next === ":" || next === "," || next === "}");
-  });
-
-/** Whether an argument is an object literal with the property, or names one the file declares. */
-const objectWith = (arg: readonly SourceToken[], declared: ReadonlyMap<string, readonly SourceToken[]>, name: string): boolean =>
-  hasProperty(arg, name) || (arg.length === 1 && arg[0].kind === ts.SyntaxKind.Identifier && hasProperty(declared.get(arg[0].text) ?? [], name));
-
-const DECLARATIONS = new Set(["const", "let", "var"]);
-
-/** The object literals a file declares by name: `name = {…}`, and `const name: <type> = {…}` with its type skipped. */
-const declaredObjects = (tokens: readonly SourceToken[]): ReadonlyMap<string, readonly SourceToken[]> => {
-  const declared = new Map<string, readonly SourceToken[]>();
-  const record = (name: string, at: number): void => {
-    if (tokens[at]?.text === "{") declared.set(name, tokens.slice(at, argumentsAt(tokens, at).end));
+/** A program over in-memory files alone: no library, no import followed, every file a module of its own. */
+const programOf = (files: ReadonlyMap<string, string>): ts.Program => {
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    types: [],
+    target: ts.ScriptTarget.Latest,
+    moduleDetection: ts.ModuleDetectionKind.Force,
   };
-  tokens.forEach((t, i) => {
-    if (t.kind !== ts.SyntaxKind.Identifier) return;
-    if (tokens[i + 1]?.text === "=") return record(t.text, i + 2);
-    if (tokens[i + 1]?.text !== ":" || !DECLARATIONS.has(tokens[i - 1]?.text ?? "")) return;
-    let depth = 0;
-    for (let j = i + 2; j < tokens.length; j++) {
-      const u = tokens[j].text;
-      if (OPEN.has(u)) depth++;
-      if (CLOSE.has(u)) depth--;
-      if (depth < 0 || (depth === 0 && u === ";")) return;
-      if (depth === 0 && u === "=") return record(t.text, j + 1);
-    }
-  });
-  return declared;
+  const host: ts.CompilerHost = {
+    getSourceFile: (name, version) => {
+      const text = files.get(name);
+      return text === undefined ? undefined : ts.createSourceFile(name, text, version, true, ts.ScriptKind.TS);
+    },
+    getDefaultLibFileName: () => "lib.d.ts",
+    writeFile: () => {},
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (name) => name,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: (name) => files.has(name),
+    readFile: (name) => files.get(name),
+  };
+  return ts.createProgram({ rootNames: [...files.keys()], options, host });
 };
 
-const isFunction = (arg: readonly SourceToken[]): boolean =>
-  arg[0]?.text === "function" || arg[0]?.text === "async" || withDepth(arg).some(([t, depth]) => depth === 0 && t.text === "=>");
+/** An expression with its parentheses and type assertions removed, at any depth. */
+const stripped = (expr: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isTypeAssertionExpression(expr)
+    ? stripped(expr.expression)
+    : expr;
+
+/** What an identifier names in its scope: a variable's initializer, stripped, or a function declaration; else nothing. */
+const resolved = (id: ts.Identifier, checker: ts.TypeChecker): ts.Expression | ts.FunctionDeclaration | undefined => {
+  const symbol = checker.getSymbolAtLocation(id);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (declaration === undefined) return undefined;
+  if (ts.isVariableDeclaration(declaration)) return declaration.initializer === undefined ? undefined : stripped(declaration.initializer);
+  if (ts.isFunctionDeclaration(declaration)) return declaration;
+  return undefined;
+};
+
+/** A property's name as text, where it is an identifier, a string literal or a computed string literal. */
+const propertyName = (name: ts.PropertyName): string | undefined => {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) return name.expression.text;
+  return undefined;
+};
+
+/** Whether an expression is an object literal with the property at its top level, or names one in its scope. */
+const objectWith = (expr: ts.Expression, name: string, checker: ts.TypeChecker): boolean => {
+  const e = stripped(expr);
+  if (ts.isIdentifier(e)) {
+    const value = resolved(e, checker);
+    return value !== undefined && !ts.isFunctionDeclaration(value) && ts.isObjectLiteralExpression(value) && objectWith(value, name, checker);
+  }
+  if (!ts.isObjectLiteralExpression(e)) return false;
+  return e.properties.some((p) =>
+    ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyName(p.name) === name) ||
+    (ts.isSpreadAssignment(p) && objectWith(p.expression, name, checker)));
+};
+
+/** Whether an expression is a function, or names one in its scope. */
+const isFunctionArg = (expr: ts.Expression, checker: ts.TypeChecker): boolean => {
+  const e = stripped(expr);
+  if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return true;
+  if (!ts.isIdentifier(e)) return false;
+  const value = resolved(e, checker);
+  return value !== undefined && (ts.isFunctionDeclaration(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+};
 
 const TEST_CALLS = new Set(["test", "it", "describe"]);
 const MODIFIERS = new Set(["only", "skip", "todo"]);
 
-/**
- * The per-test timeouts a test file sets: (a) a test, it or describe call whose options argument is an object literal
- * with a timeout property; (b) one whose options argument names an object literal with a timeout property the file
- * declares; (c) a Vitest it or test call whose last argument, after its function, is a number or a name; (d)
- * test.setTimeout(, t.timeout, and vi.setConfig( with testTimeout. Nothing else is one: Effect.timeout, a child
- * process's timeout and fixture data are not.
- */
-export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] => {
-  const tokens = testSourceTokens(text);
-  const declared = declaredObjects(tokens);
+/** The registration a callee names: test, it or describe, through any chain of only, skip and todo; else none. */
+const registrationOf = (callee: ts.Expression): string | undefined => {
+  if (ts.isIdentifier(callee)) return TEST_CALLS.has(callee.text) ? callee.text : undefined;
+  if (ts.isPropertyAccessExpression(callee) && MODIFIERS.has(callee.name.text)) return registrationOf(callee.expression);
+  return undefined;
+};
+
+/** Whether an expression is `object.member`, `object` an unqualified identifier. */
+const isMember = (expr: ts.Expression, object: string, member: string): boolean =>
+  ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression) && expr.expression.text === object && expr.name.text === member;
+
+/** The per-test timeouts one source file of a program sets. */
+const overridesIn = (source: ts.SourceFile, checker: ts.TypeChecker): readonly TimeoutOverride[] => {
   const found: TimeoutOverride[] = [];
-  tokens.forEach((t, i) => {
-    const before = tokens[i - 1]?.text;
-    if (before !== "." && textsAt(tokens, i, "test", ".", "setTimeout")) {
-      found.push({ line: t.line, form: "test.setTimeout" });
+  const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && isMember(node, "t", "timeout")) found.push({ line: lineOf(node), form: "t.timeout" });
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const args = node.arguments;
+      if (isMember(callee, "test", "setTimeout")) found.push({ line: lineOf(node), form: "test.setTimeout" });
+      if (isMember(callee, "vi", "setConfig") && args[0] !== undefined && objectWith(args[0], "testTimeout", checker)) {
+        found.push({ line: lineOf(node), form: "vi.setConfig testTimeout" });
+      }
+      const registration = registrationOf(callee);
+      if (registration !== undefined) {
+        const last = args[args.length - 1];
+        if (args.some((arg) => objectWith(arg, "timeout", checker))) {
+          found.push({ line: lineOf(node), form: `${registration} options with timeout` });
+        } else if (registration !== "describe" && args.length >= 3 && (ts.isNumericLiteral(last) || ts.isIdentifier(last)) &&
+          isFunctionArg(args[args.length - 2], checker)) {
+          found.push({ line: lineOf(node), form: `${registration} positional timeout` });
+        }
+      }
     }
-    if (before !== "." && textsAt(tokens, i, "t", ".", "timeout")) found.push({ line: t.line, form: "t.timeout" });
-    if (textsAt(tokens, i, "vi", ".", "setConfig", "(")) {
-      const first = argumentsAt(tokens, i + 3).args[0];
-      if (first !== undefined && objectWith(first, declared, "testTimeout")) found.push({ line: t.line, form: "vi.setConfig testTimeout" });
-    }
-    if (t.kind !== ts.SyntaxKind.Identifier || !TEST_CALLS.has(t.text) || before === ".") return;
-    let open = i + 1;
-    while (tokens[open]?.text === "." && MODIFIERS.has(tokens[open + 1]?.text ?? "")) open += 2;
-    if (tokens[open]?.text !== "(") return;
-    const { args } = argumentsAt(tokens, open);
-    const options = args.find((arg) => objectWith(arg, declared, "timeout"));
-    if (options !== undefined) {
-      found.push({ line: t.line, form: `${t.text} options with timeout` });
-      return;
-    }
-    const last = args[args.length - 1];
-    const positional = t.text !== "describe" && args.length >= 3 && last.length === 1 &&
-      (last[0].kind === ts.SyntaxKind.NumericLiteral || last[0].kind === ts.SyntaxKind.Identifier) && isFunction(args[args.length - 2]);
-    if (positional) found.push({ line: t.line, form: `${t.text} positional timeout` });
-  });
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return found;
 };
+
+/** The per-test timeouts of each file, read in one program over all of them. */
+const overridesOfFiles = (files: ReadonlyMap<string, string>): ReadonlyMap<string, readonly TimeoutOverride[]> => {
+  const program = programOf(files);
+  const checker = program.getTypeChecker();
+  return new Map([...files.keys()].map((name) => [name, overridesIn(program.getSourceFile(name)!, checker)]));
+};
+
+/**
+ * The per-test timeouts a test file sets, read on TypeScript's syntax tree with its own scopes: (a) a test, it or
+ * describe call with an argument that is an object literal with a timeout property; (b) one whose argument names such
+ * an object in its scope; (c) an it or test call whose last argument, after a function, is a number or a name; (d) a
+ * call of test.setTimeout, t.timeout, and vi.setConfig with testTimeout. Nothing else is one: Effect.timeout, a child
+ * process's timeout and fixture data are not.
+ */
+export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] =>
+  overridesOfFiles(new Map([["/source.ts", text]])).get("/source.ts") ?? [];
 
 /** Every file under `dir` of `root`, relative to the repository's root. */
 const filesUnder = (root: URL, dir: string): string[] =>
@@ -167,9 +183,11 @@ export const auditedSourceFiles = (root: URL): readonly string[] =>
   ["test/", "web/src/"].flatMap((dir) => filesUnder(root, dir).filter((f) => f.endsWith(".ts")));
 
 /** Every per-test timeout set under `root`'s test/ and web/src/, each as `<file>:<line> <form>`; every file is parsed. */
-export const timeoutOverridesUnder = (root: URL): readonly string[] =>
-  auditedSourceFiles(root).flatMap((file) =>
-    findTimeoutOverrides(fs.readFileSync(new URL(file, root), "utf8")).map((o) => `${file}:${o.line} ${o.form}`));
+export const timeoutOverridesUnder = (root: URL): readonly string[] => {
+  const files = auditedSourceFiles(root);
+  const found = overridesOfFiles(new Map(files.map((file) => [`/${file}`, fs.readFileSync(new URL(file, root), "utf8")])));
+  return files.flatMap((file) => (found.get(`/${file}`) ?? []).map((o) => `${file}:${o.line} ${o.form}`));
+};
 
 export interface WallClockRead {
   readonly line: number;
@@ -177,11 +195,21 @@ export interface WallClockRead {
 }
 
 /** Every executable read of the computer's clock in a source text. */
+/** Whether the tokens from `i` on have the given texts, in order. */
+const textsAt = (tokens: readonly SourceToken[], i: number, ...texts: readonly string[]): boolean => texts.every((t, k) => tokens[i + k]?.text === t);
+
+/** The global objects through which a wall-clock read may be qualified (W2-R1-5-1). */
+const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["globalThis", "window", "self", "global"]);
+
 export const findWallClockReads = (text: string): readonly WallClockRead[] => {
   const tokens = testSourceTokens(text);
   const at = (i: number, ...texts: readonly string[]): boolean => textsAt(tokens, i, ...texts);
+  // A read qualified by `.` is a member of another object unless that object is a global one, itself unqualified.
+  const qualifiedByOther = (i: number): boolean =>
+    tokens[i - 1]?.text === "." &&
+    !(GLOBAL_OBJECTS.has(tokens[i - 2]?.text ?? "") && tokens[i - 3]?.text !== ".");
   return tokens.flatMap((t, i): WallClockRead[] => {
-    if (tokens[i - 1]?.text === ".") return [];
+    if (qualifiedByOther(i)) return [];
     if (at(i, "Date", ".", "now", "(")) return [{ line: t.line, read: "Date.now()" }];
     if (at(i, "performance", ".", "now", "(")) return [{ line: t.line, read: "performance.now()" }];
     if (at(i, "process", ".", "hrtime")) return [{ line: t.line, read: "process.hrtime" }];

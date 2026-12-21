@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 import { Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Ref, Result, Scope } from "effect";
 import { claudePlannerLayer } from "../src/claude.ts";
 import { codexReviewerLayer } from "../src/codex.ts";
@@ -22,7 +23,7 @@ import { type Broadcast, type EventBroadcast, type HaltBounds, type Listener, ty
 import { subscribeBounded } from "../src/webServer.ts";
 import { FakeSdk, init, messages, success, turn } from "./fakeSdk.ts";
 import { commentText, runCommentKey } from "../src/itemComments.ts";
-import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, heldClock, throughBounds } from "./helpers.ts";
+import { askedInPlanReview, issue, respond, startOf, withoutReturnLine, heldHalt, heldClock, throughBounds, haltedUnadvanced } from "./helpers.ts";
 import { finished, scriptedPlan, scriptedTask, scriptedStart, type TestOptions, tempDir, tempRepo, testWiring, questionOf, currentOf, plain, ack, summaryReply, questionEntry, runDirOf, runDirsOf, fakeTrackerOf, MANAGER_ITEMS, steppingClock, trackerAccessOf } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
@@ -69,7 +70,7 @@ const harness = async (
   await run(manager.subscribe((b: Broadcast) => Effect.sync(() => void (b._tag === "event" ? received.push(b) : b._tag === "ui" ? uiReceived.push(b) : undefined))).pipe(Scope.provide(scope)));
   return { manager, received, uiReceived, scope, repo, scripts, tracker, used: new Set() };
 };
-const until = async (what: string, condition: () => boolean, ms = 30_000): Promise<void> => {
+const until = async (what: string, condition: () => boolean, ms = EVENT_WAIT_MS): Promise<void> => {
   for (let waited = 0; waited < ms; waited += 5) {
     if (condition()) return;
     await sleep(5);
@@ -679,7 +680,7 @@ test("haltAll halts the run of each mode with code 1 and its record, and returns
   // Issue #191: a second refinement in progress is halted too.
   const another = await started(h, "refinement");
   await pendingAsk(h, another);
-  const report = await run(h.manager.haltAll("write EPIPE"));
+  const report = await haltedUnadvanced(h.manager.haltAll("write EPIPE"));
   assert.deepEqual([...report.halted].sort(), [implementation, refinement, another].sort());
   assert.deepEqual(report.unconfirmed, []);
   for (const id of [implementation, refinement, another]) assert.equal(endCode(h, id), 1);
@@ -691,7 +692,7 @@ test("haltAll halts the run of each mode with code 1 and its record, and returns
 test("haltAll with no run in progress returns at once with empty lists, and every later start is refused", async () => {
   const repo = tempRepo();
   const h = await harness(repo, [converging], undefined, [], undefined, SHORT);
-  assert.deepEqual(await run(h.manager.haltAll("write EPIPE")), { halted: [], unconfirmed: [] });
+  assert.deepEqual(await haltedUnadvanced(h.manager.haltAll("write EPIPE")), { halted: [], unconfirmed: [] });
   for (const mode of ["implementation", "refinement"] as const) {
     assert.deepEqual(await run(h.manager.start(startOf(mode, nextItem(h, mode)))), { refused: serverEndingText, mode });
   }
@@ -708,7 +709,7 @@ test("a start whose tracker read is pending when haltAll is called is refused at
   const h = await harness(repo, [converging], undefined, [], slow, SHORT);
   const pending = Effect.runPromise(h.manager.start(startOf("implementation", nextItem(h, "implementation"))));
   await reading;
-  assert.deepEqual(await run(h.manager.haltAll("write EPIPE")), { halted: [], unconfirmed: [] });
+  assert.deepEqual(await haltedUnadvanced(h.manager.haltAll("write EPIPE")), { halted: [], unconfirmed: [] });
   await run(Deferred.succeed(gate, undefined));
   assert.deepEqual(await pending, { refused: serverEndingText, mode: "implementation" });
   assert.deepEqual(await run(h.manager.current), NONE);
@@ -1028,7 +1029,9 @@ test("issue #44: a run haltAll publishes past its bounds is halted with the serv
   const h = await harness(repo, [{ steps: [{ output: noQuestions, plan: "v1" }] }], reviewing(repo, () => reach(), Effect.uninterruptible(Effect.never)), [], undefined, SHORT);
   const id = await started(h);
   await reached;
-  await run(h.manager.haltAll("write EPIPE"));
+  // Issue #258 (W2-R3-2-1): the bounds are held on a test clock, which haltAll waits through both of.
+  const { advanced } = await throughBounds(heldHalt(h.manager.haltAll("write EPIPE")), [SHORT.graceMs, SHORT.interruptMs]);
+  assert.deepEqual(advanced, [SHORT.graceMs, SHORT.interruptMs], "haltAll completed before both bounds passed");
   const live = endedOf(h, id);
   assert.equal(live?.code, 1);
   assert.equal(live?.ending._tag, "Halted");

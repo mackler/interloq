@@ -32,7 +32,7 @@ import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOp
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
-import { CALL_HOLD_MS, PLANNING_HOLD_MS } from "./timing.ts";
+import { CALL_HOLD_MS, PLANNING_HOLD_MS, RUNNER_CHECK_MS } from "./timing.ts";
 /** The step part's refusal's stated reset, ten minutes ahead: data of the scenario, not a wait of the test. */
 const TEN_MINUTES_MS = 600_000;
 
@@ -690,7 +690,7 @@ if (Number.isSafeInteger(runnerPid) && runnerPid > 0) {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ESRCH") process.exit(0);
     }
-  }, 1_000).unref();
+  }, RUNNER_CHECK_MS).unref();
 }
 
 NodeRuntime.runMain(main);

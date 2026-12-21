@@ -1327,24 +1327,81 @@ const callReportHook = (options: Options): Promise<HookJSONOutput> =>
   reportHookOf(options)({ hook_event_name: "PreToolUse", tool_name: "StructuredOutput", tool_input: {} } as PreToolUseHookInput, undefined, { signal: new AbortController().signal });
 const reasonOf = (output: HookJSONOutput): string => (output as { reason?: string; hookSpecificOutput?: { permissionDecisionReason?: string } }).reason ?? (output as { hookSpecificOutput?: { permissionDecisionReason?: string } }).hookSpecificOutput?.permissionDecisionReason ?? "";
 const blockOf = (output: HookJSONOutput): string | undefined => (output as { decision?: string }).decision;
+/**
+ * Issue #258: the assertions of the hooks' wait helpers that failed inside a script, by held clock. A script's throw
+ * only ends its call, so its call's runner rethrows the helper's own assertion.
+ */
+const helperFailures = new WeakMap<object, unknown[]>();
+const failing = async <A>(held: ReturnType<typeof heldClock>, body: () => Promise<A>): Promise<A> => {
+  try {
+    return await body();
+  } catch (e) {
+    helperFailures.set(held, [...(helperFailures.get(held) ?? []), e]);
+    throw e;
+  }
+};
 /** Issue #258: a background test's held clock, and its call run with that clock as its Clock. */
 const onHeld = () => {
   const held = heldClock(0);
-  return { held, exec: <A, E>(effect: Effect.Effect<A, E, Decider>): Promise<A> => run(effect.pipe(Effect.provideService(Clock.Clock, held.clock))) };
+  const rethrown = (): void => {
+    const first = helperFailures.get(held)?.[0];
+    if (first !== undefined) throw first;
+  };
+  return {
+    held,
+    exec: <A, E>(effect: Effect.Effect<A, E, Decider>): Promise<A> =>
+      run(effect.pipe(Effect.provideService(Clock.Clock, held.clock))).then(
+        (a) => (rethrown(), a),
+        (e: unknown) => {
+          rethrown();
+          throw e;
+        },
+      ),
+  };
 };
-/**
- * Issue #258: advances the held clock one poll at a time until the hook settles. A task's end is seen by the hook's wait
- * at its next poll, and a bound is reached by advancing to it, never by the machine's speed.
- */
-const throughPolls = async <A>(held: ReturnType<typeof heldClock>, promise: Promise<A>): Promise<A> => {
+/** Issue #258: a hook's promise with whether it has settled. */
+const tracked = <A>(promise: Promise<A>): { readonly promise: Promise<A>; readonly settled: () => boolean } => {
   let settled = false;
   void promise.then(() => (settled = true), () => (settled = true));
-  for (;;) {
-    await waitUntil(() => settled || held.pending().includes(BACKGROUND_POLL_MS), "poll or end of the hook's wait");
-    if (settled) return promise;
-    held.advance(BACKGROUND_POLL_MS);
-  }
+  return { promise, settled: () => settled };
 };
+/** Issue #258: waits until the hook has settled or registered its next poll on the held clock. */
+const pollOrEnd = (held: ReturnType<typeof heldClock>, hook: { readonly settled: () => boolean }, what: string): Promise<void> =>
+  waitUntil(() => hook.settled() || held.pending().includes(BACKGROUND_POLL_MS), what);
+/**
+ * Issue #258 (W2-R1-2-2): a wait whose task ended after the hook's first poll was registered, the end then delivered:
+ * advances one poll and asserts the hook settled at it, no further poll needed.
+ */
+const untilTaskEnd = <A>(held: ReturnType<typeof heldClock>, promise: Promise<A>): Promise<A> => failing(held, async () => {
+  const hook = tracked(promise);
+  held.advance(BACKGROUND_POLL_MS);
+  await pollOrEnd(held, hook, "the hook's end at its next poll");
+  assert.ok(hook.settled(), "the hook did not end at the poll after its task's end");
+  return promise;
+});
+/**
+ * Issue #258 (W2-R1-2-2): a wait that ends at its bound. From the hook's first poll, whose reading is the wait's start,
+ * advances one poll at a time, asserting the hook has not settled before `start + boundMs` and settles at the first poll
+ * reaching it, `start + ceil(boundMs / BACKGROUND_POLL_MS) * BACKGROUND_POLL_MS`, as the program's deadline does.
+ */
+const throughBound = <A>(held: ReturnType<typeof heldClock>, promise: Promise<A>, boundMs: number): Promise<A> => failing(held, async () => {
+  const hook = tracked(promise);
+  await pollOrEnd(held, hook, "the hook's first poll");
+  assert.equal(hook.settled(), false, "the hook settled before its first poll");
+  const start = held.clock.currentTimeMillisUnsafe();
+  for (;;) {
+    held.advance(BACKGROUND_POLL_MS);
+    const now = held.clock.currentTimeMillisUnsafe();
+    await pollOrEnd(held, hook, `the hook's poll at ${now - start} ms`);
+    if (now < start + boundMs) {
+      assert.equal(hook.settled(), false, `the hook settled at ${now - start} ms, before its bound of ${boundMs} ms`);
+      continue;
+    }
+    assert.ok(hook.settled(), `the hook had not settled at ${now - start} ms, its bound of ${boundMs} ms reached`);
+    assert.equal(now, start + Math.ceil(boundMs / BACKGROUND_POLL_MS) * BACKGROUND_POLL_MS);
+    return promise;
+  }
+});
 const SUITE = "sbt testFull > /tmp/full.log";
 const finishedReport = { status: "finished", summary: "done", question: "", remaining_work: "", missing: "", checks: [], test_first: [] };
 const endOf = (id: string, file: string) => ({ taskId: id, status: "completed" as const, outputFile: file, summary: `summary of ${id}` });
@@ -1377,7 +1434,7 @@ test("issue #258: the Stop hook's wait polls on the call's own clock", async () 
   const fake = await planner([script], [], {}, {}, 2_000);
   const outcome = run(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Clock.Clock, held.clock)));
   try {
-    await waitUntil(() => held.pending().includes(BACKGROUND_POLL_MS), "poll of the hook's wait on the held clock", 2000);
+    await waitUntil(() => held.pending().includes(BACKGROUND_POLL_MS), "poll of the hook's wait on the held clock");
     assert.equal(await settledWithin(hook!), false, "the hook's wait ended while its task ran");
   } finally {
     open();
@@ -1397,9 +1454,10 @@ test("issue #154 regression: a turn ended while a background command runs waits 
     const hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
     // The SDK's usual order: the level signal without the task before its notification.
     yield changed([]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     seen.pendingAfterLevel = !(await settledWithin(hook));
     yield notification("t1", "completed", "/tmp/t1.out");
-    seen.stop = await throughPolls(held, hook);
+    seen.stop = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
@@ -1416,16 +1474,18 @@ test("issue #154 regression: a turn ended while a background command runs waits 
 
 test("issue #161: the wait's end names the task by its description, as the wait does, in the hook's reason and on the page", async () => {
   let stop: HookJSONOutput | undefined;
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
     const hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield notification("t1", "completed", "/tmp/t1.out");
-    stop = await hook;
+    stop = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  await run(fake.planner.executing("implement the plan", noReporter));
+  await exec(fake.planner.executing("implement the plan", noReporter));
   const ends = [{ end: endOf("t1", "/tmp/t1.out"), name: "task t1" }];
   assert.equal(reasonOf(stop ?? {}), prompts.backgroundEndedText(ends));
   assert.ok(reasonOf(stop ?? {}).includes("task t1"));
@@ -1436,17 +1496,19 @@ test("issue #161: the wait's end names the task by its description, as the wait 
 
 test("issue #154: the notification before the level signal ends the wait too", async () => {
   let stop: HookJSONOutput | undefined;
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
     const hook = callStopHook(call.options, [shellTask("t1", SUITE)]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield notification("t1", "completed", "/tmp/t1.out");
     yield changed([]);
-    stop = await hook;
+    stop = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.equal(blockOf(stop ?? {}), "block");
   assert.equal(outcome.status, "finished");
 });
@@ -1458,14 +1520,16 @@ test("issue #154: two tasks: no report is accepted while either runs, and each d
     yield init();
     yield started("A");
     const first = callReportHook(call.options);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     results.whileA = !(await settledWithin(first));
     yield notification("A", "completed", "/tmp/a.out");
-    results.a = await throughPolls(held, first);
+    results.a = await untilTaskEnd(held, first);
     yield started("B");
     const second = callReportHook(call.options);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     results.whileB = !(await settledWithin(second));
     yield notification("B", "completed", "/tmp/b.out");
-    results.b = await throughPolls(held, second);
+    results.b = await untilTaskEnd(held, second);
     results.idle = await callReportHook(call.options);
     yield success(finishedReport);
   })();
@@ -1487,11 +1551,12 @@ test("issue #154: past the bound of one wait the command still runs: the Stop ho
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
-    results.stop1 = await throughPolls(held, callStopHook(call.options, [shellTask("t1", SUITE)]));
-    results.report = await throughPolls(held, callReportHook(call.options));
+    results.stop1 = await throughBound(held, callStopHook(call.options, [shellTask("t1", SUITE)]), 200);
+    results.report = await throughBound(held, callReportHook(call.options), 200);
     const again = callStopHook(call.options, [shellTask("t1", SUITE)]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield notification("t1", "completed", "/tmp/t1.out");
-    results.stop2 = await throughPolls(held, again);
+    results.stop2 = await untilTaskEnd(held, again);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 200);
@@ -1682,7 +1747,7 @@ test("issue #154: BACKGROUND_SUITE_SENTENCE describes the wait the hooks impleme
   const script: Script = (call) => (async function* () {
     yield init();
     yield started("t1");
-    stop = await throughPolls(held, callStopHook(call.options, [shellTask("t1", SUITE)]));
+    stop = await throughBound(held, callStopHook(call.options, [shellTask("t1", SUITE)]), 100);
     yield notification("t1", "completed", "/tmp/t1.out");
     yield success(finishedReport);
   })();
@@ -1732,9 +1797,10 @@ test("issue #161 regression (GitLab issue #75 of iou-notes, Monitor alone): a tu
     const hook = callStopHook(call.options, [watchTask]);
     yield noTasksChanged();
     yield watchUpdated(WATCH);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     seen.pending = !(await settledWithin(hook));
     yield watchEnds();
-    seen.stop = await throughPolls(held, hook);
+    seen.stop = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
@@ -1758,9 +1824,10 @@ test("issue #161: a report returned while a watch runs is denied, and the denial
     yield init();
     yield* watchBegins();
     const hook = callReportHook(call.options);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     results.pending = !(await settledWithin(hook));
     yield watchEnds();
-    results.report = await throughPolls(held, hook);
+    results.report = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
@@ -1777,10 +1844,11 @@ test("issue #161: past the bound of one wait the watch still runs: the Stop hook
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
-    results.stop1 = await throughPolls(held, callStopHook(call.options, [watchTask]));
+    results.stop1 = await throughBound(held, callStopHook(call.options, [watchTask]), 200);
     const again = callStopHook(call.options, [watchTask]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield watchEnds();
-    results.stop2 = await throughPolls(held, again);
+    results.stop2 = await untilTaskEnd(held, again);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 200);
@@ -1816,8 +1884,9 @@ test("issue #161: a background command and a watch together (the GitLab issue #7
     const hook = callStopHook(call.options, [shellTask("t1", SUITE), watchTask]);
     yield notification("t1", "completed", "/tmp/t1.out");
     seen.afterCommand = !(await settledWithin(hook));
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield watchEnds();
-    seen.stop = await throughPolls(held, hook);
+    seen.stop = await untilTaskEnd(held, hook);
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
@@ -1830,12 +1899,14 @@ test("issue #161: a background command and a watch together (the GitLab issue #7
 
 test("issue #161: a second turn and a second result after the report, as the prototype's run showed: the call finishes with the last report and refuses none", async () => {
   const results: HookJSONOutput[] = [];
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
     const hook = callStopHook(call.options, [watchTask]);
+    await held.sleepRegistered(BACKGROUND_POLL_MS);
     yield watchEnds();
-    await hook;
+    await untilTaskEnd(held, hook);
     results.push(await callReportHook(call.options));
     yield success(finishedReport);
     yield assistantText("The watch has now actually finished.");
@@ -1843,7 +1914,7 @@ test("issue #161: a second turn and a second result after the report, as the pro
     yield success({ ...finishedReport, summary: "watched" });
   })();
   const fake = await planner([script], [], {}, {}, 2_000);
-  const outcome = await run(fake.planner.executing("implement the plan", noReporter));
+  const outcome = await exec(fake.planner.executing("implement the plan", noReporter));
   assert.deepEqual(results, [{}, {}, {}]);
   assert.equal(outcome.status, "finished");
   assert.equal(outcome.summary, "watched");
@@ -1880,15 +1951,16 @@ test("issue #161: the execution prompt names Monitor beside background commands,
   const executePrompt = prompts.executePrompt(TEST_ROOT, "t", true, NO_STEP_CHECKS);
   assert.ok(executePrompt.includes(sentence));
   let stop: HookJSONOutput | undefined;
+  const { held, exec } = onHeld();
   const script: Script = (call) => (async function* () {
     yield init();
     yield* watchBegins();
-    stop = await callStopHook(call.options, [watchTask]);
+    stop = await throughBound(held, callStopHook(call.options, [watchTask]), 100);
     yield watchEnds();
     yield success(finishedReport);
   })();
   const fake = await planner([script], [], {}, {}, 100);
-  assert.equal((await run(fake.planner.executing(executePrompt, noReporter))).status, "finished");
+  assert.equal((await exec(fake.planner.executing(executePrompt, noReporter))).status, "finished");
   assert.equal(fake.sdk.calls[0].prompt, executePrompt);
   assert.ok(reasonOf(stop ?? {}).includes(prompts.KEEPS_SESSION_OPEN));
 });

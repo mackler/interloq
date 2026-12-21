@@ -40,3 +40,11 @@ export const COMPACT_OUTPUT_TEST_TIMEOUT_MS = 600_000;
 /** A scenario server's hold of a planning call, and of a code-review part's next call. */
 export const PLANNING_HOLD_MS = 20_000;
 export const CALL_HOLD_MS = 5_000;
+/** A pause after an event the page must ignore, long enough for the page to have acted on it had it not ignored it. */
+export const SETTLE_PAUSE_MS = 300;
+/** The interval of an in-page loop that asks the server again for a run's replay until it holds an event. */
+export const PAGE_POLL_MS = 500;
+/** The same loop's interval where it waits for a call's end, which follows a held call within seconds. */
+export const FAST_PAGE_POLL_MS = 250;
+/** How often a scenario server checks that the Playwright runner that started it still exists (suite run 9 of #219). */
+export const RUNNER_CHECK_MS = 1_000;

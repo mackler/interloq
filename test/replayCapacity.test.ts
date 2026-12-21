@@ -21,6 +21,14 @@ import { OFF_SETTINGS } from "../src/chain.ts";
 const EVENTS = 10_000;
 const REPLAY_LIMIT_MS = 1000;
 const RETAINED_LIMIT_BYTES = 50 * 1024 * 1024;
+// Issue #18's suite run 2: a machine loaded for the whole of one round of five replays failed the bound although the
+// replay was unchanged. Where a round has no replay under the bound, the test pauses and measures another round, up to
+// REPLAY_EXTRA_ROUNDS more; the bound is asserted on the best replay of all rounds. The pause is a real wait between
+// measurements of a real server, not a deadline the test asserts. On a machine where the first round passes it costs
+// nothing. Issue #258 (W2-R1-4-1): kept under the processor-time measure, since its single samples measured 311 to 953
+// ms, a spread of 642 ms, more than half the limit.
+const REPLAY_PAUSE_MS = 15_000;
+const REPLAY_EXTRA_ROUNDS = 4;
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc") as () => void;
@@ -88,11 +96,12 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
   const retained = heap() - before;
   const size = JSON.stringify({ type: "replay", runs }).length;
 
-  // Five replays to one client each, each measured as the processor time (user plus system, process.cpuUsage) this process
-  // spent from opening the socket to receiving the replay: the server's work and the test's client's, both in this
-  // process (decision Q1 of issue #258), never the computer's clock, so another process's load does not count. A
-  // regression slows every sample, a burst of this process's own garbage collection only some, so the best is asserted.
-  const samples: number[] = [];
+  // Rounds of five replays to one client each, each measured as the processor time (user plus system, process.cpuUsage)
+  // this process spent from opening the socket to receiving the replay: the server's work and the test's client's, both
+  // in this process (decision Q1 of issue #258), never the computer's clock. A regression slows every sample of every
+  // round, a burst of load only some, so the best sample is asserted, and a further round is measured, after a pause,
+  // only where a round had no sample under the bound.
+  const rounds: number[][] = [];
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -117,14 +126,20 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
                 ws.onerror = () => reject(new Error("the WebSocket failed"));
               }),
           );
-        for (let sample = 0; sample < 5; sample++) samples.push(yield* replayCpuMs());
+        for (let round = 0; round <= REPLAY_EXTRA_ROUNDS; round++) {
+          if (round > 0) yield* Effect.promise(() => sleep(REPLAY_PAUSE_MS));
+          const samples: number[] = [];
+          for (let sample = 0; sample < 5; sample++) samples.push(yield* replayCpuMs());
+          rounds.push(samples);
+          if (Math.min(...samples) < REPLAY_LIMIT_MS) break;
+        }
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
-  const replayMs = Math.min(...samples);
-  const samplesShown = samples.map(Math.round);
+  const replayMs = Math.min(...rounds.flat());
+  const roundsShown = rounds.map((r) => r.map(Math.round));
 
-  const figures = { events: count, replayBytes: size, replayCpuMs: Math.round(replayMs), replayCpuSamples: samplesShown, retainedBytes: retained };
+  const figures = { events: count, replayBytes: size, replayCpuMs: Math.round(replayMs), replayCpuRounds: roundsShown, retainedBytes: retained };
   t.diagnostic(`replay capacity: ${JSON.stringify(figures)}`);
   console.log(`replay capacity: ${JSON.stringify(figures)}`);
   assert.ok(count >= EVENTS, `only ${count} events`);
@@ -134,8 +149,8 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
   // Issue #18: suite run 1, 185 ms best at a publish of 2 s; suite run 2, 2,003 ms best at a publish of 11 s, the same
   // 3.7 MB payload, so the machine and not the code was slower. Issue #258 (decision Q1): processor time in place of the
   // computer's clock. Measured 21 Dec 2026 at load 9 to 10 over five runs of this file: the best of five 311, 439, 400,
-  // 391 and 398 ms (single samples 311 to 953 ms), under half the 1 s limit, so the limit stays; the best's spread across
-  // runs, 128 ms, is under half the limit, so issue #18's further rounds after a pause are removed.
-  assert.ok(replayMs < REPLAY_LIMIT_MS, `the best replay took ${replayMs} ms of processor time (samples: ${samplesShown.join(", ")})`);
+  // 391 and 398 ms, under half the 1 s limit, so the limit stays; the single samples, 311 to 953 ms, spread 642 ms, more
+  // than half the limit, so by S6's criterion issue #18's further rounds after a pause are kept (W2-R1-4-1).
+  assert.ok(replayMs < REPLAY_LIMIT_MS, `the best replay of ${rounds.length} round(s) took ${replayMs} ms of processor time (rounds: ${roundsShown.map((r) => `[${r.join(", ")}]`).join(", ")})`);
   assert.ok(retained < RETAINED_LIMIT_BYTES, `${retained} bytes retained`);
 });

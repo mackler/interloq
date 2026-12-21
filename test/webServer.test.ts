@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { test } from "node:test";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Result, Schema } from "effect";
 import { HttpServer } from "effect/http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -90,7 +91,7 @@ const connect = (port: number): Promise<Client> =>
     ws.onerror = () => reject(new Error("the WebSocket failed"));
     ws.onopen = () => resolve({ messages, send: (m) => ws.send(JSON.stringify(m)), close: () => ws.close() });
   });
-const until = async (what: string, condition: () => boolean, ms = 30_000): Promise<void> => {
+const until = async (what: string, condition: () => boolean, ms = EVENT_WAIT_MS): Promise<void> => {
   for (let waited = 0; waited < ms; waited += 5) {
     if (condition()) return;
     await sleep(5);
@@ -361,7 +362,7 @@ test("a listing with several comment reads refused for the rate limit sends one 
     const waiting = Result.getOrThrow(decodeServer(JSON.stringify(waits[0])));
     assert.ok(waiting.type === "itemsWaiting");
     a.send(endItemsWaitFrame(manager.incarnation, waiting.wait));
-    await until("the items", () => a.messages.some((m) => m.type === "items"), 5_000);
+    await until("the items", () => a.messages.some((m) => m.type === "items"));
     const items = a.messages.find((m) => m.type === "items")!;
     assert.ok(items.type === "items" && items.result._tag === "Listed");
     assert.equal(a.messages.filter((m) => m.type === "itemsWaiting").length, 1);
@@ -398,13 +399,13 @@ test("two listings of one mode name distinct listings, and a listing's later wai
   await serve(other, dist(), async (port) => {
     const b = await connect(port);
     b.send(itemsFrame("refinement"));
-    await until("the second wait", () => b.messages.filter((m) => m.type === "itemsWaiting").length === 2, 10_000);
+    await until("the second wait", () => b.messages.filter((m) => m.type === "itemsWaiting").length === 2);
     const waits = b.messages.filter((m) => m.type === "itemsWaiting").map((m) => Result.getOrThrow(decodeServer(JSON.stringify(m))));
     assert.ok(waits[0].type === "itemsWaiting" && waits[1].type === "itemsWaiting");
     assert.equal(waits[1].listing, waits[0].listing);
     assert.notEqual(waits[1].wait, waits[0].wait);
     b.send(endItemsWaitFrame(other.incarnation, waits[1].wait));
-    await until("the items", () => b.messages.some((m) => m.type === "items"), 5_000);
+    await until("the items", () => b.messages.some((m) => m.type === "items"));
     const items = Result.getOrThrow(decodeServer(JSON.stringify(b.messages.find((m) => m.type === "items"))));
     assert.ok(items.type === "items" && items.listing === waits[0].listing);
     assert.deepEqual(refusals(b), []);
@@ -470,7 +471,7 @@ test("a listing the tracker never answers does not hold back a stop of the other
     await until("Started", () => (perRun(a).get(1) ?? []).length > 0);
     a.send({ type: "items", mode: "refinement" });
     a.send({ type: "stop", incarnation: "test", run: 1 });
-    await until("the end", () => hasEnded(a, 1), 10_000);
+    await until("the end", () => hasEnded(a, 1));
     const ended = perRun(a).get(1)!.find((e) => e.event._tag === "Ended")!.event;
     assert.ok(ended._tag === "Ended" && ended.code === 130);
     assert.ok(!itemsArrived(a), "the stalled listing answered");
@@ -489,10 +490,9 @@ test("a listing the tracker never answers does not hold back an answer to the ot
     a.send({ type: "answer", incarnation: "test", run: 1, prompt: asked.prompt, text: "PostgreSQL" });
     // The answer reaching the run promptly is what a stalled listing must not hold back: the manager publishes the
     // run's Answered event when it takes the answer, so a held-back answer would never produce it.
-    await until("the answer taken", () => (perRun(a).get(1) ?? []).some((e) => e.event._tag === "Answered" && e.event.prompt === asked.prompt), 10_000);
-    // The rest of the run (plan review, execution, work review) runs over the scripted agents; its bound is sized for a
-    // loaded machine, as the component tests' 120 s testTimeout is.
-    await until("the end", () => hasEnded(a, 1), 120_000);
+    await until("the answer taken", () => (perRun(a).get(1) ?? []).some((e) => e.event._tag === "Answered" && e.event.prompt === asked.prompt));
+    // The rest of the run (plan review, execution, work review) runs over the scripted agents, bounded by EVENT_WAIT_MS.
+    await until("the end", () => hasEnded(a, 1));
     assert.match(fs.readFileSync(path.join(runDirOf(repo), "user-decisions.md"), "utf8"), /Decision: PostgreSQL/);
     assert.ok(!itemsArrived(a), "the stalled listing answered");
     a.close();

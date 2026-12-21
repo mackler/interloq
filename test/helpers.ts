@@ -1,6 +1,7 @@
 import { openQuestionsLayer } from "../src/openQuestions.ts";
 import type { WorkExecution } from "../src/prompts.ts";
 import assert from "node:assert/strict";
+import { waitUntil } from "./eventWait.ts";
 import { marked } from "marked";
 import { type PresentedQuestion, type ShownExplanation, shownExplanations } from "../src/question.ts";
 import { programWritten } from "../src/questionContext.ts";
@@ -1460,6 +1461,18 @@ export const heldHalt = <A>(halt: Effect.Effect<A>): { readonly held: ReturnType
     done = true;
   });
   return { held, promise, settled: () => done };
+};
+
+/**
+ * Issue #258 (P3-R6-1): a haltAll whose runs end within their grace, run on a held clock never advanced, so its cleanup
+ * never races a bound on the machine's clock. Its completion is awaited within EVENT_WAIT_MS, and the held clock is
+ * asserted to read its start still, so no bound of haltAll passed.
+ */
+export const haltedUnadvanced = async <A>(halt: Effect.Effect<A>): Promise<A> => {
+  const halting = heldHalt(halt);
+  await waitUntil(halting.settled, "haltAll completed with its clock unadvanced");
+  assert.equal(halting.held.clock.currentTimeMillisUnsafe(), 0, "haltAll's clock moved although no test advanced it");
+  return halting.promise;
 };
 
 /**

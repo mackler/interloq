@@ -175,7 +175,7 @@ test("a Ui on the held clock times its countdown there: the limit is a pending s
   const { ui, held } = await withTiming(Effect.succeed(70));
   const fiber = Effect.runFork(ui.ask(prompts.decisionPrompt));
   await pendingPrompt(ui);
-  await waitUntil(() => held.pending().includes(70), "the countdown's sleep on the held clock", 2000);
+  await waitUntil(() => held.pending().includes(70), "the countdown's sleep on the held clock");
   await run(Fiber.interrupt(fiber));
 });
 
@@ -242,7 +242,7 @@ test("a hold before the end stops the countdown for good; the answer is still ta
   assert.deepEqual(events.at(-1), { _tag: "CountdownStopped", prompt, reason: "held" });
   // The hold leaves the timer pending; at its deadline it reads the limit again and finds the prompt held.
   await throughLimit(held, 50);
-  await waitUntil(() => reads >= 2, "read of the limit at the held countdown's deadline", 2000);
+  await waitUntil(() => reads >= 2, "read of the limit at the held countdown's deadline");
   await turn();
   assert.ok(!events.some((e) => e._tag === "AnswerExpired"));
   assert.equal(await run(ui.answer(prompt, "done")), "taken");
@@ -262,7 +262,7 @@ test("no limit at the ask: no countdown; the limit gone at the deadline: Countdo
   const f2 = Effect.runFork(off.ui.ask(prompts.decisionPrompt));
   const p2 = await pendingPrompt(off.ui);
   await throughLimit(off.held, 30);
-  await waitUntil(() => off.events.some((e) => e._tag === "CountdownStopped"), "CountdownStopped(chainOff)", 2000);
+  await waitUntil(() => off.events.some((e) => e._tag === "CountdownStopped"), "CountdownStopped(chainOff)");
   assert.deepEqual(off.events.at(-1), { _tag: "CountdownStopped", prompt: p2, reason: "chainOff" });
   assert.equal(await run(off.ui.answer(p2, "b")), "taken");
   assert.equal(await run(Fiber.join(f2)), "b");

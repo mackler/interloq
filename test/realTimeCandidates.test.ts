@@ -70,6 +70,7 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/recordsOnlyCorrection.scenario.test.ts: setTimeout(r, 150)", PAUSE],
   ["test/recordsOnlyCorrection.scenario.test.ts: setTimeout(r, 200)", PAUSE],
   ["test/replayCapacity.test.ts: sleep(10)", YIELD],
+  ["test/replayCapacity.test.ts: sleep(REPLAY_PAUSE_MS)", "issue #18's pause between rounds of a real server's replay measurement, kept by W2-R1-4-1: a wait for load to pass, not a deadline the test asserts"],
   ["test/retry.test.ts: Promise.race(", RACE],
   ["test/retry.test.ts: setTimeout(r, 100)", PAUSE],
   ["test/retry.test.ts: setTimeout(r, 20)", FAKE],

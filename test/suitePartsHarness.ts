@@ -61,7 +61,7 @@ export const gate = () => {
  * list only when its own interruption completes; where some are still alive after `ms`, it rejects naming their labels,
  * and they stay tracked, so the next call tries them again and a stuck run is never forgotten.
  */
-export const releaseAll = async (ms = 2000): Promise<void> => {
+export const releaseAll = async (ms = EVENT_WAIT_MS): Promise<void> => {
   const gates = openGates;
   openGates = [];
   gates.forEach((open) => open());

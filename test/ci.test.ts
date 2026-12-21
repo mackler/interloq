@@ -173,6 +173,50 @@ test("the override finder finds each form of a per-test timeout and nothing else
   assert.equal(found("const testTimeout = true;\nvi.setConfig({ globals: testTimeout });"), 0, "vi.setConfig with testTimeout as a value is no override");
 });
 
+test("the override finder reads type arguments, scopes, named and parenthesized callbacks and quoted keys as TypeScript does (W2-R1-1-1, W2-R1-1-2, W2-R2-1-1, W2-R2-1-2, W2-R4-1)", () => {
+  const found = (text: string): number => findTimeoutOverrides(text).length;
+  // Defects of the token recognizer: each is one override.
+  assert.equal(found('it("a", () => fn<A, B>(), 5);'), 1, "a positional timeout after a callback with type arguments");
+  assert.equal(found('const opts = { timeout: 5 }; function f() { const opts = {}; } test("a", opts, () => {});'), 1, "an outer options object shadowed in a function");
+  assert.equal(found("const o = { testTimeout: 5 }; function f() { const o = {}; } vi.setConfig(o);"), 1, "an outer setConfig object shadowed in a function");
+  assert.equal(found('const body = () => {}; it("a", body, 5);'), 1, "a named callback");
+  assert.equal(found('it("a", (() => {}), 5);'), 1, "a parenthesized callback");
+  assert.equal(found('const body = () => {}; test.only("a", body, 5);'), 1, "a named callback of test.only");
+  assert.equal(found('test.only("a", (() => {}), 5);'), 1, "a parenthesized callback of test.only");
+  assert.equal(found('test("a", { "timeout": 5 }, () => {});'), 1, "a quoted timeout key");
+  assert.equal(found("const options = { 'timeout': 5 }; test(\"a\", options, () => {});"), 1, "a quoted timeout key of a named object");
+  assert.equal(found('vi.setConfig({ "testTimeout": 5 });'), 1, "a quoted testTimeout key");
+  // Defects of the token recognizer: none is an override.
+  assert.equal(found('test("a", { skip: fn<A, timeout, B>() }, () => {});'), 0, "timeout as a type argument");
+  assert.equal(found("vi.setConfig({ globals: fn<A, testTimeout, B>() });"), 0, "testTimeout as a type argument");
+  assert.equal(found('const opts = {}; function f() { const opts = { timeout: 5 }; } test("a", opts, () => {});'), 0, "an inner options object out of scope");
+  assert.equal(found("const o = {}; function f() { const o = { testTimeout: 5 }; } vi.setConfig(o);"), 0, "an inner setConfig object out of scope");
+  assert.equal(found("const setter = test.setTimeout;"), 0, "test.setTimeout read, not called");
+  // Preservation controls.
+  assert.equal(found('const opts = {}; const body = () => {}; test("a", opts, body);'), 0, "options then a named callback");
+  assert.equal(found('test("a", { skip: "timeout" }, () => {});'), 0, "timeout as a string value");
+  assert.equal(found('vi.setConfig({ globals: "testTimeout" });'), 0, "testTimeout as a string value");
+});
+
+test("the tree audit reads each file's own declarations, never another file's (P3-R1-1)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "timeout-audit-"));
+  try {
+    fs.mkdirSync(path.join(dir, "test"));
+    fs.mkdirSync(path.join(dir, "web", "src"), { recursive: true });
+    const files = new Map([
+      ["test/a.test.ts", 'const opts = {}; test("a", opts, () => {});\n'],
+      ["test/b.test.ts", 'const opts = { timeout: 5 }; test("b", opts, () => {});\n'],
+    ]);
+    for (const [file, text] of files) fs.writeFileSync(path.join(dir, file), text);
+    const audited = timeoutOverridesUnder(pathToFileURL(`${dir}/`));
+    assert.deepEqual(audited, ["test/b.test.ts:1 test options with timeout"]);
+    const alone = [...files].flatMap(([file, text]) => findTimeoutOverrides(text).map((o) => `${file}:${o.line} ${o.form}`));
+    assert.deepEqual(audited, alone, "the tree's findings differ from each file read alone");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the tree audit parses every file under test/ and web/src/, a positional timeout and a setup file's setConfig included", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "timeout-audit-"));
   try {

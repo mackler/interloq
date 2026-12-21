@@ -27,6 +27,17 @@ test("the finder rejects an executable read and accepts one in a comment, a stri
   assert.equal(found("const d = new Date(0);"), 0, "a fixed instant");
 });
 
+test("a read qualified by a global object is found, and one of another object is not (W2-R1-5-1)", () => {
+  const found = (text: string): number => findWallClockReads(text).length;
+  assert.equal(found("globalThis.Date.now();"), 1, "globalThis.Date.now()");
+  assert.equal(found("window.performance.now();"), 1, "window.performance.now()");
+  assert.equal(found("globalThis.process.hrtime.bigint();"), 1, "globalThis.process.hrtime");
+  assert.equal(found("self.Date.now();"), 1, "self.Date.now()");
+  assert.equal(found("global.Date.now();"), 1, "global.Date.now()");
+  assert.equal(found("x.Date.now();"), 0, "x.Date.now()");
+  assert.equal(found("x.globalThis.Date.now();"), 0, "x.globalThis.Date.now()");
+});
+
 test("every exception names an existing file", () => {
   for (const file of WALL_CLOCK_EXCEPTIONS.keys()) assert.ok(fs.existsSync(new URL(file, root)), `${file} does not exist`);
 });

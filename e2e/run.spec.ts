@@ -11,7 +11,7 @@ import type { LimitWaitBasis } from "../src/limitReset.ts";
 import { limitWaitStatus } from "../web/src/state.ts";
 import { limitRefusalsLine } from "../src/prompts.ts";
 import { longWaitEndText, purposeLabel, FULL_SUITE_PHASE, partCountsText, CHAIN_SOURCE_LABEL, CHAIN_SOURCE_TEXTS, QUEUE_HEADING, queueMoveUpName, EXPLAIN_TERMS, TERMS_CHOICE_LABEL, TERMS_CHOICE_TEXTS, documentLabel, PREPARATION_SWITCH_LABEL, preparedMarkText, analysisProgressLine, CLOSE_RUN_TAB, ITEM_IN_PROGRESS, allAnswersHeading, CHAIN_SWITCH_LABEL, TAB_TEXTS, waitingTabName, endedTabName, endNotificationTitle, pauseNotificationTitle, clarificationHeading, clarificationHelp, ENTRY_DISPUTED_LABEL, attachedHeading, CONTEXT_HEADING, RECOMMENDATION_HEADING, YOUR_CHOICE, confirmEndText, questionTitle, CONTINUE_WITHOUT_DECIDING, END_CLARIFICATION, HELP_ME_DECIDE, loopSummary, SHOW_CONVERSATION, SHOW_QUESTION, UNCHANGED_PROCEED, PLAN_STEP_STATE_LABEL, planStepLabel, RAIL_CONDITION_LABEL, railToggleName, stageHeading, stepLabel, NO_UNANSWERED_QUESTIONS } from "../src/prompts.ts";
-import { BRIEF_ASSERT_MS, CALL_HOLD_MS, EXPECT_WAIT_MS, QUICK_WAIT_MS, RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS, SHORT_WAIT_MS } from "./timing.ts";
+import { BRIEF_ASSERT_MS, EXPECT_WAIT_MS, FAST_PAGE_POLL_MS, PAGE_POLL_MS, QUICK_WAIT_MS, RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS, SETTLE_PAUSE_MS, SHORT_WAIT_MS } from "./timing.ts";
 
 // Plan step 5.2: the page against the server over scripted agents (e2e/server.ts), one server per scenario. Every test
 // fails on an uncaught error or a console error in any of its pages (e2e/fixtures.ts, finding 10 of docs/gui-review.md).
@@ -195,7 +195,7 @@ test.describe("the tests of the decision server, in order", () => {
     const field = page.locator("[name=answer]");
     await field.fill("unfinished composition");
     await field.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(SETTLE_PAUSE_MS);
     await expect(page.locator("[data-last-answer]")).toHaveCount(0);
     await expect(field).toHaveValue("unfinished composition");
     await continueWithoutDeciding(page).click();
@@ -1315,7 +1315,7 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     // the waits announced. It returns the long wait's fields, from which the test computes its activity line.
     type Wait = { wait: number; agent: "codex"; purpose: string; fromMs: number; untilMs: number; limitType: string | null; basis: LimitWaitBasis; refusalUrl: string | null; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
     type Frame = { type: string; incarnation?: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } & Partial<Wait> } }[] }[]; event?: { _tag: string; event?: { _tag: string; wait?: number } } };
-    const announced = await page.evaluate(async (waitMs) => {
+    const announced = await page.evaluate(async ({ waitMs, pollMs }) => {
       const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<Frame[]>((resolve) => {
@@ -1338,9 +1338,9 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
           return { incarnation: hello.incarnation!, run, short: short!, long: long! };
         }
         if (Date.now() > deadline) return null;
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, pollMs));
       }
-    }, SHORT_WAIT_MS);
+    }, { waitMs: SHORT_WAIT_MS, pollMs: PAGE_POLL_MS });
     expect(announced).not.toBe(null);
     const { incarnation, run, short, long } = announced!;
     // W3-R1-1, W3-R1-S26-1: the full dashboard's status line shows the long wait's activity line, the wait the
@@ -1382,7 +1382,7 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
     await expect(endWait).toBeEnabled();
     // Only once the call's end is read does the status line return to A's status.
     const callEnded = await page.evaluate(
-      async ({ callId, waitMs }) => {
+      async ({ callId, waitMs, pollMs }) => {
         const deadline = Date.now() + waitMs;
         for (;;) {
           const frames = await new Promise<{ type: string; runs?: { events: { event: { _tag: string; event?: { _tag: string; callId?: string } } }[] }[] }[]>((resolve) => {
@@ -1399,10 +1399,10 @@ test.describe("the tests of the concurrentLimitWaits server, in order", () => {
           const events = frames.find((f) => f.type === "replay")?.runs?.flatMap((r) => r.events) ?? [];
           if (events.some((e) => e.event._tag === "Notified" && e.event.event?._tag === "AgentCallEnded" && e.event.event.callId === callId)) return true;
           if (Date.now() > deadline) return false;
-          await new Promise((r) => setTimeout(r, 250));
+          await new Promise((r) => setTimeout(r, pollMs));
         }
       },
-      { callId, waitMs: SHORT_WAIT_MS },
+      { callId, waitMs: SHORT_WAIT_MS, pollMs: FAST_PAGE_POLL_MS },
     );
     expect(callEnded, "the step part's call ended").toBe(true);
     await expect(status).toHaveText(longLine);
@@ -1424,7 +1424,7 @@ test.describe("the tests of the repeatedLimitWait server, in order", () => {
     await expect(endWait).toBeVisible({ timeout: WHOLE_RUN_END_MS });
     await endWait.click();
     type Wait = { wait: number; agent: string; limitType: string | null; untilMs: number; fromMs: number; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
-    const second = await page.evaluate(async (waitMs) => {
+    const second = await page.evaluate(async ({ waitMs, pollMs }) => {
       const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<{ type: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } } }[] }[] }[]>((resolve) => {
@@ -1443,9 +1443,9 @@ test.describe("the tests of the repeatedLimitWait server, in order", () => {
         const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as unknown as Wait] : []));
         if (waits.length >= 2) return waits[1]!;
         if (Date.now() > deadline) return null;
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, pollMs));
       }
-    }, EXPECT_WAIT_MS);
+    }, { waitMs: EXPECT_WAIT_MS, pollMs: PAGE_POLL_MS });
     expect(second).not.toBe(null);
     const w = second!;
     expect(w.refusals).toBe(2);

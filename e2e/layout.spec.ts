@@ -11,7 +11,7 @@ import { FIGURE_NARROW } from "./figures.ts";
 import { FIGURE_VIEW_MARGIN } from "../web/src/figureView.ts";
 import { PHASE_KINDS } from "../src/uiEvents.ts";
 import { COLOR_SCHEMES, type ColorScheme, type Display } from "../src/colorScheme.ts";
-import { BRIEF_ASSERT_MS, CALL_HOLD_MS, COMPACT_OUTPUT_TEST_TIMEOUT_MS, EXPECT_WAIT_MS, LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS, LIVE_FIRST_PROCESS_MS, LIVE_LINES_MS, LIVE_OUTPUT_TEST_TIMEOUT_MS, QUICK_WAIT_MS, SETTINGS_WAIT_MS, SHORT_WAIT_MS } from "./timing.ts";
+import { BRIEF_ASSERT_MS, COMPACT_OUTPUT_TEST_TIMEOUT_MS, EXPECT_WAIT_MS, LAYOUT_WHOLE_RUN_TEST_TIMEOUT_MS, LIVE_FIRST_PROCESS_MS, LIVE_LINES_MS, LIVE_OUTPUT_TEST_TIMEOUT_MS, PAGE_POLL_MS, QUICK_WAIT_MS, SETTINGS_WAIT_MS, SHORT_WAIT_MS } from "./timing.ts";
 
 // Finding 7 of docs/gui-review.md, decision Q3: the layout adapts. At M3's expanded width (840 px and wider) the rail
 // and both columns are side by side; below it, one column at a time, chosen by its title, and a prompt selects "You and
@@ -3146,7 +3146,7 @@ test.describe("the tests of the longLimitWaitRepeated server, in order", () => {
     await expect(endWait).toBeVisible({ timeout: WHOLE_RUN_END_MS });
     await endWait.click();
     type Wait = { limitType: string | null; untilMs: number; refusals: number; firstRefusalMs: number | null; latestRefusalMs: number | null };
-    const second = await page.evaluate(async (waitMs) => {
+    const second = await page.evaluate(async ({ waitMs, pollMs }) => {
       const deadline = Date.now() + waitMs;
       for (;;) {
         const frames = await new Promise<{ type: string; current?: { implementation: number | null }; runs?: { id: number; events: { event: { _tag: string; event?: { _tag: string } } }[] }[] }[]>((resolve) => {
@@ -3165,9 +3165,9 @@ test.describe("the tests of the longLimitWaitRepeated server, in order", () => {
         const waits = events.flatMap((e) => (e.event._tag === "Notified" && e.event.event?._tag === "UsageLimitWaiting" ? [e.event.event as unknown as Wait] : []));
         if (waits.length >= 2) return waits[1]!;
         if (Date.now() > deadline) return null;
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, pollMs));
       }
-    }, EXPECT_WAIT_MS);
+    }, { waitMs: EXPECT_WAIT_MS, pollMs: PAGE_POLL_MS });
     expect(second).not.toBe(null);
     const w = second!;
     await expect(panel.locator("[data-status]").first()).toHaveText(limitRefusalsLine("codex", w.limitType, w.refusals, w.firstRefusalMs!, w.latestRefusalMs!, w.untilMs), { timeout: SHORT_WAIT_MS });
