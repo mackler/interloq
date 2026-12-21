@@ -167,7 +167,7 @@ test("the project snapshot leaves the repository's index unchanged, even when th
   const repo = tempRepo();
   const store = await storeOf(repo);
   // A tracked file touched without a change of content makes the index's stat data stale; a plain git status refreshes it.
-  const later = new Date(Date.now() + 5_000);
+  const later = new Date(Date.UTC(2100, 0, 1));
   fs.utimesSync(path.join(repo, "a.txt"), later, later);
   const index = path.join(repo, ".git", "index");
   const [bytes, mtime] = [fs.readFileSync(index), fs.statSync(index).mtimeMs];

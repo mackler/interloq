@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { Effect, Exit, Fiber } from "effect";
 import { askOffering, byLine, numberedOptions, type OfferedOption, type QuestionDraft } from "../src/offer.ts";
@@ -15,6 +14,7 @@ import { Store, type StoreShape, Ui } from "../src/services.ts";
 import { makeWebUi, type WebUi } from "../src/webUi.ts";
 import { issue, para, plain, respond, tempRepo, testLayer, type TestOptions } from "./helpers.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const options: readonly OfferedOption[] = numberedOptions([
   { label: "SQLite", description: "a file" },
@@ -47,22 +47,14 @@ const start = async (opts: TestOptions): Promise<Harness> => {
   return { ui, events, dir: t.probe.dir, fiber };
 };
 const askeds = (h: Harness): Asked[] => h.events.flatMap((e) => (e._tag === "Asked" ? [e] : []));
-/**
- * How long `next` waits for an event. A deadline in time, not a count of polls: a count of polls shrinks under the load
- * of the parallel `npm test` while the decision loop it waits for slows down (issue #200's suite run 2, where test 2
- * gave up after 13 s). A found event returns at once, so this bounds only a loop that is stuck.
- */
-const NEXT_DEADLINE_MS = 60_000;
 /** Resolves with the first event at or after `from` that satisfies the predicate. */
 const next = async <E extends RunEvent>(h: Harness, from: number, pred: (e: RunEvent) => e is E): Promise<E> => {
-  const began = Date.now();
-  const until = began + NEXT_DEADLINE_MS;
-  while (Date.now() < until) {
-    const found = h.events.slice(from).find(pred);
-    if (found !== undefined) return found;
-    await sleep(5);
-  }
-  throw new Error(`no such event after ${from} in ${Date.now() - began} ms: ${h.events.slice(from).map((e) => e._tag).join(", ")}`);
+  let found: E | undefined;
+  await waitUntil(
+    () => (found = h.events.slice(from).find(pred)) !== undefined,
+    () => `no such event after ${from}: ${h.events.slice(from).map((e) => e._tag).join(", ")}`,
+  );
+  return found as E;
 };
 const isFrame = (question: number) => (e: RunEvent): e is Asked => e._tag === "Asked" && e.deciding === question;
 /** The Ui event a Notified frame carries, of the given tag. */

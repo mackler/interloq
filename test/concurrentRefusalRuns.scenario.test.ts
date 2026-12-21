@@ -17,6 +17,7 @@ import type { StoreShape } from "../src/services.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import type { WaitId } from "../src/waits.ts";
 import { fakeTrackerOf, finished, heldClock, runDirOf, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const RUN_LEVEL_MS = 60_000;
 const START = Date.UTC(2026, 10, 27, 0, 13);
@@ -25,14 +26,6 @@ const UNREAD = "You've hit your usage limit. Try again later.";
 type Waiting = Extract<UiEvent, { _tag: "UsageLimitWaiting" }>;
 const waitingOf = (events: readonly UiEvent[]): Waiting[] => events.filter((e): e is Waiting => e._tag === "UsageLimitWaiting");
 const digest = (text: string): string => `file:${createHash("sha256").update(text).digest("hex")}`;
-
-const within = async (ms: number, done: () => boolean, why: () => string): Promise<void> => {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(why());
-    await new Promise((r) => setTimeout(r, 10));
-  }
-};
 
 const runOf = () => {
   let opened: () => void = () => undefined;
@@ -77,7 +70,7 @@ const runOf = () => {
   const retrySleeps = () => held.sleeps().filter((ms) => ms === RETRY_MS).length;
   /** Waits until `n` retry sleeps were registered and `waits` begin events published. */
   const reached = (n: number) =>
-    within(RUN_LEVEL_MS, () => retrySleeps() >= n && waitingOf(probe.ui.notified).length >= n, () => `${n} waits expected; ${retrySleeps()} sleeps; ${waitingOf(probe.ui.notified).length} begun; all sleeps ${JSON.stringify(held.sleeps())}; said: ${JSON.stringify(probe.ui.said.slice(-4))}`);
+    waitUntil(() => retrySleeps() >= n && waitingOf(probe.ui.notified).length >= n, () => `${n} waits expected; ${retrySleeps()} sleeps; ${waitingOf(probe.ui.notified).length} begun; all sleeps ${JSON.stringify(held.sleeps())}; said: ${JSON.stringify(probe.ui.said.slice(-4))}`);
   /** Both parts' first and second waits ran out; the whole part's third wait has begun. */
   const toThirdWait = async () => {
     await reached(2);

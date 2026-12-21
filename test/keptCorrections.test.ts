@@ -5,7 +5,7 @@ import * as K from "../src/keptCorrections.ts";
 import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
 import type { IssueId, LogEntry } from "../src/schema.ts";
 import type * as S from "../src/schema.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, measured } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, CLOSEST_TEXT_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
 
 const id = (s: string) => s as IssueId;
 const review = (i: string, action: "accepted" | "partially_accepted" | "rejected", kept: string[], extra: Partial<LogEntry> = {}): LogEntry =>
@@ -100,7 +100,7 @@ test("over a large document the validation fails with CorrectionDropped and name
 
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): the repair prompt over a long text and a long
 // dropped passage is built in bounded time.
-test("the validation over a long text with a dropped long passage builds its repair prompt within 250 ms", () => {
+test("the validation over a long text with a dropped long passage builds its repair prompt within its bound of processor time", () => {
   const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
   // W2-R1-5-1: a warm validation, the least of five calls after one warm-up; W3-R1-22-5: the first measured call asserted.
   const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD }), 5);
@@ -108,5 +108,5 @@ test("the validation over a long text with a dropped long passage builds its rep
   assert.equal(r.failure.error._tag, "CorrectionDropped");
   assert.equal(r.failure.budget, "keptCorrections");
   assert.ok(r.failure.repair.includes(JSON.stringify(LONG_CLOSEST_RUN)));
-  assert.ok(leastMs < 250, `the validation took ${Math.round(leastMs)} ms`);
+  assert.ok(leastMs < CLOSEST_TEXT_CPU_LIMIT_MS, `the validation took ${Math.round(leastMs)} ms`);
 });

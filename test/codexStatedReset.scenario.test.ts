@@ -13,6 +13,7 @@ import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { limitEntries } from "./limitEntries.ts";
 import { finished, heldClock, runDirOf, scriptedStart, steppingClock, tempRepo, testWiring, type ReviewStep } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const START = Date.parse("2026-11-10T01:10:00Z");
 const STATED = Date.parse("2026-11-11T10:03:00Z");
@@ -65,11 +66,7 @@ test("(2) Try again now during the wait makes the next attempt at once; the wait
   const { wiring, probe } = implementation();
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));
-  const deadline = Date.now() + 60_000;
-  while (waitingOf(probe.ui.notified).length === 0) {
-    assert.ok(Date.now() < deadline, "no wait was announced");
-    await new Promise((r) => setTimeout(r, 5));
-  }
+  await waitUntil(() => waitingOf(probe.ui.notified).length > 0, "wait announced");
   const [wait] = waitingOf(probe.ui.notified);
   assert.ok(wait !== undefined);
   assert.equal(wait.basis.kind, "reset");

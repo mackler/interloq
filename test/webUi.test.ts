@@ -540,7 +540,7 @@ test("issue #215: a wait opened through openWait is ended through endWait, and e
     Effect.scoped(
       Effect.gen(function* () {
         const handle = yield* ui.openWait;
-        const fiber = yield* Effect.forkChild(handle.sleepUntil(Date.now() + 3_600_000));
+        const fiber = yield* Effect.forkChild(handle.sleepUntil(Date.UTC(2100, 0, 1)));
         yield* Effect.yieldNow;
         const first = yield* ui.endWait(handle.id);
         return [first, yield* Fiber.join(fiber), yield* ui.endWait(handle.id)] as const;

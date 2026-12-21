@@ -10,6 +10,7 @@ import { plainPieces } from "../../src/pieces.ts";
 import { promptOf } from "../../src/userPrompts.ts";
 import { helloChain } from "./testChain.ts";
 import App from "./components/App.svelte";
+import { FIXED_NOW, fixedNow } from "./fixedNow.ts";
 
 class FakeWebSocket {
   static last: FakeWebSocket | null = null;
@@ -39,6 +40,7 @@ afterEach(() => {
   mounted = [];
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const TIME = "2026-11-01T20:00:00.000Z";
@@ -56,7 +58,7 @@ const question = {
 };
 const waiting = (wait: number) => ({
   _tag: "Notified",
-  event: { _tag: "UsageLimitWaiting", wait, agent: "claude", purpose: "clarification", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: Date.now(), untilMs: Date.now() + 3_600_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null },
+  event: { _tag: "UsageLimitWaiting", wait, agent: "claude", purpose: "clarification", limitType: "five_hour", basis: { kind: "reset", assumedZone: null }, fromMs: fixedNow(), untilMs: FIXED_NOW + 3_600_000, refusalUrl: null, refusals: 1, firstRefusalMs: null, latestRefusalMs: null },
 });
 const endWaits = (ws: FakeWebSocket) => ws.sent.map((s) => JSON.parse(s)).filter((m) => m.type === "endWait");
 const buttons = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>('button[name="end-wait"]')];

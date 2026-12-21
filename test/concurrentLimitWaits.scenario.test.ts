@@ -12,6 +12,7 @@ import type { UiEvent } from "../src/uiEvents.ts";
 import { emptyRun, foldEvent, type RunView } from "../web/src/state.ts";
 import { longWaitNoticeOf } from "../web/src/longWait.ts";
 import { codexRetryTextAt, fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const RUN_LEVEL_MS = 60_000;
 const START = Date.UTC(2026, 10, 27, 0, 13);
@@ -28,15 +29,6 @@ const folded = (events: readonly UiEvent[]): RunView =>
     (r, event) => foldEvent(r, { time: new Date(START).toISOString(), event: { _tag: "Notified", event } }),
     foldEvent(emptyRun(1), { time: new Date(START).toISOString(), event: { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "1", title: "t" } } as never }),
   );
-
-/** Polls `done` every 10 ms in real time until it holds, failing with `why()` after `ms`. */
-const within = async (ms: number, done: () => boolean, why: () => string): Promise<void> => {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(why());
-    await new Promise((r) => setTimeout(r, 10));
-  }
-};
 
 /** An implementation run whose code review has a whole part refused until two days ahead and a step part two minutes ahead. */
 export const overlapping = (store?: (s: StoreShape) => StoreShape) => {
@@ -58,14 +50,14 @@ export const overlapping = (store?: (s: StoreShape) => StoreShape) => {
     ]);
   /** Both waits announced and asleep; the short one advanced past and the step part's next call made. Returns the two waits. */
   const shortEnded = async () => {
-    await within(RUN_LEVEL_MS, () => waitingOf(probe.ui.notified).length >= 2, () => `two waits expected; said: ${JSON.stringify(probe.ui.said.slice(-5))}`);
+    await waitUntil(() => waitingOf(probe.ui.notified).length >= 2, () => `two waits expected; said: ${JSON.stringify(probe.ui.said.slice(-5))}`);
     const waits = waitingOf(probe.ui.notified);
     const [long, short] = [...waits].sort((a, b) => b.untilMs - b.fromMs - (a.untilMs - a.fromMs));
     assert.ok(long !== undefined && short !== undefined);
     await held.sleepRegistered(long.untilMs - long.fromMs);
     await held.sleepRegistered(short.untilMs - short.fromMs);
     held.advance(short.untilMs - short.fromMs);
-    await within(RUN_LEVEL_MS, () => probe.reviewer.partPrompts.length >= 2, () => "the step part was not called again");
+    await waitUntil(() => probe.reviewer.partPrompts.length >= 2, () => "the step part was not called again");
     return { long, short };
   };
   const note = () => (JSON.parse(fs.readFileSync(path.join(probe.dir, "checkpoint.json"), "utf8")) as { waiting: unknown }).waiting;

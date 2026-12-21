@@ -12,6 +12,7 @@ import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { finished, scriptedStart, steppingClock, tempRepo, testWiring, type ReviewStep, type PlanningStep } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const START = Date.UTC(2026, 10, 10, 14, 10);
 const retries = S.defaultConfig.maxTransportRetries;
@@ -24,13 +25,9 @@ test("an outage beside failing context calls is ridden out to the run's end, not
   let contextPromptsAt: () => number = () => 0;
   let firstGateContexts: number | null = null;
   const transportQuestions = () => notified().filter((e) => e._tag === "QuestionPresented" && e.question.origin.kind === "transport").length;
-  /** Resolves once `count` transport questions were presented, polling every 10 ms of real time, bounded at 10 s. */
+  /** Resolves once `count` transport questions were presented, bounded by waitUntil. */
   const presented = (count: number) => async (): Promise<void> => {
-    const deadline = Date.now() + 10_000;
-    while (transportQuestions() < count) {
-      if (Date.now() > deadline) throw new Error(`waited 10 s for ${count} transport questions presented; saw ${transportQuestions()}`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await waitUntil(() => transportQuestions() >= count, () => `${count} transport questions were not presented; saw ${transportQuestions()}`);
     if (count === 1) firstGateContexts = contextPromptsAt();
   };
   const outage = (gate: () => Promise<void>): ReviewStep[] => [

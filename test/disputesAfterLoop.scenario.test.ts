@@ -11,6 +11,7 @@ import type { RunEvent } from "../src/protocol.ts";
 import { makeWebUi } from "../src/webUi.ts";
 import * as prompts from "../src/prompts.ts";
 import { finished, issue, questionEntry, runRefinement, summaryReply, type PlanningStep, type ReviewStep, type ScriptedAnswer, type TestOptions, respond, runTask, scriptedItem, scriptedStart, tempRepo, testLayer, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const noQuestions = { questions_for_user: [] };
 const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, name), "utf8");
@@ -18,13 +19,6 @@ const signal = (): { promise: Promise<void>; resolve: () => void } => {
   let resolve = () => {};
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve };
-};
-const until = async (condition: () => Promise<boolean>, ms = 30_000): Promise<void> => {
-  const end = Date.now() + ms;
-  while (!(await condition())) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 2));
-  }
 };
 /**
  * A plan review whose issue B is rejected three times: its second cycle has the investigation of issue #38, its third
@@ -181,11 +175,11 @@ test("W8-R1-1: an answer for Codex's position accepted while an earlier answer i
   assert.equal(await Effect.runPromise(ui.answer(a, "2")), "taken");
   aAnswered.resolve();
   await recording.promise;
-  await until(async () => (await Effect.runPromise(ui.pending))?.prompt === b);
+  await waitUntil(async () => (await Effect.runPromise(ui.pending))?.prompt === b, "the dispute's prompt pending");
   assert.equal(await Effect.runPromise(ui.answer(b, "1")), "taken");
   release.resolve();
   const outcome = done.then((code) => code, (e: unknown) => e);
-  await until(async () => seen.length > 0);
+  await waitUntil(() => seen.length > 0, "the answer seen");
   assert.deepEqual(seen[0], { decided: true, applied: true, review6: true }, "B's answer was recorded, applied and reviewed before the execution");
   assert.equal(await outcome, 0);
   assert.equal(seen.length, 1);

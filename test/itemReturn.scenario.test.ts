@@ -274,7 +274,7 @@ test("W2-R1-1 (k) Stop task during the relabel's wait: the item is returned, the
   const tracker = fakeTrackerOf([scriptedItem]);
   Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 3 } });
-  const held = heldClock(Date.now());
+  const held = heldClock(Date.UTC(2026, 0, 1));
   const { concluded, fiber } = interruptedDuringRelabel(probe, wiring, held.clock);
   await held.sleepRegistered(3000);
   interruptWhileWaiting(fiber);
@@ -293,7 +293,7 @@ test("W2-R1-1 (k2) Stop task during the relabel's wait, the tracker unreachable 
   const tracker = fakeTrackerOf([scriptedItem]);
   for (let i = 0; i < 4; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { ...haltsAtPlanning, tracker, config: { maxTrackerRetries: 1, trackerRetryDelaySeconds: 3 } });
-  const held = heldClock(Date.now());
+  const held = heldClock(Date.UTC(2026, 0, 1));
   const { concluded, fiber } = interruptedDuringRelabel(probe, wiring, held.clock);
   await held.sleepRegistered(3000);
   interruptWhileWaiting(fiber);
@@ -314,7 +314,7 @@ test("W2-R1-1 (k3) after the server's fault, an interruption during the relabel 
   for (let i = 0; i < 10; i++) Effect.runSync(tracker.failNext("setState", unreachable(), "refined"));
   const { wiring, probe } = testWiring(tempRepo(), { steps: [{ hang: true }], tracker, config: { maxTrackerRetries: 5, trackerRetryDelaySeconds: 10 } });
   const signal = Effect.runSync(makeFaultSignal);
-  const held = heldClock(Date.now());
+  const held = heldClock(Date.UTC(2026, 0, 1));
   const { concluded, fiber } = interruptedDuringRelabel(probe, wiring, held.clock, signal);
   await new Promise<void>((resolve) => {
     const tick = setInterval(() => {

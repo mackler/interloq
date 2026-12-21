@@ -48,6 +48,7 @@ import { AudioContextStub, NotificationStub, shownOf } from "./test-setup.ts";
 import { helloChain } from "./testChain.ts";
 import { atWidth, FakeWebSocket, openApp, STARTED, stamp, TIME } from "./appHarness.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS, queueEdited } from "../../src/chain.ts";
+import { FIXED_NOW, fixedNow } from "./fixedNow.ts";
 const ref = (text: string, id: string) => ({ text, ref: id, code: false });
 
 // Plan step 4.5: the components, mounted in jsdom.
@@ -66,6 +67,7 @@ afterEach(() => {
   mounted = [];
   document.body.innerHTML = "";
   localStorage.clear();
+  vi.useRealTimers();
 });
 /** The answers a DecisionView mounted on its own renders under its heading (issue #133): none. */
 const noAnswers = createRawSnippet(() => ({ render: () => "<div></div>" }));
@@ -171,11 +173,11 @@ describe("ItemList", () => {
 
   // Issue #219: a listing waiting out the tracker's rate limit shows its text, its countdown and Try again now, which
   // sends one frame for that wait and is then disabled.
-  const waitOf = (listing: number, waitId: number, untilMs: number, fromMs = Date.now()) => ({ listing, tracker: "GitLab", stated: true, fromMs, untilMs, waitId });
+  const waitOf = (listing: number, waitId: number, untilMs: number, fromMs = FIXED_NOW) => ({ listing, tracker: "GitLab", stated: true, fromMs, untilMs, waitId });
   test("a listing's rate-limit wait shows its text, countdown and Try again now, pressed once", () => {
     const ended: number[] = [];
     const sent = new Set<number>();
-    const now = Date.now();
+    const now = fixedNow();
     const props = { items: { _tag: "Loading" }, itemsWaits: [waitOf(1, 7, now + 30_000, now)], onEndItemsWait: (wait: number) => { ended.push(wait); sent.add(wait); }, endItemsWaitSent: (wait: number) => sent.has(wait) };
     const root = listed(props);
     const wait = root.querySelector("[data-items-wait]")!;
@@ -195,7 +197,7 @@ describe("ItemList", () => {
   test("Try again now ends every running wait of the tab's listings once, and none that ran out", () => {
     const ended: number[] = [];
     const sent = new Set<number>();
-    const now = Date.now();
+    const now = fixedNow();
     const handlers = { onEndItemsWait: (wait: number) => { ended.push(wait); sent.add(wait); }, endItemsWaitSent: (wait: number) => sent.has(wait) };
     const both = { items: { _tag: "Loading" }, itemsWaits: [waitOf(1, 7, now + 30_000, now), waitOf(2, 8, now + 40_000, now)], ...handlers };
     listed(both).querySelector<HTMLButtonElement>("button[name=end-items-wait]")!.click();
@@ -755,7 +757,7 @@ describe("App and the draft", () => {
       const { root, ws } = await openPage();
       const presented = { number: 1, origin: { kind: "relayed" }, context: { blocks: [], by: "agent" }, history: [], explanations: [], question: plainPieces("A or B?"), options: [{ label: plainPieces("A"), description: [], figure: null, answer: { token: "1" } }, { label: plainPieces("B"), description: [], figure: null, answer: { token: "2" } }], attached: null, decision: null };
       const analysis = { decision: "d", columns: [], recommendation: { option: "", reason: "" } };
-      const countdown = { fromMs: Date.now(), untilMs: Date.now() + 120_000 };
+      const countdown = { fromMs: fixedNow(), untilMs: FIXED_NOW + 120_000 };
       ws.receive({
         type: "replay",
         ui: [],
@@ -3543,15 +3545,14 @@ test("each option card shows its label in bold as its own element and its descri
 // Issue #68: during a wait for a usage limit, the activity line shows M3's determinate linear indicator with the fraction of
 // the wait elapsed and the time remaining, in place of the indeterminate one.
 test("the activity line shows a determinate progressbar and the time remaining during a usage-limit wait", () => {
-  const now = Date.now();
+  const now = fixedNow();
   const wait = { agent: "claude" as const, purpose: "planning", limitType: "five_hour", basis: { kind: "reset", assumedZone: null } as const, fromMs: now - 3_600_000, untilMs: now + 3_600_000, waitId: 1, refusalUrl: null, refusals: 1, firstRefusalMs: now, latestRefusalMs: now };
   const root = show(StatusLine, { status: activityStatus("Claude — waiting"), wait });
   const bar = one(root, "[role=progressbar]");
   expect(bar.getAttribute("aria-label")).toBe(prompts.USAGE_LIMIT_WAITING_LABEL);
   const value = Number(bar.getAttribute("aria-valuenow"));
-  expect(value).toBeGreaterThanOrEqual(49);
-  expect(value).toBeLessThanOrEqual(51);
-  expect(one(root, "[data-remaining]").textContent).toMatch(/^(1:00:00|59:5\d) left$/);
+  expect(value).toBe(50);
+  expect(one(root, "[data-remaining]").textContent).toBe("1:00:00 left");
   const plain = show(StatusLine, { status: activityStatus("Codex — review"), wait: null });
   expect(plain.querySelector("[role=progressbar]")).toBe(null);
   expect(plain.querySelector("[data-remaining]")).toBe(null);
@@ -3839,7 +3840,7 @@ describe("TimelineRail: the Full test suite (issue #162)", () => {
 describe("QuestionPane: the countdown (issue #185)", () => {
   const counting = (_then: "abandon"): Widget => {
     const w = widget(prompts.optionOrTextPrompt);
-    const countdown = { fromMs: Date.now(), untilMs: Date.now() + 120_000 };
+    const countdown = { fromMs: fixedNow(), untilMs: FIXED_NOW + 120_000 };
     return { ...w, asked: { ...w.asked, countdown }, countdown, held: false, decision: "none" };
   };
   test("a counting prompt shows the indicator, the label of its kind and the button, which sends one hold", () => {

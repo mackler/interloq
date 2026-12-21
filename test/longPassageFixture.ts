@@ -24,18 +24,31 @@ export const LONG_FIELD = Array.from({ length: LONG_FIELD_COPIES }, () => LONG_C
 /**
  * `times` calls of `run` measured after one warm-up call whose time and result are not kept (work review 2 of the run of
  * 20 Dec 2026 of issue #267, W2-R1-5-1; code review 3, W3-R1-22-5): the first measured call's result, which the tests
- * assert, and the least elapsed time in milliseconds, since a regression slows every call and a burst of the machine's
- * load only some, as test/replayCapacity.test.ts holds its bound.
+ * assert, and the least processor time in milliseconds (issue #258: user plus system, as process.cpuUsage() reports for
+ * the process, never the computer's clock, so another process's load does not count), since a regression slows every
+ * call and a burst of the machine's load only some.
  */
 export const measured = <A>(run: () => A, times: number): Readonly<{ first: A; leastMs: number }> => {
   run();
+  const cpuMs = (): number => {
+    const { user, system } = process.cpuUsage();
+    return (user + system) / 1000;
+  };
   const timed = (): Readonly<{ value: A; ms: number }> => {
-    const start = performance.now();
+    const start = cpuMs();
     const value = run();
-    return { value, ms: performance.now() - start };
+    return { value, ms: cpuMs() - start };
   };
   const first = timed();
   let leastMs = first.ms;
   for (let k = 1; k < times; k++) leastMs = Math.min(leastMs, timed().ms);
   return { first: first.value, leastMs };
 };
+
+/**
+ * The processor time a long passage's search may take, the least of five warm calls (issue #258): the larger of 250 ms,
+ * the elapsed bound it replaces, and five times the least measured. Measured 21 Dec 2026 at load 10 on this machine:
+ * closestText's least of five 32 ms of processor time and the validation's (test/keptCorrections.test.ts) 39 to 50 ms, so
+ * five times the larger is 250 ms and the bound stays 250 ms.
+ */
+export const CLOSEST_TEXT_CPU_LIMIT_MS = 250;

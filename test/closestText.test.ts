@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closestText, CLOSEST_RUNS_NAMED } from "../src/closestText.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, measured } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, CLOSEST_TEXT_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
 
 // Issue #286: the closest text of a returned document to a passage Claude Code quoted and the check did not find.
 
@@ -77,8 +77,8 @@ test("(10) a large field sharing no word names none", () => {
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): the search costs O(words × passage words), so a long
 // dropped passage over a long field no longer holds the server for seconds.
 // W2-R1-5-1: a warm search, the least of five calls after one warm-up, so a burst of load does not fail it.
-test("(11) a long passage over a long field: closestText alone returns within 250 ms and names the closest run", () => {
+test("(11) a long passage over a long field: closestText alone returns within its bound of processor time and names the closest run", () => {
   const { first, leastMs } = measured(() => closestText(LONG_PASSAGE, [LONG_FIELD]), 5);
   assert.deepEqual(first, { kind: "close", runs: [LONG_CLOSEST_RUN] });
-  assert.ok(leastMs < 250, `closestText took ${Math.round(leastMs)} ms`);
+  assert.ok(leastMs < CLOSEST_TEXT_CPU_LIMIT_MS, `closestText took ${Math.round(leastMs)} ms`);
 });

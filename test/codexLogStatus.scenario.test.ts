@@ -15,15 +15,7 @@ import type { UiEvent } from "../src/uiEvents.ts";
 import { HALT, HALT_CAUSE, HALT_STDERR, HALTED_TEXT } from "./codexHalt270.ts";
 import { limitEntries } from "./limitEntries.ts";
 import { fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, steppingClock, tempRepo, testWiring } from "./helpers.ts";
-
-/** Polls `done` every 10 ms in real time until it holds, failing with `why()` after `ms`. */
-const within = async (ms: number, done: () => boolean, why: () => string): Promise<void> => {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(why());
-    await new Promise((r) => setTimeout(r, 10));
-  }
-};
+import { waitUntil } from "./eventWait.ts";
 
 /**
  * The bound of a whole scripted run's progress in real time: 60 s, because 10 s failed under `npm test`'s load in suite
@@ -51,9 +43,7 @@ test("a code review whose two parts are refused with #261's halt waits for each,
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, clock)));
   let ended = false;
   try {
-    await within(
-      RUN_LEVEL_MS,
-      () => sleeps().length >= 2,
+    await waitUntil(() => sleeps().length >= 2,
       () => `two waits expected, sleeps: ${JSON.stringify(sleeps())}; last lines said: ${JSON.stringify(probe.ui.said.slice(-5))}`,
     );
     assert.deepEqual(sleeps(), [interval, interval]);

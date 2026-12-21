@@ -380,7 +380,8 @@ test("a cutoff that passes while the next item's read is held refuses that start
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   let reads = 0;
-  const cutoff = new Date(Date.now() + 60_000).toISOString();
+  // A cutoff far ahead (issue #258: no read of the computer's clock); only that it is still to come matters.
+  const cutoff = new Date(Date.UTC(2100, 0, 1)).toISOString();
   const h = await harness([converging, converging], {
     settings: settings(null, cutoff),
     trackerOf: (fake) => ({ ...fake.tracker, read: (id) => Effect.suspend(() => (++reads === 2 ? Effect.promise(() => held) : Effect.void)).pipe(Effect.andThen(fake.tracker.read(id))) }),

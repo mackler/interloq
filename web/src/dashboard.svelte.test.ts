@@ -1,5 +1,5 @@
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Dashboard from "./components/Dashboard.svelte";
 import * as prompts from "../../src/prompts.ts";
 import { plainBlocks, plainPieces } from "../../src/pieces.ts";
@@ -10,6 +10,7 @@ import { applyOutput, COMPACT_PANEL_LINES, EMPTY_PANEL, type LivePanel } from ".
 import { type AnsweredEntry, countdownView, type Dashboard as DashboardView, emptyDashboard, emptyRun, foldEvent, type RunView } from "./state.ts";
 import type { LimitWaitBasis } from "../../src/limitReset.ts";
 import type { UiEvent } from "../../src/uiEvents.ts";
+import { FIXED_NOW, fixedNow } from "./fixedNow.ts";
 
 // Issue #22: the "You and Interloq" panel as a dashboard, mounted in jsdom.
 let mounted: ReturnType<typeof mount>[] = [];
@@ -17,6 +18,7 @@ afterEach(() => {
   for (const m of mounted) unmount(m);
   mounted = [];
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 const question: PresentedQuestion = {
@@ -73,7 +75,7 @@ describe("the dashboard", () => {
   test("the status's text, Idle's text, and the countdown of each wait", () => {
     expect(mountDashboard(runWith({ status: { _tag: "Interloq", text: "Planning began." } })).target.querySelector("[data-status]")?.textContent).toBe("Planning began.");
     expect(mountDashboard(runWith({})).target.querySelector("[data-status]")?.textContent).toBe(prompts.NO_AGENT_WORKING);
-    const now = Date.now();
+    const now = fixedNow();
     const retry = mountDashboard(runWith({ status: { _tag: "Activity", text: "Codex — retry" } }, { retry: { agent: "codex", purpose: "review", text: "retry", wait: { fromMs: now - 1000, untilMs: now + 60_000, waitId: 1 } } }));
     expect(retry.target.querySelector("[data-retry-wait]")).not.toBe(null);
     const limit = mountDashboard(runWith({}, { limitWaits: [{ agent: "claude", purpose: "planning", limitType: null, basis: { kind: "reset", assumedZone: null }, fromMs: now - 1000, untilMs: now + 60_000, waitId: 2, refusalUrl: null, refusals: 1, firstRefusalMs: now - 1000, latestRefusalMs: now - 1000 }] }));
@@ -215,7 +217,8 @@ describe("the live panel in the dashboard", () => {
 // Issue #264 (W2-R3-1): with two waits at once, the notice and Try again now concern the shown wait, and stay through the
 // other wait's end.
 describe("issue #264: overlapping waits on the dashboard", () => {
-  const FROM = Date.now() - 1000;
+  const FROM = FIXED_NOW - 1000;
+  beforeEach(() => void fixedNow());
   const T = new Date(FROM).toISOString();
   const waitOf = (wait: number, basis: LimitWaitBasis, untilMs: number, fromMs = FROM): UiEvent => ({ _tag: "UsageLimitWaiting", wait, agent: "codex", purpose: "review", limitType: "codex_usage_limit", basis, fromMs, untilMs, refusalUrl: "https://chatgpt.com/codex/settings/usage", refusals: 1, firstRefusalMs: null, latestRefusalMs: null });
   const RESET: LimitWaitBasis = { kind: "reset", assumedZone: null };
@@ -335,7 +338,8 @@ describe("issue #264: overlapping waits on the dashboard", () => {
 // Issue #264 (the developer's answer of planning phase 5): while a long-wait notice is shown in a window lower than 450
 // pixels the full live panel, its handle included, is not rendered; at 450 pixels, or without a notice, it is.
 describe("issue #264: the live panel hidden below 450 pixels during a long wait", () => {
-  const FROM = Date.now() - 1000;
+  const FROM = FIXED_NOW - 1000;
+  beforeEach(() => void fixedNow());
   const longRun = (): RunView => ({
     ...emptyRun(1),
     mode: "implementation",

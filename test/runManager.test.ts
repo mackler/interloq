@@ -919,7 +919,8 @@ test("issue #49: a run's output is broadcast to a subscriber, kept out of its ev
 
 // ---- Issue #215: the developer ends a wait of one run ----
 
-const LATER = Date.now() + 3_600_000;
+/** A reset far ahead, read from no clock (issue #258): the wait it plans is ended early by every test. */
+const LATER = Date.UTC(2100, 0, 1);
 const limited = { limit: { reset: { kind: "instant" as const, atMs: LATER }, limitType: "five_hour" } };
 /** The id of the run's last announced usage-limit wait, once there is one. */
 const waitOf = async (h: Harness, id: number): Promise<number> => {

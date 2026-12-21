@@ -1,7 +1,6 @@
 // Issue #217: the seam of askOffering's request for terms, the real web Ui and the page's reducer. The question stays
 // open while its terms are written, through rejected answers, and the page's view holds it throughout.
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
 import { Effect, Exit, Fiber } from "effect";
 import { askOffering, byLine, numberedOptions, type OfferedOption, type QuestionDraft } from "../src/offer.ts";
@@ -12,6 +11,7 @@ import { Store, Ui } from "../src/services.ts";
 import { makeWebUi, type WebUi } from "../src/webUi.ts";
 import { emptyRun, foldEvent, type RunView } from "../web/src/state.ts";
 import { para, tempRepo, testLayer } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const options: readonly OfferedOption[] = numberedOptions([
   { label: "SQLite", description: "a file" },
@@ -41,15 +41,13 @@ const start = async (): Promise<Harness> => {
   }).pipe(Effect.provide(t.layer)));
   return { ui, events, release, fiber };
 };
-const DEADLINE_MS = 60_000;
 const next = async <E extends RunEvent>(h: Harness, from: number, pred: (e: RunEvent) => e is E): Promise<E> => {
-  const until = Date.now() + DEADLINE_MS;
-  while (Date.now() < until) {
-    const found = h.events.slice(from).find(pred);
-    if (found !== undefined) return found;
-    await sleep(5);
-  }
-  throw new Error(`no such event after ${from}: ${h.events.slice(from).map((e) => e._tag).join(", ")}`);
+  let found: E | undefined;
+  await waitUntil(
+    () => (found = h.events.slice(from).find(pred)) !== undefined,
+    () => `no such event after ${from}: ${h.events.slice(from).map((e) => e._tag).join(", ")}`,
+  );
+  return found as E;
 };
 const isAsked = (e: RunEvent): e is Asked => e._tag === "Asked";
 const isFrame = (e: RunEvent): e is Asked => e._tag === "Asked" && e.deciding === 1;

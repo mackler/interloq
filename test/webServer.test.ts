@@ -1122,7 +1122,7 @@ test("the Refinement items frame carries each item's mark as the comments give i
 // Issue #215: the seam of the endWait frame: the page's frame, built from the hello's incarnation, the run and the wait its
 // event announced, reaches the waiting run, which makes its call again; every tab sees the early end; a second press is refused.
 test("the page's endWait frame ends the run's usage-limit wait; the same frame again is refused as already ended", async () => {
-  const limited = { limit: { reset: { kind: "instant" as const, atMs: Date.now() + 3_600_000 }, limitType: "five_hour" } };
+  const limited = { limit: { reset: { kind: "instant" as const, atMs: Date.UTC(2100, 0, 1) }, limitType: "five_hour" } };
   let attempted = false;
   const manager = await managerOf(tempRepo(), [{ steps: [limited, { hang: true, onCall: () => void (attempted = true) }] }]);
   await serve(manager, dist(), async (port) => {

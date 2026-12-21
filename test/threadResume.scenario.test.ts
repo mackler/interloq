@@ -13,6 +13,8 @@ import type { UiEvent } from "../src/uiEvents.ts";
 import { makeWebUi } from "../src/webUi.ts";
 import { emptyRun, foldEvent, type RunView } from "../web/src/state.ts";
 import { fakeTrackerOf, finished, issue, respond, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 
 // Issue #262: a Codex review thread the CLI cannot resume is replaced by a new thread, and the review goes on.
 const HALT = "Codex Exec exited with code 1: Reading prompt from stdin...\nError: thread/resume: thread/resume failed: list_turns is not supported yet (code -32601)";
@@ -30,8 +32,6 @@ const capturing = () => {
 };
 const resumeLines = (text: string): number => text.split("could not resume thread").length - 1;
 const fast = { transportRetryDelaySeconds: 0.01 };
-/** The deadline for a scripted run to reach its question under the whole suite's load: test (j) failed at a 5 s bound in suite run 2 of issue #269, while test (h), which reaches the same question, took 4.81 s in suite run 1 and 4.16 s in suite run 2. The bound RUN_LEVEL_MS of test/suitePartsHarness.ts gives a suite run's start. */
-const QUESTION_WAIT_MS = 60_000;
 
 test("(a) the plan review: a round whose thread cannot be resumed is repeated on a new thread with the new-thread prompt, and the run ends 0", async () => {
   const { captured, store } = capturing();
@@ -241,14 +241,9 @@ test("(j) Stop task while the exhaustion question is open ends the run 130, inte
     const asked = events.slice(presented).find((e): e is Asked => e._tag === "Asked");
     return asked ?? null;
   };
-  const started = performance.now();
   const presented = async (): Promise<Asked | null> => {
-    for (;;) {
-      const asked = transportAsked();
-      if (asked !== null) return asked;
-      if (fiber.pollUnsafe() !== undefined || performance.now() - started > QUESTION_WAIT_MS) return null;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+    const done = await waitUntil(() => transportAsked() !== null || fiber.pollUnsafe() !== undefined, "the transport question").then(() => true, () => false);
+    return done ? transportAsked() : null;
   };
   /** What the wait observed, built before the fiber is interrupted. */
   const observed = (): string => {
@@ -258,7 +253,7 @@ test("(j) Stop task while the exhaustion question is open ends the run 130, inte
     const notified = probe.ui.notified.slice(-20).map((e) => e._tag).join(", ");
     const file = path.join(probe.dir, "conversation.md");
     const tail = fs.existsSync(file) ? conversation(probe.dir).slice(-2000) : "(no conversation.md)";
-    return `the transport question was never presented: waited ${Math.round(performance.now() - started)} ms; ${fiberState}; last events: ${tags}; last notified by the scripted Ui: ${notified || "(none)"}; conversation.md ends:\n${tail}`;
+    return `the transport question was never presented within ${EVENT_WAIT_MS} ms; ${fiberState}; last events: ${tags}; last notified by the scripted Ui: ${notified || "(none)"}; conversation.md ends:\n${tail}`;
   };
   const asked = await presented();
   const seen = asked === null ? observed() : "";

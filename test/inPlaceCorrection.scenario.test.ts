@@ -18,6 +18,7 @@ import * as S from "../src/schema.ts";
 import type { SuiteResult } from "../src/suite.ts";
 import type { OpenDispute } from "../src/openDisputes.ts";
 import { fakeTrackerOf, finished, issue, questionOf, respond, type ReviewStep, scriptedItem, scriptedStart, type PlanningStep, type TestOptions, tempRepo, testWiring } from "./helpers.ts";
+import { waitUntil } from "./eventWait.ts";
 
 const noQuestions = { questions_for_user: [] };
 const passed: SuiteResult = { _tag: "Passed", output: "all passed\n", ms: 1 };
@@ -302,13 +303,7 @@ test("(12) S12: a trivial edit made in place while the idle question is answered
   const A = "W1-R1-1-1", Z = "W1-R2-1-1";
   let started: () => void = () => {};
   const inPlace = new Promise<void>((r) => (started = r));
-  const deadline = Date.now() + 120_000;
-  const taken = async (): Promise<void> => {
-    while (!(ref.probe?.ui.takes ?? []).some((t) => t.text === "1")) {
-      if (Date.now() > deadline) throw new Error("the idle answer was not taken");
-      await new Promise((r) => setTimeout(r, 20));
-    }
-  };
+  const taken = (): Promise<void> => waitUntil(() => (ref.probe?.ui.takes ?? []).some((t) => t.text === "1"), "the idle answer taken");
   const { probe, code } = runProgram({
     config: { ...config, maxIdleRounds: 1 },
     steps: [

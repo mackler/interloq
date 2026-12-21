@@ -1,11 +1,12 @@
 import { flushSync, mount, tick, unmount } from "svelte";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import * as prompts from "../../src/prompts.ts";
 import { promptOf } from "../../src/userPrompts.ts";
 import QuestionPane from "./components/QuestionPane.svelte";
 import TopBar from "./components/TopBar.svelte";
 import { emptyRun, type RunView, type Widget } from "./state.ts";
 import type { DraftKey } from "./draft.ts";
+import { FIXED_NOW, fixedNow } from "./fixedNow.ts";
 
 // S38 (W2-R1-1, P3-R1-1): a confirmation acts only on the incarnation, run or prompt it was opened for, and closes
 // without acting when that changes.
@@ -14,6 +15,7 @@ afterEach(() => {
   for (const m of mounted) unmount(m);
   mounted = [];
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 const target = () => {
   const el = document.createElement("div");
@@ -196,7 +198,7 @@ describe("QuestionPane's confirmation of End the run", () => {
 describe("QuestionPane's hold across runs", () => {
   const counting = (prompt: number): Widget => {
     const asked = { _tag: "Asked" as const, prompt, ...promptOf(prompts.optionOrTextPrompt), countdown: null, deciding: null, beside: null };
-    const countdown = { fromMs: Date.now(), untilMs: Date.now() + 120_000 };
+    const countdown = { fromMs: fixedNow(), untilMs: FIXED_NOW + 120_000 };
     return { asked: { ...asked, countdown }, options: [], choices: asked.choices, question: null, presentedAt: null, hint: prompts.pagePromptText(asked.kind, prompts.optionOrTextPrompt), countdown, held: false, decision: "none" };
   };
   const pane = () => {
