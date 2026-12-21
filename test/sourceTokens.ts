@@ -51,7 +51,6 @@ const argumentsAt = (tokens: readonly SourceToken[], open: number): { readonly a
   return { args: args.filter((a) => a.length > 0), end: tokens.length };
 };
 
-/** Whether an object literal's tokens, `{` first, name a property at its top level. */
 /** Each token with its bracket depth within `tokens`, an opening bracket counted at its own depth. */
 const withDepth = (tokens: readonly SourceToken[]): readonly (readonly [SourceToken, number])[] => {
   let depth = 0;
@@ -62,11 +61,45 @@ const withDepth = (tokens: readonly SourceToken[]): readonly (readonly [SourceTo
   });
 };
 
+/**
+ * Whether an object literal's tokens, `{` first, name `name` as a property at its top level: after `{` or `,`, and
+ * followed by `:` (a keyed property) or `,` or `}` (a shorthand one). A name after `:` is a value, never a property.
+ */
 const hasProperty = (object: readonly SourceToken[], name: string): boolean =>
+  object[0]?.text === "{" &&
   withDepth(object).some(([t, depth], i) => {
+    const before = object[i - 1]?.text;
     const next = object[i + 1]?.text;
-    return depth === 1 && t.kind === ts.SyntaxKind.Identifier && t.text === name && (next === ":" || next === "," || next === "}") && object[i - 1]?.text !== ".";
+    return depth === 1 && t.kind === ts.SyntaxKind.Identifier && t.text === name && (before === "{" || before === ",") && (next === ":" || next === "," || next === "}");
   });
+
+/** Whether an argument is an object literal with the property, or names one the file declares. */
+const objectWith = (arg: readonly SourceToken[], declared: ReadonlyMap<string, readonly SourceToken[]>, name: string): boolean =>
+  hasProperty(arg, name) || (arg.length === 1 && arg[0].kind === ts.SyntaxKind.Identifier && hasProperty(declared.get(arg[0].text) ?? [], name));
+
+const DECLARATIONS = new Set(["const", "let", "var"]);
+
+/** The object literals a file declares by name: `name = {…}`, and `const name: <type> = {…}` with its type skipped. */
+const declaredObjects = (tokens: readonly SourceToken[]): ReadonlyMap<string, readonly SourceToken[]> => {
+  const declared = new Map<string, readonly SourceToken[]>();
+  const record = (name: string, at: number): void => {
+    if (tokens[at]?.text === "{") declared.set(name, tokens.slice(at, argumentsAt(tokens, at).end));
+  };
+  tokens.forEach((t, i) => {
+    if (t.kind !== ts.SyntaxKind.Identifier) return;
+    if (tokens[i + 1]?.text === "=") return record(t.text, i + 2);
+    if (tokens[i + 1]?.text !== ":" || !DECLARATIONS.has(tokens[i - 1]?.text ?? "")) return;
+    let depth = 0;
+    for (let j = i + 2; j < tokens.length; j++) {
+      const u = tokens[j].text;
+      if (OPEN.has(u)) depth++;
+      if (CLOSE.has(u)) depth--;
+      if (depth < 0 || (depth === 0 && u === ";")) return;
+      if (depth === 0 && u === "=") return record(t.text, j + 1);
+    }
+  });
+  return declared;
+};
 
 const isFunction = (arg: readonly SourceToken[]): boolean =>
   arg[0]?.text === "function" || arg[0]?.text === "async" || withDepth(arg).some(([t, depth]) => depth === 0 && t.text === "=>");
@@ -83,12 +116,7 @@ const MODIFIERS = new Set(["only", "skip", "todo"]);
  */
 export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] => {
   const tokens = testSourceTokens(text);
-  const declared = new Map<string, readonly SourceToken[]>();
-  tokens.forEach((t, i) => {
-    if (t.kind === ts.SyntaxKind.Identifier && tokens[i + 1]?.text === "=" && tokens[i + 2]?.text === "{") {
-      declared.set(t.text, tokens.slice(i + 2, argumentsAt(tokens, i + 2).end));
-    }
-  });
+  const declared = declaredObjects(tokens);
   const found: TimeoutOverride[] = [];
   tokens.forEach((t, i) => {
     const before = tokens[i - 1]?.text;
@@ -97,17 +125,15 @@ export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] =
     }
     if (t.text === "t" && before !== "." && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "timeout") found.push({ line: t.line, form: "t.timeout" });
     if (t.text === "vi" && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "setConfig" && tokens[i + 3]?.text === "(") {
-      const { end } = argumentsAt(tokens, i + 3);
-      if (tokens.slice(i + 3, end).some((u) => u.text === "testTimeout")) found.push({ line: t.line, form: "vi.setConfig testTimeout" });
+      const first = argumentsAt(tokens, i + 3).args[0];
+      if (first !== undefined && objectWith(first, declared, "testTimeout")) found.push({ line: t.line, form: "vi.setConfig testTimeout" });
     }
     if (t.kind !== ts.SyntaxKind.Identifier || !TEST_CALLS.has(t.text) || before === ".") return;
     let open = i + 1;
     while (tokens[open]?.text === "." && MODIFIERS.has(tokens[open + 1]?.text ?? "")) open += 2;
     if (tokens[open]?.text !== "(") return;
     const { args } = argumentsAt(tokens, open);
-    const options = args.find((arg) =>
-      (arg[0].text === "{" && hasProperty(arg, "timeout")) ||
-      (arg.length === 1 && arg[0].kind === ts.SyntaxKind.Identifier && hasProperty(declared.get(arg[0].text) ?? [], "timeout")));
+    const options = args.find((arg) => objectWith(arg, declared, "timeout"));
     if (options !== undefined) {
       found.push({ line: t.line, form: `${t.text} options with timeout` });
       return;
@@ -120,9 +146,24 @@ export const findTimeoutOverrides = (text: string): readonly TimeoutOverride[] =
   return found;
 };
 
+/** Every file under `dir` of `root`, relative to the repository's root. */
+const filesUnder = (root: URL, dir: string): string[] =>
+  fs.readdirSync(new URL(dir, root), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(root, `${dir}${e.name}/`) : [`${dir}${e.name}`]));
+
 /** Every .ts file under test/ and every *.test.ts file under web/src/, relative to the repository's root. */
-export const testSourceFiles = (root: URL): readonly string[] => {
-  const files = (dir: string): string[] =>
-    fs.readdirSync(new URL(dir, root), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}${e.name}/`) : [`${dir}${e.name}`]));
-  return [...files("test/").filter((f) => f.endsWith(".ts")), ...files("web/src/").filter((f) => f.endsWith(".test.ts"))];
-};
+export const testSourceFiles = (root: URL): readonly string[] => [
+  ...filesUnder(root, "test/").filter((f) => f.endsWith(".ts")),
+  ...filesUnder(root, "web/src/").filter((f) => f.endsWith(".test.ts")),
+];
+
+/**
+ * Every .ts file under test/ and under web/src/, relative to the repository's root: the timeout audit's scope, since a
+ * setup file or a helper can register a test or call vi.setConfig.
+ */
+export const auditedSourceFiles = (root: URL): readonly string[] =>
+  ["test/", "web/src/"].flatMap((dir) => filesUnder(root, dir).filter((f) => f.endsWith(".ts")));
+
+/** Every per-test timeout set under `root`'s test/ and web/src/, each as `<file>:<line> <form>`; every file is parsed. */
+export const timeoutOverridesUnder = (root: URL): readonly string[] =>
+  auditedSourceFiles(root).flatMap((file) =>
+    findTimeoutOverrides(fs.readFileSync(new URL(file, root), "utf8")).map((o) => `${file}:${o.line} ${o.form}`));

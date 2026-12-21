@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { findTimeoutOverrides, testSourceFiles } from "./sourceTokens.ts";
+import { auditedSourceFiles, findTimeoutOverrides, timeoutOverridesUnder } from "./sourceTokens.ts";
 import { TEST_TIMEOUT_MS } from "./testTimeout.ts";
 
 // A drift check between .github/workflows/ci.yml and the tools of this machine (the container image in development,
@@ -157,13 +160,29 @@ test("the override finder finds each form of a per-test timeout and nothing else
   assert.equal(found('test("a", () => { run({ input: { timeout: 30 } }); });'), 0, "fixture data is no override");
   assert.equal(found('// test("a", { timeout: 1 }, f)\ntest("b", () => {});'), 0, "a comment is no override");
   assert.equal(found('const t = `test("a", { timeout: 1 })`;'), 0, "a template is no override");
+  assert.equal(found('const slow: { timeout: number } = { timeout: 5 };\ntest("a", slow, () => {});'), 1, "(b) a typed shared options object");
+  assert.equal(found('const timeout = false;\ntest("a", { skip: timeout }, () => {});'), 0, "a value named timeout is no property");
+  assert.equal(found("const testTimeout = true;\nvi.setConfig({ globals: testTimeout });"), 0, "vi.setConfig with testTimeout as a value is no override");
+});
+
+test("the tree audit parses every file under test/ and web/src/, a positional timeout and a setup file's setConfig included", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "timeout-audit-"));
+  try {
+    fs.mkdirSync(path.join(dir, "test"));
+    fs.mkdirSync(path.join(dir, "web", "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "test", "a.test.ts"), 'it("a", () => {}, 5);\n');
+    fs.writeFileSync(path.join(dir, "web", "src", "test-setup.ts"), "\nvi.setConfig({ testTimeout: 5 });\n");
+    const audited = pathToFileURL(`${dir}/`);
+    assert.ok(auditedSourceFiles(audited).includes("web/src/test-setup.ts"), "the audit does not list web/src/test-setup.ts");
+    assert.deepEqual(
+      [...timeoutOverridesUnder(audited)].sort(),
+      ["test/a.test.ts:1 it positional timeout", "web/src/test-setup.ts:2 vi.setConfig testTimeout"],
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("no test file sets its own per-test timeout", () => {
-  const overrides = testSourceFiles(root).flatMap((file) => {
-    const text = fs.readFileSync(new URL(file, root), "utf8");
-    // Every form names timeout or testTimeout, so a file whose text names neither needs no parse.
-    return /timeout|Timeout/.test(text) ? findTimeoutOverrides(text).map((o) => `${file}:${o.line} ${o.form}`) : [];
-  });
-  assert.deepEqual(overrides, [], "these tests set their own timeout; TEST_TIMEOUT_MS of test/testTimeout.ts is the one rule");
+  assert.deepEqual(timeoutOverridesUnder(root), [], "these tests set their own timeout; TEST_TIMEOUT_MS of test/testTimeout.ts is the one rule");
 });
