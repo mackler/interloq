@@ -1,8 +1,8 @@
 // Issue #243: the OpenQuestions service, the run's registry of disputes put to the developer beside the run, with the
 // producers of their questions, and the end of the run by a question answered q.
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Deferred, Effect, Exit, Fiber, type Layer } from "effect";
 import { UserStopped } from "../src/errors.ts";
 import { numberedOptions, openBeside, type QuestionDraft } from "../src/offer.ts";
@@ -42,12 +42,14 @@ const webUi = async (): Promise<{ ui: WebUi; events: RunEvent[] }> => {
   return { ui: await Effect.runPromise(makeWebUi((e) => Effect.sync(() => void events.push(e)))), events };
 };
 const besidePrompt = async (events: readonly RunEvent[]): Promise<number> => {
-  for (let i = 0; i < 500; i++) {
+  let prompt: number | undefined;
+  await waitUntil(() => {
     const found = events.filter((e) => e._tag === "Asked" && e.beside !== null).pop();
-    if (found?._tag === "Asked") return found.prompt;
-    await sleep(2);
-  }
-  throw new Error("no beside prompt");
+    prompt = found?._tag === "Asked" ? found.prompt : undefined;
+    return prompt !== undefined;
+  }, "beside prompt");
+  if (prompt === undefined) throw new Error("no beside prompt");
+  return prompt;
 };
 
 test("a dispute answered through its question is peeked while in its loop, and stays until acknowledged", async () => {

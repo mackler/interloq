@@ -27,8 +27,8 @@ export const LIVE_LONG_NAME = "npm run test:unit -- " + Array.from({ length: 12 
 export const LIVE_RED_TEXT = "red line";
 /** The length of the long line, which the panel wraps and never cuts. */
 export const LIVE_LONG_LINE = 700;
-/** How often the scripted process prints a tick, in milliseconds. */
-export const LIVE_TICK_MS = 300;
+/** How often the scripted process prints a tick, in milliseconds: a named tier of e2e/timing.ts, re-exported. */
+export { LIVE_TICK_MS } from "./timing.ts";
 
 /** Issue #41: the sentence that ends the timing statement of the argumentStructure scenario, which L47 looks for last. */
 export const ARGUMENT_TIMING_MARKER = "This is the last sentence of the timing statement.";

@@ -110,16 +110,6 @@ export const until = async (test: () => boolean, what: string, ms = EVENT_WAIT_M
   }
 };
 
-/**
- * The run-level bound: it bounds only the wait for suite run n's start (`suiteStarted`) and for the run's end (`exit`),
- * which cover the scripted run's planning, reviews, execution and git and tracker work, never a suite event; a 2 s bound
- * there would fail under `npm test`'s parallel load when nothing is wrong. Every suite event is waited for 2 s after the
- * suite run it concerns started. It is 60 s, about four times the slowest scripted run observed beside `npm test`'s other
- * stages (comparable runs took 4 to 15 s): a 10 s bound failed scenarios (6c), (9) and (19) in the first suite run of
- * issue #261's run of 26 Nov 2026 with runs that were slow, not stuck.
- */
-export const RUN_LEVEL_MS = 60_000;
-
 export type SuiteParts = Extract<UiEvent, { _tag: "SuiteParts" }>;
 export const partsEvents = (notified: readonly UiEvent[], n?: number): readonly SuiteParts[] =>
   notified.filter((e): e is SuiteParts => e._tag === "SuiteParts" && (n === undefined || (e.phase.kind === "suite" && e.phase.n === n)));
@@ -158,7 +148,7 @@ export const startRun = (suite: readonly ScriptedSuiteResult[], options: TestOpt
     partsSeen: (count: number, n?: number) => until(() => partsEvents(probe.ui.notified, n).length >= count, `${count} SuiteParts events`),
     /** Waits until suite run n's counts file holds at least `lines` newlines. */
     linesWritten: (lines: number, n = 1) => until(() => counts(n).split("\n").length - 1 >= lines, `${lines} lines in the counts file`),
-    suiteStarted: (n = 1) => until(() => probe.suite.runs.length >= n, `suite run ${n}`, RUN_LEVEL_MS),
+    suiteStarted: (n = 1) => until(() => probe.suite.runs.length >= n, `suite run ${n}`),
     /** Stop task, awaited to its end: never while the test holds a gate the interrupted run must pass. */
     stop: () => within("the run's end after Stop task", Effect.runPromise(Fiber.interrupt(fiber))),
     /** Stop task whose request (`requested`) is acknowledged apart from its completion (`done`). */
@@ -168,7 +158,7 @@ export const startRun = (suite: readonly ScriptedSuiteResult[], options: TestOpt
       const done = Effect.runPromise(Effect.sync(acknowledge).pipe(Effect.andThen(Fiber.interrupt(fiber))));
       return { requested, done };
     },
-    exit: (ms = RUN_LEVEL_MS) => within("the run's end", Effect.runPromise(Fiber.await(fiber)), ms),
+    exit: () => within("the run's end", Effect.runPromise(Fiber.await(fiber))),
   };
 };
 

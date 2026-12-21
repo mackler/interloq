@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Effect, Exit, Fiber } from "effect";
 import { exitCodeOf, program } from "../src/program.ts";
 import { attachedHeading, commandReportsText, suiteStoppedQuestion, fallenCountsText, FULL_SUITE_PHASE, SUITE_OUTPUT_NAME, suiteFailedLine, suitePassedLine, suiteRepeatLine, suiteStoppedText, TRANSPORT_ANSWERS } from "../src/prompts.ts";
@@ -77,7 +78,7 @@ test("(c) no suite command: no suite run, and the run finishes after the work re
 test("(d) Stop task during the suite ends the run with 130", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { ...one, suite: ["hang"], config: { suiteCommand: SUITE } });
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
-  for (let i = 0; i < 600 && probe.suite.runs.length === 0; i++) await sleep(50);
+  await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   assert.equal(probe.suite.runs.length, 1, "the suite did not start");
   await Effect.runPromise(Fiber.interrupt(fiber));
   const exit = await Effect.runPromise(Fiber.await(fiber));
@@ -220,7 +221,7 @@ test("(n) a failing suite's Finished carries its exit code", async () => {
 test("(o) Stop task during the suite leaves a Finished with Stopped as its last output event", async () => {
   const { wiring, probe } = testWiring(tempRepo(), { ...one, suite: ["hang"], config: { suiteCommand: SUITE } });
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
-  for (let i = 0; i < 600 && probe.suite.runs.length === 0; i++) await sleep(50);
+  await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 130);
   const events = suiteOutputs(probe.ui.outputs);

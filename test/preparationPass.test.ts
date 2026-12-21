@@ -2,6 +2,7 @@
 // choice of the next item, its wake, and stopItem, stop and shutdown, none of which waits for a preparation's cleanup.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Effect, Option, Ref, Result, type Scope } from "effect";
 import { preparationMarkerLine, runCommentKey } from "../src/itemComments.ts";
 import { type PreparationOutcome } from "../src/preparation.ts";
@@ -17,12 +18,7 @@ const ON: PreparationKept = switched(PREPARATION_KEPT_OFF, true);
 const commentsOf = (record: PreparationRecord): ItemComment[] => Result.getOrThrow(preparedComments(runCommentKey(record.key), [], record)).map((c, i) => ({ id: seededId(`${record.key}-${i}`), body: c.text, created: "t" }));
 const setAside = (item: TrackerItem, generation: number, key = `k-${item.id}`): ItemComment[] => commentsOf({ _tag: "SetAside", key, digest: digestOf(item), generation, date: "d", cause: { _tag: "Paused", phase: "questions", question: "?" } });
 const preparedFor = (item: TrackerItem): ItemComment[] => commentsOf({ _tag: "Prepared", key: `p-${item.id}`, digest: digestOf(item), count: 0, generation: 1, date: "d" });
-const until = async (what: string, check: () => boolean | Promise<boolean>) => {
-  for (let waited = 0; !(await check()); waited += 5) {
-    if (waited > 10_000) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-};
+const until = (what: string, check: () => boolean | Promise<boolean>): Promise<void> => waitUntil(check, what);
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
 type Script = Readonly<{ outcome?: PreparationOutcome; gate?: Promise<void>; cleanup?: Promise<void> }>;

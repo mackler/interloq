@@ -18,15 +18,26 @@ const withUi = async (): Promise<{ ui: WebUi; events: RunEvent[] }> => {
   const ui = await run(makeWebUi((e) => Effect.sync(() => void events.push(e))));
   return { ui, events };
 };
-/** Waits until the Ui has a pending prompt. */
-const pendingPrompt = async (ui: WebUi): Promise<number> => {
-  for (let i = 0; i < 200; i++) {
-    const p = await run(ui.pending);
-    if (p !== null) return p.prompt;
-    await sleep(2);
-  }
-  throw new Error("no prompt became pending");
+/** Waits, bounded by EVENT_WAIT_MS, until `read` gives a value, and returns it; rejects naming `what` otherwise. */
+const awaited = async <A>(read: () => A | undefined | Promise<A | undefined>, what: string): Promise<A> => {
+  let found: { readonly value: A } | undefined;
+  await waitUntil(async () => {
+    const value = await read();
+    if (value !== undefined) found = { value };
+    return found !== undefined;
+  }, what);
+  if (found === undefined) throw new Error(`no ${what}`);
+  return found.value;
 };
+type AskedEvent = Extract<RunEvent, { readonly _tag: "Asked" }>;
+/** The prompt of the last Asked event the predicate accepts, once at least `count` of them were published. */
+const lastAsked = (events: readonly RunEvent[], accept: (e: AskedEvent) => boolean, count: number): number | undefined => {
+  const found = events.filter((e): e is AskedEvent => e._tag === "Asked" && accept(e));
+  return found.length >= count ? found[found.length - 1]?.prompt : undefined;
+};
+/** Waits until the Ui has a pending prompt. */
+const pendingPrompt = (ui: WebUi): Promise<number> =>
+  awaited(async () => (await run(ui.pending))?.prompt, "pending prompt");
 
 test("say, notify, and a prompt with its answer become events in order", async () => {
   const { ui, events } = await withUi();
@@ -394,26 +405,14 @@ test("an interruption during the countdown withdraws the prompt and publishes no
 /** The Asked events published for a prompt. */
 const askedFor = (events: readonly RunEvent[], prompt: number) => events.filter((e) => e._tag === "Asked" && e.prompt === prompt);
 /** Waits until the events hold a frame's Asked (one with `deciding`) for the question, and returns its prompt. */
-const framePrompt = async (events: readonly RunEvent[], question: number, count = 1): Promise<number> => {
-  for (let i = 0; i < 200; i++) {
-    const found = events.filter((e) => e._tag === "Asked" && e.deciding === question);
-    if (found.length >= count) {
-      const last = found[found.length - 1];
-      if (last._tag === "Asked") return last.prompt;
-    }
-    await sleep(2);
-  }
-  throw new Error(`no frame was opened for question ${question}`);
-};
+const framePrompt = (events: readonly RunEvent[], question: number, count = 1): Promise<number> =>
+  awaited(() => lastAsked(events, (e) => e.deciding === question, count), `frame opened for question ${question}`);
 /** Waits until the pending prompt is a different one from `not`. */
-const pendingOther = async (ui: WebUi, not: number): Promise<number> => {
-  for (let i = 0; i < 200; i++) {
+const pendingOther = (ui: WebUi, not: number): Promise<number> =>
+  awaited(async () => {
     const p = await run(ui.pending);
-    if (p !== null && p.prompt !== not) return p.prompt;
-    await sleep(2);
-  }
-  throw new Error("no other prompt became pending");
-};
+    return p !== null && p.prompt !== not ? p.prompt : undefined;
+  }, "other pending prompt");
 
 test("a frame's Asked carries the question it decides and no countdown; an answer to it is returned as Answered", async () => {
   const { ui, events } = await withUi();
@@ -604,17 +603,8 @@ test("issue #215: a wait opened through openWait is ended through endWait, and e
 // ---- Issue #243: a question open beside the running run ----
 
 /** Waits until the events hold an Asked with `beside` for the question, and returns its prompt. */
-const besidePrompt = async (events: readonly RunEvent[], question: number, count = 1): Promise<number> => {
-  for (let i = 0; i < 200; i++) {
-    const found = events.filter((e) => e._tag === "Asked" && e.beside === question);
-    if (found.length >= count) {
-      const last = found[found.length - 1];
-      if (last._tag === "Asked") return last.prompt;
-    }
-    await sleep(2);
-  }
-  throw new Error(`no beside prompt was opened for question ${question}`);
-};
+const besidePrompt = (events: readonly RunEvent[], question: number, count = 1): Promise<number> =>
+  awaited(() => lastAsked(events, (e) => e.beside === question, count), `beside prompt opened for question ${question}`);
 const recorder = () => {
   const taken: string[] = [];
   return { taken, onTaken: (t: string) => Effect.sync(() => { taken.push(t); return "kept" as const; }) };

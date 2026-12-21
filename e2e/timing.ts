@@ -48,3 +48,13 @@ export const PAGE_POLL_MS = 500;
 export const FAST_PAGE_POLL_MS = 250;
 /** How often a scenario server checks that the Playwright runner that started it still exists (suite run 9 of #219). */
 export const RUNNER_CHECK_MS = 1_000;
+/** The suiteParts scenario's staged suite (issue #261): the wait before its first part starts, long enough for test (42)
+ * to see all three parts listed not started before any runs. */
+export const SUITE_PART_FIRST_DELAY_MS = 6_000;
+/** The same suite's wait before each later start or end of a part, long enough for the page to show each state. */
+export const SUITE_PART_NEXT_DELAY_MS = 3_000;
+/** The suitePartsLayout and suitePartsShortLayout suites' wait before each line, which only orders the lines for L50 to
+ * L50b, which measure the rows once part 2 runs. */
+export const SUITE_PART_LAYOUT_DELAY_MS = 1_000;
+/** How often the liveOutput scenarios' scripted process prints a tick, in milliseconds (issue #221). */
+export const LIVE_TICK_MS = 300;

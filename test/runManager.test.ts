@@ -933,7 +933,7 @@ test("issue #49: a run's output is broadcast to a subscriber, kept out of its ev
   const replay = await run(manager.replay);
   assert.ok(!JSON.stringify(replay).includes("Read a.txt"));
   await run(manager.stop(manager.incarnation, id as number));
-  for (let i = 0; i < 200 && (await run(manager.current)).implementation !== null; i++) await sleep(10);
+  await waitUntil(async () => (await run(manager.current)).implementation === null, "empty implementation slot");
   await run(uis[0]!.output(event));
   assert.equal(outputs.length, 1);
 });

@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Effect, Fiber } from "effect";
 import { exitCodeOf, program } from "../src/program.ts";
 import { FULL_SUITE_PHASE, suitePassedLine } from "../src/prompts.ts";
@@ -30,7 +31,7 @@ test("no program-generated success appears on the page or in conversation.md unt
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   };
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
-  for (let i = 0; i < 600 && probe.suite.runs.length === 0; i++) await sleep(50);
+  await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   assert.equal(probe.suite.runs.length, 1, "the suite did not start");
   await sleep(100);
   assert.ok(probe.ui.notified.some((e) => e._tag === "ClaudeSaid" && e.text === CLAIM), "the premature claim was not notified");

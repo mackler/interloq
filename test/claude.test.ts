@@ -2213,7 +2213,7 @@ test("issue #49: an interrupted execution call ends its open command Unknown on 
     },
   ]);
   const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
-  for (let i = 0; i < 200 && fake.ui.outputs.length === 0; i++) await sleep(5);
+  await waitUntil(() => fake.ui.outputs.length > 0, "live output event");
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.deepEqual(fake.ui.outputs.map((e) => (e._tag === "Finished" ? `Finished ${e.status._tag}` : e._tag)), ["Started", "Finished Unknown"]);
 });
@@ -2231,7 +2231,7 @@ test("issue #49 (W1-R1-1): a background task's end reaches the live panel when S
   fake.sdk.hangingOutputFiles.add("/tmp/hang.out");
   fake.sdk.outputFiles.set("/tmp/hang.out", "never read\n");
   const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
-  for (let i = 0; i < 200 && !fake.sdk.outputReads.includes("/tmp/hang.out"); i++) await sleep(5);
+  await waitUntil(() => fake.sdk.outputReads.includes("/tmp/hang.out"), "read of the task's output file");
   assert.ok(fake.sdk.outputReads.includes("/tmp/hang.out"));
   await Effect.runPromise(Fiber.interrupt(fiber));
   const ofTask = fake.ui.outputs.filter((e) => e._tag !== "Touched" && e.key === "task:b1");

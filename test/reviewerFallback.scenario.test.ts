@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 import { Clock, Effect, FileSystem, Layer } from "effect";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -156,9 +157,8 @@ test("(8) a Codex reply invalid, its repair turn declined and the fallback's rep
 
 // Issue #278: the records guard of a fallback turn never takes a write of Interloq's own for an edit.
 const oneStep = { stages: [{ number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }] }] };
-// The safety release of test (9) only ends a test whose fallback guard never compares while the write is held. 5 s failed
-// the test under npm test's load in suite run 3 of issue #261's run of 15 Dec 2026 while the guard compared correctly.
-const SAFETY_RELEASE_MS = 60_000;
+// The safety release of test (9) only ends a test whose fallback guard never compares while the write is held; it fires
+// after EVENT_WAIT_MS of test/testTimeout.ts, the shared bound of a wait for the program's progress (issue #258).
 
 /**
  * A platform whose first write of a path `matches` accepts is held, once the file has landed and before the Store can
@@ -215,9 +215,9 @@ test("(9) a code review's whole part writes its raw reply's temporary file, held
       fallbackReviews: [{ issues: [], onStart: () => { fallbackStartedAt = ++order; startFallback(); }, gate: () => entered }],
       execs: [finished],
       execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }],
-      // The safety release, 60 s after the hold and cleared once the write is released, only keeps a run that never
+      // The safety release, EVENT_WAIT_MS after the hold and cleared once the write is released, only keeps a run that never
       // compares from hanging; the test fails where it fired. 5 s fired first under npm test's load while the guard compared.
-      platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); safetyTimer = setTimeout(() => release(true), SAFETY_RELEASE_MS); }, released),
+      platform: heldWrite((p) => /review-\d+-whole\.json\.tmp-/u.test(p), () => { enteredAt = ++order; enter(); safetyTimer = setTimeout(() => release(true), EVENT_WAIT_MS); }, released),
       // The held write is released only 500 ms after the fallback's guard began comparing: a guard that waits for the write
       // completes only after that, and one that does not compares while the temporary file is held and unjournaled.
       store: (store) => ({

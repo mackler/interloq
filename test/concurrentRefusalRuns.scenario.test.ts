@@ -18,8 +18,8 @@ import type { UiEvent } from "../src/uiEvents.ts";
 import type { WaitId } from "../src/waits.ts";
 import { fakeTrackerOf, finished, heldClock, runDirOf, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
+import { within } from "./suitePartsHarness.ts";
 
-const RUN_LEVEL_MS = 60_000;
 const START = Date.UTC(2026, 10, 27, 0, 13);
 const RETRY_MS = USAGE_LIMIT_RETRY_SECONDS * 1000;
 const UNREAD = "You've hit your usage limit. Try again later.";
@@ -63,10 +63,7 @@ const runOf = () => {
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));
   const exit = () =>
-    Promise.race([
-      Effect.runPromise(Fiber.await(fiber)),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`the run did not end within ${RUN_LEVEL_MS / 1000} s`)), RUN_LEVEL_MS).unref()),
-    ]);
+    within("the run's end", Effect.runPromise(Fiber.await(fiber)));
   const retrySleeps = () => held.sleeps().filter((ms) => ms === RETRY_MS).length;
   /** Waits until `n` retry sleeps were registered and `waits` begin events published. */
   const reached = (n: number) =>

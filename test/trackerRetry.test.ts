@@ -4,6 +4,7 @@
 // whose records are held and whose question has no offer) and, once, the run's (runTrackerEnv, over testLayer).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Cause, Clock, Effect, Exit, Fiber, Option, Ref, Result } from "effect";
 import { USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 import type { RunEvent } from "../src/protocol.ts";
@@ -154,7 +155,7 @@ test("an interruption during a wait interrupts the request", async () => {
   const t = await setup([], 2, 60);
   await t.failNext("read", unreached());
   const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
-  for (let waited = 0; tagged(t.ui.notified, "TrackerRetrying").length === 0 && waited < 5000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitUntil(() => tagged(t.ui.notified, "TrackerRetrying").length > 0, "TrackerRetrying event");
   assert.equal(tagged(t.ui.notified, "TrackerRetrying").length, 1, "the wait never began");
   const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
   assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
@@ -539,7 +540,7 @@ test("#219: the developer ends the rate-limit wait early and the read is made at
   const t = await setup();
   await Effect.runPromise(t.fake.failNext("read", rateLimited(3600)));
   const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
-  for (let waited = 0; tagged(t.ui.notified, "TrackerRateLimitWaiting").length === 0 && waited < 5000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitUntil(() => tagged(t.ui.notified, "TrackerRateLimitWaiting").length > 0, "TrackerRateLimitWaiting event");
   const [announced] = tagged(t.ui.notified, "TrackerRateLimitWaiting");
   assert.ok(announced?._tag === "TrackerRateLimitWaiting", "the wait never began");
   assert.equal(await Effect.runPromise(t.ui.endWait(announced.wait as never)), "ended");
@@ -552,7 +553,7 @@ test("#219: an interruption during the rate-limit wait ends the request", async 
   const t = await setup();
   await Effect.runPromise(t.fake.failNext("read", rateLimited(3600)));
   const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
-  for (let waited = 0; tagged(t.ui.notified, "TrackerRateLimitWaiting").length === 0 && waited < 5000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitUntil(() => tagged(t.ui.notified, "TrackerRateLimitWaiting").length > 0, "TrackerRateLimitWaiting event");
   const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
   assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
 });

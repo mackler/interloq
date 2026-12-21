@@ -32,7 +32,7 @@ import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOp
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
-import { CALL_HOLD_MS, PLANNING_HOLD_MS, RUNNER_CHECK_MS } from "./timing.ts";
+import { CALL_HOLD_MS, PLANNING_HOLD_MS, RUNNER_CHECK_MS, SUITE_PART_FIRST_DELAY_MS, SUITE_PART_LAYOUT_DELAY_MS, SUITE_PART_NEXT_DELAY_MS } from "./timing.ts";
 /** The step part's refusal's stated reset, ten minutes ahead: data of the scenario, not a wait of the test. */
 const TEN_MINUTES_MS = 600_000;
 
@@ -606,12 +606,12 @@ SCENARIOS.suiteParts = {
     {
       stages: [
         { append: announce(SUITE_PART_NAMES) },
-        { append: partStarted(U), afterMs: 6000 },
-        { append: partEnded(U), afterMs: 3000 },
-        { append: partStarted(W), afterMs: 3000 },
-        { append: partEnded(W), afterMs: 3000 },
-        { append: partStarted(C), afterMs: 3000 },
-        { append: partEnded(C), afterMs: 3000 },
+        { append: partStarted(U), afterMs: SUITE_PART_FIRST_DELAY_MS },
+        { append: partEnded(U), afterMs: SUITE_PART_NEXT_DELAY_MS },
+        { append: partStarted(W), afterMs: SUITE_PART_NEXT_DELAY_MS },
+        { append: partEnded(W), afterMs: SUITE_PART_NEXT_DELAY_MS },
+        { append: partStarted(C), afterMs: SUITE_PART_NEXT_DELAY_MS },
+        { append: partEnded(C), afterMs: SUITE_PART_NEXT_DELAY_MS },
       ],
       result: { _tag: "Passed", output: "all passed\n", ms: 21_000 },
     },
@@ -621,7 +621,7 @@ const [LU, LW] = SUITE_PART_LONG_NAMES;
 SCENARIOS.suitePartsLayout = {
   ...SCENARIOS.converge,
   config: { suiteCommand: "./suite.sh" },
-  suite: [{ stages: [{ append: announce(SUITE_PART_LONG_NAMES) }, { append: partStarted(LU), afterMs: 1000 }, { append: partEnded(LU), afterMs: 1000 }, { append: partStarted(LW), afterMs: 1000 }], result: "hang" }],
+  suite: [{ stages: [{ append: announce(SUITE_PART_LONG_NAMES) }, { append: partStarted(LU), afterMs: SUITE_PART_LAYOUT_DELAY_MS }, { append: partEnded(LU), afterMs: SUITE_PART_LAYOUT_DELAY_MS }, { append: partStarted(LW), afterMs: SUITE_PART_LAYOUT_DELAY_MS }], result: "hang" }],
 };
 // Issue #261 (S93): the suitePartsLayout scenario with one-letter part names, so a running part's time would fit beside
 // its name on one line and L50b sees where the CSS puts it.
@@ -629,7 +629,7 @@ const [SA, SB] = SUITE_PART_SHORT_NAMES;
 SCENARIOS.suitePartsShortLayout = {
   ...SCENARIOS.converge,
   config: { suiteCommand: "./suite.sh" },
-  suite: [{ stages: [{ append: announce(SUITE_PART_SHORT_NAMES) }, { append: partStarted(SA), afterMs: 1000 }, { append: partEnded(SA), afterMs: 1000 }, { append: partStarted(SB), afterMs: 1000 }], result: "hang" }],
+  suite: [{ stages: [{ append: announce(SUITE_PART_SHORT_NAMES) }, { append: partStarted(SA), afterMs: SUITE_PART_LAYOUT_DELAY_MS }, { append: partEnded(SA), afterMs: SUITE_PART_LAYOUT_DELAY_MS }, { append: partStarted(SB), afterMs: SUITE_PART_LAYOUT_DELAY_MS }], result: "hang" }],
 };
 // Issue #120: the server of a project whose tracker cannot be reached: no tracker is configured, so each tab shows a notice.
 SCENARIOS.noTracker = SCENARIOS.converge;

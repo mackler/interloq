@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 import { Effect } from "effect";
 import type { CollectedIssue } from "../src/correctionScope.ts";
 import { program } from "../src/program.ts";
@@ -160,12 +161,13 @@ const withdrawalScript = (answers: TestOptions["answers"], after: readonly never
   answers,
 });
 /**
- * Settles with the first defined value `check` gives, checked every 20 ms; rejects naming `what` when `ms` has passed or
+ * Settles with the first defined value `check` gives, checked every 20 ms; rejects naming `what` when `ms` (EVENT_WAIT_MS
+ * unless its own deadline is under test) has passed or
  * `stop` aborts. Its deadline is a timer of its own, independent of `check`: a check still pending at the deadline does
  * not hold the poll, and a result that arrives after the poll settled is ignored. It clears its timers and its listener
  * on every exit, so it schedules nothing after it settles (W2-R1-S9-3, W4-R1-S24-2).
  */
-const pollUntil = <A>(check: () => A | undefined | Promise<A | undefined>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+const pollUntil = <A>(check: () => A | undefined | Promise<A | undefined>, what: string, stop: AbortSignal, ms = EVENT_WAIT_MS): Promise<A> =>
   new Promise<A>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -190,8 +192,8 @@ const pollUntil = <A>(check: () => A | undefined | Promise<A | undefined>, ms: n
     stop.addEventListener("abort", onAbort, { once: true });
     void tick();
   });
-/** `promise`, or a rejection naming `what` after `ms` or when `stop` aborts; its timer is cleared as soon as either side settles. */
-const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+/** `promise`, or a rejection naming `what` after `ms` (EVENT_WAIT_MS unless its own deadline is under test) or when `stop` aborts; its timer is cleared as soon as either side settles. */
+const bounded = <A>(promise: Promise<A>, what: string, stop: AbortSignal, ms = EVENT_WAIT_MS): Promise<A> =>
   new Promise<A>((resolve, reject) => {
     let settled = false;
     const end = (settle: () => void): void => {
@@ -223,7 +225,7 @@ test("case 6, a withdrawal answered for Claude Code's position: no amendment, th
   try {
     // The amendment reply is scripted so that a defective run writes the amendment rather than halting for want of a step.
     const { probe, code } = runProgram(withdrawalScript([{ beside: "2" }], [amendment(ID) as never]), stop.signal);
-    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    assert.equal(await bounded(code, "the run's end", stop.signal), 0);
     assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"), "no amendment");
     assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])));
     assert.ok(!exists(probe.dir, "planning-2"));
@@ -238,7 +240,7 @@ test("case 7, the withdrawal answered for Codex's position at the final boundary
   try {
     const { probe, code } = runProgram(withdrawalScript([{ beside: "1" }], [{ output: noQuestions } as never], 3), stop.signal);
     // A defective run dies at a planning step it was not scripted for; the amendment's assertion comes first.
-    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch(() => -1);
+    const ended = await bounded(code, "the run's end", stop.signal).catch(() => -1);
     assert.ok(!amendmentAsked(probe), "no amendment call");
     assert.equal(ended, 0);
     assert.ok(!exists(probe.dir, "execution-1/report-amendment.json"));
@@ -258,14 +260,14 @@ test("case 8, the withdrawal unanswered when the loop ends and answered for Code
   let answered: () => void = () => {};
   const given = new Promise<void>((r) => (answered = r));
   try {
-    const script = withdrawalScript([{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
+    const script = withdrawalScript([{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }], [{ output: noQuestions } as never], 3);
     const gate = async (): Promise<void> => {
-      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+      try { await bounded(given, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
       await new Promise((r) => setTimeout(r, 200));
     };
     const { probe, code } = runProgram({ ...script, suite: [{ gate, result: passed }, passed, passed, passed, passed, passed] }, stop.signal);
     ref.probe = probe;
-    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch(() => -1);
+    const ended = await bounded(code, "the run's end", stop.signal).catch(() => -1);
     assert.deepEqual(failures.map(String), []);
     assert.ok(read(probe.dir, "conversation.md").includes(prompts.correctionsWithdrawnLine("Work review 1", [collected(ID, 1)])), "the withdrawn line");
     assert.ok(![...probe.planner.history.values()].flat().some((p) => p.includes("by an amendment of that report") && p.includes(ID)), "no amendment call names the id");
@@ -291,7 +293,7 @@ test("case 9, the amendment call reads the report the Store loads, not the one t
       partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
       store: (store) => ({ ...store, loadExecution: (phase: number) => Effect.map(store.loadExecution(phase), (o) => ({ ...o, summary: `${o.summary} ${MARKER}` })) }),
     }, stop.signal);
-    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    assert.equal(await bounded(code, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
     assert.ok(prompt?.includes(MARKER), "the prompt carries the report as the Store loads it");
     assert.equal(probe.reviewer.partPrompts.length, 2, "cycle 3 reviews the amendment by the whole-work request alone (issue #273)");
@@ -315,7 +317,7 @@ test("case 10, an id accepted in part in cycle 1, raised again and rejected in c
       reviews: [{ issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }, { issues: [] }],
       partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(ID, "records")] }, { issues: [] }, { issues: [] }] },
     }, stop.signal);
-    assert.equal(await bounded(code, 240_000, "the run's end", stop.signal), 0);
+    assert.equal(await bounded(code, "the run's end", stop.signal), 0);
     const [prompt] = amendmentPrompts(probe);
     assert.ok(prompt?.includes(CYCLE_1), "cycle 1's entry is in the prompt");
     assert.ok(prompt?.includes(CYCLE_2), "cycle 2's entry is in the prompt");
@@ -346,7 +348,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     const gated: { wait: Promise<unknown> | null } = { wait: null };
     const when = async (): Promise<void> => {
       try {
-        await (gated.wait = pollUntil(withdrawalPresented, 120_000, "the presentation of the withdrawal question", stop.signal));
+        await (gated.wait = pollUntil(withdrawalPresented, "the presentation of the withdrawal question", stop.signal));
       } catch (e) {
         failAndStop(failures, stop)(e);
         throw e;
@@ -365,7 +367,7 @@ test("case 13, a withdrawal answered for Claude Code's position in cycle 3, befo
     }, stop.signal);
     ref.dir = () => probe.dir;
     ref0.probe = probe;
-    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    const ended = await bounded(code, "the run's end", stop.signal).catch((e: unknown) => e);
     // Whether the gate failed first: its failAndStop recorded the failure and aborted the run before the outer wait settled.
     const causedBy = failures.slice();
     // Stop the program, and a gate still polling, before awaiting the gate (W6-R1-S24-1).
@@ -417,17 +419,17 @@ test("case 11, an answer to the review's idle question given while the amendment
     try {
       const gate = async (): Promise<void> => {
         inFlight();
-        try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), 60_000, "the idle answer's take", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+        try { await pollUntil(() => ((ref.probe?.ui.takes ?? []).some((t) => t.text === "1") ? true : undefined), "the idle answer's take", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
       };
       const { probe, code } = runProgram({
         config: { ...config, maxIdleRounds: 1 },
         steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), { ...amendment(ID), gate }, { output: noQuestions }],
         reviews: Array.from({ length: 8 }, () => ({ issues: [] })),
         partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }, { issues: [] }] },
-        answers: [{ beside: "1", when: () => bounded(amending, 120_000, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
+        answers: [{ beside: "1", when: () => bounded(amending, "the amendment call", stop.signal).catch(failAndStop(failures, stop)) }],
       }, stop.signal);
       ref.probe = probe;
-      const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+      const ended = await bounded(code, "the run's end", stop.signal).catch((e: unknown) => e);
       assert.deepEqual(failures.map(String), []);
       assert.deepEqual(probe.ui.takes.filter((t) => t.text === "1").map((t) => t.taken), ["kept"], "the answer is accepted");
       assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
@@ -447,7 +449,7 @@ test("case 11, an answer to the review's idle question given while the amendment
     const given = new Promise<void>((r) => (answered = r));
     try {
       const gate = async (): Promise<void> => {
-        try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+        try { await bounded(given, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
         await new Promise((r) => setTimeout(r, 200));
       };
       const { probe, code } = runProgram({
@@ -455,11 +457,11 @@ test("case 11, an answer to the review's idle question given while the amendment
         steps: [{ output: noQuestions, plan: "v1" }, response(disposition(ID, "records")), response(disposition(Z, "records", "rejected")), amendment(ID)],
         reviews: Array.from({ length: 5 }, () => ({ issues: [] })),
         partReviews: { "stage-1": [{ issues: [scoped(ID, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
-        answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
+        answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
         suite: [{ gate, result: passed }, passed, passed, passed],
       }, stop.signal);
       ref.probe = probe;
-      const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+      const ended = await bounded(code, "the run's end", stop.signal).catch((e: unknown) => e);
       assert.deepEqual(failures.map(String), []);
       assert.equal(ended, 0, ended === 0 ? "" : read(probe.dir, "conversation.md").slice(-3000));
       // The idle question is withdrawn when the loop ends, so the late answer is refused or never taken; never kept.
@@ -484,7 +486,7 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
   const given = new Promise<void>((r) => (answered = r));
   try {
     const gate = async (): Promise<void> => {
-      try { await bounded(given, 120_000, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
+      try { await bounded(given, "the late answer", stop.signal); } catch (e) { failAndStop(failures, stop)(e); }
       await new Promise((r) => setTimeout(r, 200));
     };
     const { probe, code } = runProgram({
@@ -492,11 +494,11 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
       // Issue #273: cycle 4 follows a batch of records alone, so its whole-work review is the one that finds the batch's record.
       reviews: Array.from({ length: 7 }, () => ({ issues: [], onCall: () => { const at = atReviewOf(ref.probe?.dir ?? null, 3); if (at.record !== null) atCycle4.seen ??= at; } })),
       partReviews: { "stage-1": [{ issues: [scoped(ID, "records"), scoped(B, "records")] }, { issues: [scoped(Z, "records")] }, { issues: [] }, { issues: [] }] },
-      answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), 120_000, "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
+      answers: [{ beside: "1", when: async () => { try { await pollUntil(() => workLoopFinished(ref.probe), "the work review's LoopFinished", stop.signal); } catch (e) { failAndStop(failures, stop)(e); } finally { answered(); } } }],
       suite: [{ gate, result: passed }, passed, passed, passed, passed, passed],
     }, stop.signal);
     ref.probe = probe;
-    const ended = await bounded(code, 240_000, "the run's end", stop.signal).catch((e: unknown) => e);
+    const ended = await bounded(code, "the run's end", stop.signal).catch((e: unknown) => e);
     assert.deepEqual(failures.map(String), []);
     assert.ok(exists(probe.dir, "execution-1/report-amendment.json"), read(probe.dir, "conversation.md").slice(-5000));
     assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: B, round: 1, text: AMENDED }], "the loop amended the correction still standing");
@@ -521,16 +523,16 @@ test("case 12, a dispute in the run's registry, unanswered when the loop amends 
 test("pollUntil rejects at its deadline while an asynchronous check is pending, and ignores a late result", async () => {
   const a = new AbortController();
   try {
-    const never = pollUntil(() => new Promise<true | undefined>(() => {}), 20, "a check that never settles", a.signal);
-    await assert.rejects(bounded(never, 1_000, "pollUntil's deadline", a.signal), /timed out after 20 ms: a check that never settles/);
+    const never = pollUntil(() => new Promise<true | undefined>(() => {}), "a check that never settles", a.signal, 20);
+    await assert.rejects(bounded(never, "pollUntil's deadline", a.signal, 1_000), /timed out after 20 ms: a check that never settles/);
   } finally {
     a.abort();
   }
   const b = new AbortController();
   try {
     let calls = 0;
-    const late = pollUntil(() => { calls += 1; return new Promise<true | undefined>((r) => setTimeout(() => r(true), 70)); }, 20, "a late check", b.signal);
-    await assert.rejects(bounded(late, 1_000, "pollUntil's deadline", b.signal), /timed out after 20 ms: a late check/);
+    const late = pollUntil(() => { calls += 1; return new Promise<true | undefined>((r) => setTimeout(() => r(true), 70)); }, "a late check", b.signal, 20);
+    await assert.rejects(bounded(late, "pollUntil's deadline", b.signal, 1_000), /timed out after 20 ms: a late check/);
     const after = calls;
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(calls, after, "no further call of the check after the poll settled");

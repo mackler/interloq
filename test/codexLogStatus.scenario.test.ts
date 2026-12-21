@@ -16,12 +16,7 @@ import { HALT, HALT_CAUSE, HALT_STDERR, HALTED_TEXT } from "./codexHalt270.ts";
 import { limitEntries } from "./limitEntries.ts";
 import { fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, steppingClock, tempRepo, testWiring } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
-
-/**
- * The bound of a whole scripted run's progress in real time: 60 s, because 10 s failed under `npm test`'s load in suite
- * run 1 of issue #270, as `RUN_LEVEL_MS` of `test/suitePartsHarness.ts` for the same reason.
- */
-const RUN_LEVEL_MS = 60_000;
+import { within } from "./suitePartsHarness.ts";
 
 const START = Date.UTC(2026, 10, 27, 0, 13);
 const read = (dir: string, file: string) => fs.readFileSync(path.join(dir, file), "utf8");
@@ -48,10 +43,9 @@ test("a code review whose two parts are refused with #261's halt waits for each,
     );
     assert.deepEqual(sleeps(), [interval, interval]);
     advance(interval);
-    const code = await Promise.race([
-      Effect.runPromise(Fiber.join(fiber)),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`the run did not end within ${RUN_LEVEL_MS / 1000} s; sleeps: ${JSON.stringify(sleeps())}`)), RUN_LEVEL_MS).unref()),
-    ]);
+    const code = await within("the run's end", Effect.runPromise(Fiber.join(fiber))).catch((e: unknown) => {
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; sleeps: ${JSON.stringify(sleeps())}`);
+    });
     ended = true;
     assert.equal(code, 0);
   } finally {

@@ -13,8 +13,8 @@ import { emptyRun, foldEvent, type RunView } from "../web/src/state.ts";
 import { longWaitNoticeOf } from "../web/src/longWait.ts";
 import { codexRetryTextAt, fakeTrackerOf, finished, heldClock, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 import { waitUntil } from "./eventWait.ts";
+import { within } from "./suitePartsHarness.ts";
 
-const RUN_LEVEL_MS = 60_000;
 const START = Date.UTC(2026, 10, 27, 0, 13);
 const refusalAt = (ms: number): string => `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or ${codexRetryTextAt(ms, "UTC")}.`;
 const LONG = refusalAt(START + 2 * 86_400_000);
@@ -44,10 +44,7 @@ export const overlapping = (store?: (s: StoreShape) => StoreShape) => {
   const held = heldClock(START);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)).pipe(Effect.provideService(Clock.Clock, held.clock)));
   const exit = () =>
-    Promise.race([
-      Effect.runPromise(Fiber.await(fiber)),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`the run did not end within ${RUN_LEVEL_MS / 1000} s`)), RUN_LEVEL_MS).unref()),
-    ]);
+    within("the run's end", Effect.runPromise(Fiber.await(fiber)));
   /** Both waits announced and asleep; the short one advanced past and the step part's next call made. Returns the two waits. */
   const shortEnded = async () => {
     await waitUntil(() => waitingOf(probe.ui.notified).length >= 2, () => `two waits expected; said: ${JSON.stringify(probe.ui.said.slice(-5))}`);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Effect, Fiber, Layer, Option, Result } from "effect";
 import { TrackerUnreachable } from "../src/errors.ts";
 import { runCommentKey } from "../src/itemComments.ts";
@@ -86,10 +87,7 @@ test("an interruption after the first question comment deletes every comment of 
   const holding = (t: TrackerShape): TrackerShape => ({ ...t, comment: (id, text) => Effect.suspend(() => (++written === 2 ? Effect.promise(() => gate) : Effect.void)).pipe(Effect.andThen(t.comment(id, text))) });
   const s = setup(twoQuestions, fakeTrackerOf([ITEM]), holding);
   const fiber = Effect.runFork(s.prepare());
-  for (let waited = 0; written < 2; waited += 10) {
-    if (waited > 60_000) assert.fail("the second question comment was never written");
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await waitUntil(() => written >= 2, "write of the second question comment");
   assert.equal(((await s.held()).comments ?? []).length, 1);
   await Effect.runPromise(Fiber.interrupt(fiber));
   release();
@@ -105,10 +103,7 @@ test("an interruption once the preparation's own comment is written deletes noth
   const holding = (t: TrackerShape): TrackerShape => ({ ...t, comment: (id, text) => t.comment(id, text).pipe(Effect.andThen(Effect.suspend(() => (++written === 3 ? Effect.promise(() => gate) : Effect.void)))) });
   const s = setup(twoQuestions, fakeTrackerOf([ITEM]), holding);
   const fiber = Effect.runFork(s.prepare());
-  for (let waited = 0; written < 3; waited += 10) {
-    if (waited > 60_000) assert.fail("the preparation's own comment was never written");
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await waitUntil(() => written >= 3, "write of the preparation's own comment");
   assert.equal(((await s.held()).comments ?? []).length, 3);
   await Effect.runPromise(Fiber.interrupt(fiber));
   release();

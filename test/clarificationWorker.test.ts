@@ -14,7 +14,7 @@ import { questionEntry, summaryReply, tempRepo, testLayer } from "./helpers.ts";
 
 const q = (id: string): S.QuestionEntry => questionEntry(id, `question ${id}?`, [["A", "a"], ["B", "b"]], { default_answer: "A", skip_if: null });
 
-// Bounds a gate that never opens, not the run's speed: sized for the suite's parallel load, as the component tests' 120 s testTimeout is.
+// Bounded by the shared hang guard TEST_TIMEOUT_MS of test/testTimeout.ts, never by a timeout of its own.
 test("an answer queued before the worker's first request reaches Claude Code before the closing request", async () => {
   const SUMMARY = "# Requirements\n\nQ1: A.";
   const { layer, probe } = testLayer(tempRepo(), { closings: [{ output: summaryReply(SUMMARY) }] });

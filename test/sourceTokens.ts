@@ -59,14 +59,14 @@ export const programOf = (files: ReadonlyMap<string, string>): ts.Program => {
   return ts.createProgram({ rootNames: [...files.keys()], options, host });
 };
 
-/** An expression with its parentheses and type assertions removed, at any depth. */
-const stripped = (expr: ts.Expression): ts.Expression =>
+/** An expression with its parentheses and type assertions removed, at any depth; shared with test/eventWaitBounds.test.ts. */
+export const stripped = (expr: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isTypeAssertionExpression(expr)
     ? stripped(expr.expression)
     : expr;
 
 /** The declaration an identifier names in its scope, with what it names: a variable's initializer, stripped, or a function declaration. */
-const declared = (
+export const declared = (
   id: ts.Identifier,
   checker: ts.TypeChecker,
 ): { readonly declaration: ts.Node; readonly value: ts.Expression | ts.FunctionDeclaration } | undefined => {

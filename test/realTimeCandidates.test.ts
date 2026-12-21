@@ -14,7 +14,7 @@ const PAUSE = "a pause that lets the program's own work run before the test asse
 const RACE = "a race of the awaited event against the run's end or a bound of EVENT_WAIT_MS or of a held clock (test/eventWaitBounds.test.ts finds every race against a literal timer); it fails only where the program never reaches the event";
 const FIXTURE = "the text of an audit's own regression case, a string never executed";
 const FAKE = "a delay inside a fake or a gate's release that orders the scripted steps; nothing asserts its length";
-const YIELD = "a yield in a loop bounded by a count of polls or a counting clock; it asserts no duration";
+const YIELD = "a poll's sleep in a wait bounded by EVENT_WAIT_MS on a counting clock; it asserts no duration";
 const REAL = "a real-process test, whose processes keep real time";
 const HELD = "the configured one-second wait, counted down on a held or instant clock (S13)";
 const TIMING = "webUi.test.ts's Ui on the held clock (S13)";
@@ -33,13 +33,10 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/codexExec.test.ts: sleep(20)", REAL],
   ["test/codexExec.test.ts: sleep(settle)", REAL],
   ["test/codexLimit.scenario.test.ts: Promise.race(", RACE],
-  ["test/codexLogStatus.scenario.test.ts: Promise.race(", RACE],
   ["test/codexRateLimit.scenario.test.ts: Promise.race(", RACE],
   ["test/commitCheck.scenario.test.ts: Promise.race(", RACE],
   ["test/completeReview.scenario.test.ts: Promise.race(", RACE],
-  ["test/concurrentLimitWaits.scenario.test.ts: Promise.race(", RACE],
   ["test/concurrentLimitWaits.scenario.test.ts: setTimeout(r, 100)", PAUSE],
-  ["test/concurrentRefusalRuns.scenario.test.ts: Promise.race(", RACE],
   ["test/contextFull.scenario.test.ts: setTimeout(release, 300)", FAKE],
   ["test/continuing.scenario.test.ts: sleep(10)", PAUSE],
   ["test/decisionAbandon.scenario.test.ts: sleep(100)", FAKE],
@@ -47,6 +44,10 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/ending.scenario.test.ts: sleep(20)", PAUSE],
   ["test/eventWaitBounds.test.ts: Promise.race(", FIXTURE],
   ["test/eventWaitBounds.test.ts: sleep(5_000)", FIXTURE],
+  ["test/eventWaitBounds.test.ts: setTimeout(r, 10)", FIXTURE],
+  ["test/eventWaitBounds.test.ts: setTimeout(r, 50)", FIXTURE],
+  ["test/eventWaitBounds.test.ts: sleep(10)", FIXTURE],
+  ["test/eventWaitBounds.test.ts: sleep(B)", FIXTURE],
   ["test/firstAnnouncement.scenario.test.ts: Promise.race(", RACE],
   ["test/firstAnnouncement.scenario.test.ts: setTimeout(r, 200)", PAUSE],
   ["test/firstClarification.scenario.test.ts: setTimeout(release, 100)", FAKE],
@@ -56,11 +57,9 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/limitRefusalRun.scenario.test.ts: Promise.race(", RACE],
   ["test/limitRefusalRun.scenario.test.ts: setTimeout(r, 200)", PAUSE],
   ["test/narration.scenario.test.ts: sleep(100)", PAUSE],
-  ["test/narration.scenario.test.ts: sleep(50)", YIELD],
   ["test/networkOutage.scenario.test.ts: Promise.race(", RACE],
   ["test/preparation.manager.scenario.test.ts: sleep(200)", PAUSE],
   ["test/preparation.manager.scenario.test.ts: sleep(300)", PAUSE],
-  ["test/preparation.scenario.test.ts: setTimeout(r, 10)", YIELD],
   ["test/preparationPass.test.ts: setTimeout(r, 50)", PAUSE],
   ["test/preparationUi.test.ts: setTimeout(r, 20)", PAUSE],
   ["test/program.test.ts: Promise.race(", RACE],
@@ -68,7 +67,6 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/rateLimitWaiting.test.ts: setTimeout(resolve, 50)", PAUSE],
   ["test/recordsOnlyCorrection.scenario.test.ts: setTimeout(r, 150)", PAUSE],
   ["test/recordsOnlyCorrection.scenario.test.ts: setTimeout(r, 200)", PAUSE],
-  ["test/replayCapacity.test.ts: sleep(10)", YIELD],
   ["test/replayCapacity.test.ts: sleep(REPLAY_PAUSE_MS)", "issue #18's pause between rounds of a real server's replay measurement, kept by W2-R1-4-1: a wait for load to pass, not a deadline the test asserts"],
   ["test/retry.test.ts: Promise.race(", RACE],
   ["test/retry.test.ts: setTimeout(r, 100)", PAUSE],
@@ -77,12 +75,11 @@ export const ALLOWED_REAL_TIME: ReadonlyMap<string, string> = new Map([
   ["test/reviewContinues.scenario.test.ts: sleep(200)", PAUSE],
   ["test/run.test.ts: Promise.race(", RACE],
   ["test/runManager.test.ts: answerTimeoutSeconds: 1", HELD],
-  ["test/runManager.test.ts: sleep(10)", YIELD],
   ["test/runManager.test.ts: sleep(100)", PAUSE],
   ["test/runManager.test.ts: sleep(50)", PAUSE],
   ["test/state.test.ts: setTimeout(r, 100)", PAUSE],
   ["test/suite.scenario.test.ts: setTimeout(releaseLine, 30)", FAKE],
-  ["test/suite.scenario.test.ts: sleep(50)", YIELD],
+  ["test/suite.scenario.test.ts: sleep(50)", PAUSE],
   ["test/suiteExec.test.ts: sleep(10)", REAL],
   ["test/suiteExec.test.ts: sleep(100)", REAL],
   ["test/suiteExec.test.ts: sleep(20)", REAL],

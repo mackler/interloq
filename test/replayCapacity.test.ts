@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import * as v8 from "node:v8";
 import * as vm from "node:vm";
 import { Effect, Layer } from "effect";
@@ -89,7 +90,7 @@ test("measurement: a run of 10,000 events, its retained size, and the time to re
   const manager = await Effect.runPromise(makeRunManager(wiringOf, repo, [], "measure", trackerAccessOf(tracker), OFF_SETTINGS).pipe(Effect.provide(platformLayer)));
   await Effect.runPromise(manager.start({ mode: "implementation", item: MANAGER_ITEMS[0].id }));
   const running = async () => (await Effect.runPromise(manager.current)).implementation !== null;
-  for (let i = 0; i < 6000 && (await running()); i++) await sleep(10);
+  await waitUntil(async () => !(await running()), "end of the measured run");
   assert.equal(await running(), false, "the run did not end");
   const { runs } = await Effect.runPromise(manager.replay);
   const count = runs.reduce((n, r) => n + r.events.length, 0);

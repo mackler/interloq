@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 import { Effect, Fiber, Result } from "effect";
 import { exitCodeOf, program } from "../src/program.ts";
 import { decodeServer } from "../src/protocol.ts";
@@ -747,10 +748,10 @@ test("W2-R2-1 (iii) a batch reviewed by the next cycle: the rail says reviewed b
 });
 
 /**
- * A wait bounded by `ms` (S120, W3-R1-22-1, W3-R2-22-1): its timer is cleared as soon as either side settles, so a wait
+ * A wait bounded by `ms`, EVENT_WAIT_MS of test/testTimeout.ts (S120, W3-R1-22-1, W3-R2-22-1; issue #258, W4-R2-1): its timer is cleared as soon as either side settles, so a wait
  * that succeeds leaves no timer holding the process open, and `stop` rejects it at once.
  */
-const bounded = <A>(promise: Promise<A>, ms: number, what: string, stop: AbortSignal): Promise<A> =>
+const bounded = <A>(promise: Promise<A>, what: string, stop: AbortSignal, ms = EVENT_WAIT_MS): Promise<A> =>
   new Promise<A>((resolve, reject) => {
     let settled = false;
     const end = (settle: () => void): void => {
@@ -786,14 +787,14 @@ test("W2-R2-1 (iv) the in-place call interrupted: the run ends 130, no line afte
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
   const stop = new AbortController();
   try {
-    await bounded(reached, 60_000, "the in-place call", stop.signal);
-    await bounded(Effect.runPromise(Fiber.interrupt(fiber)), 10_000, "the first interruption of the run", stop.signal);
-    assert.equal(exitCodeOf(await bounded(Effect.runPromise(Fiber.await(fiber)), 10_000, "the run's fiber to end", stop.signal)), 130);
+    await bounded(reached, "the in-place call", stop.signal);
+    await bounded(Effect.runPromise(Fiber.interrupt(fiber)), "the first interruption of the run", stop.signal);
+    assert.equal(exitCodeOf(await bounded(Effect.runPromise(Fiber.await(fiber)), "the run's fiber to end", stop.signal)), 130);
   } finally {
     release();
     try {
-      await bounded(Effect.runPromise(Fiber.interrupt(fiber)), 10_000, "the second interruption of the run", stop.signal);
-      await bounded(Effect.runPromise(Fiber.await(fiber)), 60_000, "the run's end", stop.signal);
+      await bounded(Effect.runPromise(Fiber.interrupt(fiber)), "the second interruption of the run", stop.signal);
+      await bounded(Effect.runPromise(Fiber.await(fiber)), "the run's end", stop.signal);
     } finally {
       stop.abort();
     }

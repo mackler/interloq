@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Ref, Result } from "effect";
 import { ClaudeCallFailed, describe as describeError, ServerFault, TrackerAuthRefused, TrackerUnreachable } from "../src/errors.ts";
 import { Planner, Reviewer, Tracker } from "../src/services.ts";
@@ -799,7 +800,7 @@ describe("the first read of the item, repeated", () => {
     await failReads(tracker, 1);
     const { wiring, probe } = testWiring(tempRepo(), { ...converging, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 60 } });
     const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
-    for (let waited = 0; !probe.ui.notified.some((e) => e._tag === "TrackerRetrying") && waited < 10_000; waited += 10) await sleep(10);
+    await waitUntil(() => probe.ui.notified.some((e) => e._tag === "TrackerRetrying"), "TrackerRetrying event");
     assert.ok(probe.ui.notified.some((e) => e._tag === "TrackerRetrying"), "the wait never began");
     await Effect.runPromise(Fiber.interrupt(fiber));
     assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 130);
@@ -830,7 +831,7 @@ describe("issue #186: how a send-back ends", () => {
   };
   const stateOf = async (probe: WiringProbe) => (await Effect.runPromise(probe.tracker!.items)).find((i) => i.id === scriptedItem.id)?.state;
   const waitFor = async (probe: WiringProbe, tag: string) => {
-    for (let waited = 0; !probe.ui.notified.some((e) => e._tag === tag) && waited < 20_000; waited += 10) await sleep(10);
+    await waitUntil(() => probe.ui.notified.some((e) => e._tag === tag), `${tag} event`);
     assert.ok(probe.ui.notified.some((e) => e._tag === tag), `${tag} never came`);
   };
 

@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
 import { Effect, Exit, type Layer } from "effect";
 import { askOffering, byLine, numberedOptions, type OfferedOption, type QuestionDraft } from "../src/offer.ts";
 import { TERMS_REQUEST } from "../src/input.ts";
@@ -46,10 +46,7 @@ const signal = (): { promise: Promise<void>; resolve: () => void } => {
   const promise = new Promise<void>((r) => (resolve = r));
   return { promise, resolve };
 };
-const until = async (condition: () => boolean): Promise<void> => {
-  for (let i = 0; i < 1000 && !condition(); i++) await sleep(2);
-  if (!condition()) throw new Error("the condition never held");
-};
+const until = (condition: () => boolean): Promise<void> => waitUntil(condition, "condition the test awaits");
 const setUp = async (opts: TestOptions) => {
   const t = testLayer(tempRepo(), opts);
   await Effect.runPromise(Effect.gen(function* () {
