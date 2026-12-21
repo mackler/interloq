@@ -22,17 +22,20 @@ export const LONG_PASSAGE = ws(LONG_PASSAGE_WORDS)
 export const LONG_FIELD = Array.from({ length: LONG_FIELD_COPIES }, () => LONG_CLOSEST_RUN).join(" ");
 
 /**
- * The least elapsed time of `times` calls of `run`, in milliseconds, after one warm-up call that is not counted (work
- * review 2 of the run of 20 Dec 2026 of issue #267, W2-R1-5-1): a regression slows every call, a burst of the machine's
+ * `times` calls of `run` measured after one warm-up call whose time and result are not kept (work review 2 of the run of
+ * 20 Dec 2026 of issue #267, W2-R1-5-1; code review 3, W3-R1-22-5): the first measured call's result, which the tests
+ * assert, and the least elapsed time in milliseconds, since a regression slows every call and a burst of the machine's
  * load only some, as test/replayCapacity.test.ts holds its bound.
  */
-export const leastElapsedMs = (run: () => unknown, times: number): number => {
+export const measured = <A>(run: () => A, times: number): Readonly<{ first: A; leastMs: number }> => {
   run();
-  let least = Infinity;
-  for (let k = 0; k < times; k++) {
+  const timed = (): Readonly<{ value: A; ms: number }> => {
     const start = performance.now();
-    run();
-    least = Math.min(least, performance.now() - start);
-  }
-  return least;
+    const value = run();
+    return { value, ms: performance.now() - start };
+  };
+  const first = timed();
+  let leastMs = first.ms;
+  for (let k = 1; k < times; k++) leastMs = Math.min(leastMs, timed().ms);
+  return { first: first.value, leastMs };
 };

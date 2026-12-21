@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closestText, CLOSEST_RUNS_NAMED } from "../src/closestText.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, leastElapsedMs } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, measured } from "./longPassageFixture.ts";
 
 // Issue #286: the closest text of a returned document to a passage Claude Code quoted and the check did not find.
 
@@ -78,7 +78,7 @@ test("(10) a large field sharing no word names none", () => {
 // dropped passage over a long field no longer holds the server for seconds.
 // W2-R1-5-1: a warm search, the least of five calls after one warm-up, so a burst of load does not fail it.
 test("(11) a long passage over a long field: closestText alone returns within 250 ms and names the closest run", () => {
-  assert.deepEqual(closestText(LONG_PASSAGE, [LONG_FIELD]), { kind: "close", runs: [LONG_CLOSEST_RUN] });
-  const elapsed = leastElapsedMs(() => closestText(LONG_PASSAGE, [LONG_FIELD]), 5);
-  assert.ok(elapsed < 250, `closestText took ${Math.round(elapsed)} ms`);
+  const { first, leastMs } = measured(() => closestText(LONG_PASSAGE, [LONG_FIELD]), 5);
+  assert.deepEqual(first, { kind: "close", runs: [LONG_CLOSEST_RUN] });
+  assert.ok(leastMs < 250, `closestText took ${Math.round(leastMs)} ms`);
 });
