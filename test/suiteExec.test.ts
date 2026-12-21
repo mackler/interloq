@@ -9,6 +9,7 @@ import { after, test } from "node:test";
 import { Effect, Exit, Fiber, Result } from "effect";
 import { type CommandLine, commandLineOf } from "../src/schema.ts";
 import { SUITE_CLOSE_GRACE_MS, suiteRunner } from "../src/suiteExec.ts";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "suite-exec-"));
 after(() => fs.rmSync(DIR, { recursive: true, force: true }));
@@ -85,7 +86,7 @@ const until = async (ready: () => boolean, deadlineMs: number): Promise<boolean>
 // The ceiling outlives each interrupted-run test, so the runner's own timeout, which also kills the group and stops
 // reading, can never be what ends the run.
 const BEYOND_THE_TEST_MS = 60_000;
-const READY_DEADLINE_MS = 10_000;
+const READY_DEADLINE_MS = EVENT_WAIT_MS;
 
 /** Interrupts the run's fiber and asserts that it ended by the interruption, not with a result settled before it. */
 const interruptAndAssert = async <A, E>(fiber: Fiber.Fiber<A, E>): Promise<void> => {
@@ -126,12 +127,15 @@ test("a directory that does not exist fails as not started", async () => {
 
 // W2-R1-1: a descendant in a process group of its own survives the group's kill and holds the output open; the result
 // must not wait for it. The command prints the descendant's pid, which the test kills itself so that it leaks nowhere.
-const DETACHED = `node -e "const c=require('child_process').spawn('sleep',['30'],{detached:true,stdio:'inherit'});console.log('pid='+c.pid);c.unref()"`;
-// The elapsed bounds of the detached-descendant tests include starting node to spawn the descendant, which under the
-// whole suite's load took most of an earlier 2 s slack (issue #219's suite run 4: 4,544 ms against 4,000 ms). Every
-// bound stays far below the descendant's 30 s and the ceiling test's shell's 20 s, so a result that waited for either
-// still fails.
-const LOADED_SLACK_MS = 8_000;
+/** How long the detached descendant lives; the command that starts it is built from it, so the two cannot disagree. */
+const DESCENDANT_LIFETIME_MS = 30_000;
+const DETACHED = `node -e "const c=require('child_process').spawn('sleep',['${DESCENDANT_LIFETIME_MS / 1000}'],{detached:true,stdio:'inherit'});console.log('pid='+c.pid);c.unref()"`;
+/**
+ * The bound of every detached-descendant test's result (issue #258): below the descendant's lifetime and the 60 s ceiling,
+ * so a result that waited for the descendant (a missing grace, a missing ceiling) fails; 7.5 times SUITE_CLOSE_GRACE_MS,
+ * so the load cannot. Issue #219's suite run 4 took 4,544 ms under load, starting node to spawn the descendant included.
+ */
+const GRACE_DETECTION_BOUND_MS = DESCENDANT_LIFETIME_MS / 2;
 const withDetached = async (command: string, ceilingMs: number, check: (result: Awaited<ReturnType<typeof run>>, elapsed: number) => void): Promise<void> => {
   let pid: number | null = null;
   try {
@@ -149,27 +153,33 @@ const withDetached = async (command: string, ceilingMs: number, check: (result: 
   }
 };
 
+test("the detection bound lies below the descendant's lifetime and the ceiling, and many times the grace", () => {
+  assert.ok(GRACE_DETECTION_BOUND_MS < DESCENDANT_LIFETIME_MS, "a result that waited for the descendant would pass");
+  assert.ok(GRACE_DETECTION_BOUND_MS < BEYOND_THE_TEST_MS, "a result that waited for the ceiling would pass");
+  assert.ok(GRACE_DETECTION_BOUND_MS >= 5 * SUITE_CLOSE_GRACE_MS, "the load could exceed the bound");
+});
+
 test("the ceiling bounds a run whose detached descendant holds the output open", async () => {
-  // A ceiling of 2 s, so that node has printed the pid on a loaded machine; the shell outlives it by far (20 s), and so
-  // does the descendant (30 s), so a result under the ceiling plus the slack is the ceiling's.
+  // A ceiling of 2 s, so that node has printed the pid on a loaded machine; the shell and the descendant both live
+  // DESCENDANT_LIFETIME_MS, so a result under GRACE_DETECTION_BOUND_MS is the ceiling's.
   const ceilingMs = 2000;
-  await withDetached(`${DETACHED}; sleep 20`, ceilingMs, (result, elapsed) => {
+  await withDetached(`${DETACHED}; sleep ${DESCENDANT_LIFETIME_MS / 1000}`, ceilingMs, (result, elapsed) => {
     assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "timedOut", ms: ceilingMs });
-    assert.ok(elapsed < ceilingMs + LOADED_SLACK_MS, `the result took ${elapsed} ms`);
+    assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
 });
 
 test("a shell that exits while a detached descendant holds the output passes within the grace", async () => {
   await withDetached(DETACHED, 60_000, (result, elapsed) => {
     assert.equal(result._tag, "Passed");
-    assert.ok(elapsed < SUITE_CLOSE_GRACE_MS + LOADED_SLACK_MS, `the result took ${elapsed} ms`);
+    assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
 });
 
 test("a shell that exits 3 while a detached descendant holds the output fails with 3 within the grace", async () => {
   await withDetached(`${DETACHED}; exit 3`, 60_000, (result, elapsed) => {
     assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "exit", code: 3 });
-    assert.ok(elapsed < SUITE_CLOSE_GRACE_MS + LOADED_SLACK_MS, `the result took ${elapsed} ms`);
+    assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
 });
 

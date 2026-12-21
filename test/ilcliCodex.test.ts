@@ -63,6 +63,11 @@ const managerOf = (current: CurrentRuns): RunManager => ({
 // A safety bound on the child process alone. The script ends itself within 2 s once Node has started it, but a loaded
 // machine (the parallel stages of `npm test`) can delay Node's own start by seconds, so this limit is far above that.
 const CHILD_LIMIT_MS = 60_000;
+/**
+ * The bound of a refused connection's check (issue #258): 15 times the script's own 2 s timer, which ends a check that
+ * waits, so the load cannot reach it, and below CHILD_LIMIT_MS, so a check the timer did not end fails it.
+ */
+const SCRIPT_TIMER_DETECTION_MS = 30_000;
 
 // `signal` is the signal that killed the child (SIGTERM at the limit), null where it exited by itself.
 type Checked = Readonly<{ stdout: string; code: number; signal: string | null }>;
@@ -110,5 +115,5 @@ test("bin/ilcli's RUN_CHECK_SCRIPT reads the real server's hello: an implementat
   // A refused connection does not leave the check waiting: the script's own 2 s timer guarantees it, and an exit 0 with
   // no signal shows it. The bound fails only for a wait the script cannot cause, since Node's start under load is no
   // part of what this test measures.
-  assert.ok(Date.now() - started < CHILD_LIMIT_MS);
+  assert.ok(Date.now() - started < SCRIPT_TIMER_DETECTION_MS, "the check of a refused connection was not ended by its own timer");
 });
