@@ -7,7 +7,7 @@ import { type IssueId, validateReview } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { Action, LogEntry, PlannerResponse, Review } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
-import { type CollectedIssue, pendingOf } from "../src/correctionScope.ts";
+import { type CollectedIssue, pendingOf, uncountedRecords } from "../src/correctionScope.ts";
 import { issue, questionOf, respond } from "./helpers.ts";
 
 // Issue #252, S3 (requirements Q1): a collecting review does not leave at the first cycle with a correction due; it runs
@@ -440,6 +440,10 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
 // batches whose corrections are made or not, the loop leaves for planning exactly where some pending accepted correction
 // is work, naming every pending and every made correction; otherwise it amends (all records) or makes them in place and
 // reviews again, or converges where nothing is pending; every cycle's review names the made corrections not pending again.
+// W4-R2-3-1 (work review 4 of the run of 20 Dec 2026): the model also follows issue #273: once a batch corrected the
+// report, a records issue is uncounted, so a cycle raising only such issues is a closing round, which ends the review
+// where each is accepted records on both sides (its batch made without review, and converging once made), and goes on
+// to a further cycle otherwise; corrections made without review are not exempt.
 test("issue #269 (property): leave with all where a pending correction is work; else amend or correct in place and review again", () => {
   const kind = fc.constantFrom<S.CorrectionScope>(...S.CorrectionScope.literals);
   // W1-R1-S15-2: every action of the schema, the non-accepting ones included.
@@ -449,22 +453,31 @@ test("issue #269 (property): leave with all where a pending correction is work; 
   // S33 (W4-R2-1): a cycle whose response accepts its findings and asks the developer a question, answered non-empty.
   const accepting = fc.record({ id: fc.constantFrom("A", "B", "C"), action: fc.constantFrom<Action>("accepted", "partially_accepted"), issueScope: kind, dispositionScope: kind });
   const asking = fc.uniqueArray(accepting, { selector: (f) => f.id, minLength: 1, maxLength: 3 }).map((ask) => ({ ask }));
-  const cycle = fc.oneof(fc.constant(null), fc.uniqueArray(finding, { selector: (f) => f.id, minLength: 1, maxLength: 3 }), asking);
+  // W4-R2-3-1: a cycle raising again the id of the latest batch alone, accepted, rejected, or with the scope disputed.
+  const again = fc.record({ action: fc.constantFrom<Action>("accepted", "partially_accepted", "rejected"), issueScope: kind, dispositionScope: kind }).map((again) => ({ again }));
+  const cycle = fc.oneof(fc.constant(null), fc.uniqueArray(finding, { selector: (f) => f.id, minLength: 1, maxLength: 3 }), asking, again);
   fc.assert(
     fc.property(fc.array(cycle, { minLength: 1, maxLength: 7 }), fc.array(fc.boolean(), { minLength: 9, maxLength: 9 }), (cycles, madeFlags) => {
       // The reference model: every entry, pending (made null) or made, in the order first collected.
       let entries: CollectedIssue[] = [];
       // Each id's kinds over its whole acceptance history in the review, a correction reported not made counted as work.
       const history = new Map<string, S.CorrectionScope[]>();
+      // Issue #273 (Q2): whether a batch made a records correction, so the report was corrected.
+      let reportCorrected = false;
+      let lastBatched = "A";
       const uniform = (kinds: readonly S.CorrectionScope[]): S.CorrectionScope => (kinds.every((k) => k === kinds[0]) ? kinds[0]! : "work");
       const pending = () => entries.filter((e) => e.made === null);
       const made = () => entries.filter((e) => e.made !== null);
-      const exemptModel = () => {
+      /** The made corrections not pending again, each with its latest made entry. */
+      const latestMade = () => {
         const open = new Set(pending().map((e) => e.id as string));
-        const latest = new Map<string, number>();
-        for (const e of made()) if (!open.has(e.id)) latest.set(e.id, Math.max(latest.get(e.id) ?? 0, e.made!));
-        return [...latest].map(([id, round]) => ({ id, round }));
+        const latest = new Map<string, CollectedIssue>();
+        for (const e of made()) if (!open.has(e.id) && e.made! >= (latest.get(e.id)?.made ?? 0)) latest.set(e.id, e);
+        return [...latest.values()];
       };
+      const exemptAll = () => latestMade().map((e) => ({ id: e.id as string, round: e.made! }));
+      // Issue #273: a correction made without review is not named exempt.
+      const exemptModel = () => latestMade().filter((e) => !e.withoutReview).map((e) => ({ id: e.id as string, round: e.made! }));
       let flag = 0;
       let response: TestEvent | null = null;
       /** Drives the loop to its next review, batch or end; questions open beside it are read with no answer. */
@@ -497,38 +510,58 @@ test("issue #269 (property): leave with all where a pending correction is work; 
         }
         assert.fail("the loop did not reach a review, a batch or an end");
       };
+      /**
+       * The end of the loop at cycle n, after a review with no counted issue or a closing round that ends it: agreement,
+       * the leave, or the batch and what follows it. Null where the loop ended, else the transition at the next review.
+       */
+      const atEnd = (t0: Transition, n: number): Transition | null => {
+        let t = t0;
+        const end = last(t);
+        if (pending().length === 0) {
+          assert.deepEqual(end, { kind: "Finish", result: "converged" });
+          if (made().length > 0) assert.ok(said(t).includes(prompts.madeInPlaceConvergedLine("Work review 1", n, made())), said(t));
+          return null;
+        }
+        if (pending().some((e) => e.scope === "work")) {
+          assert.deepEqual(end, { kind: "Finish", result: "revise" });
+          assert.ok(said(t).includes(prompts.collectedLeaveLine("Work review 1", n, pending(), made(), n)), said(t));
+          return null;
+        }
+        const allRecords = pending().every((e) => e.scope === "records");
+        assert.deepEqual(end, { kind: allRecords ? "AmendRecords" : "CorrectInPlace", round: n, issues: pending() });
+        // S23 (W2-R1-S15-1): the batch's line names exactly the pending corrections at this review.
+        const batchLine = allRecords ? prompts.recordsAmendedLine("Work review 1", n, pending()) : prompts.correctingInPlaceLine("Work review 1", n, pending());
+        assert.ok(said(t).includes(batchLine), said(t));
+        const batch = pending();
+        const outcomes = batch.map((e) => [e.id, allRecords || madeFlags[flag++ % madeFlags.length]!] as const);
+        const madeIds = new Set(outcomes.filter(([, m]) => m).map(([id]) => id as string));
+        entries = entries.map((e) => (e.made !== null ? e : madeIds.has(e.id) ? { ...e, made: n } : { ...e, scope: "work", withoutReview: false }));
+        for (const [id, m] of outcomes) if (!m) history.get(id)!.push("work");
+        reportCorrected ||= batch.some((e) => e.scope === "records" && madeIds.has(e.id));
+        lastBatched = batch.at(-1)!.id;
+        t = drive(batched(t, allRecords ? amended : corrected(...outcomes)));
+        // Issue #273: a batch made wholly without review ends the review converged.
+        if (madeIds.size === batch.length && batch.every((e) => e.withoutReview)) {
+          assert.deepEqual(last(t), { kind: "Finish", result: "converged" });
+          assert.ok(said(t).includes(prompts.madeInPlaceConvergedLine("Work review 1", n, made())), said(t));
+          return null;
+        }
+        return t;
+      };
       const exemptOf = (t: Transition) => (last(t) as Extract<ReviewCommand, { kind: "CallReviewer" }>).exempt;
-      let t = begin({}, 20);
+      let t: Transition | null = begin({}, 20);
       for (const c of cycles) {
         if (c === null) {
           t = drive(advance(t.state, reviewOf()));
-          const n = t.state.round;
-          const end = last(t);
-          if (pending().length === 0) {
-            assert.deepEqual(end, { kind: "Finish", result: "converged" });
-            if (made().length > 0) assert.ok(said(t).includes(prompts.madeInPlaceConvergedLine("Work review 1", n, made())), said(t));
-            return;
-          }
-          if (pending().some((e) => e.scope === "work")) {
-            assert.deepEqual(end, { kind: "Finish", result: "revise" });
-            assert.ok(said(t).includes(prompts.collectedLeaveLine("Work review 1", n, pending(), made(), n)), said(t));
-            return;
-          }
-          const allRecords = pending().every((e) => e.scope === "records");
-          assert.deepEqual(end, { kind: allRecords ? "AmendRecords" : "CorrectInPlace", round: n, issues: pending() });
-          // S23 (W2-R1-S15-1): the batch's line names exactly the pending corrections at this review.
-          const batchLine = allRecords ? prompts.recordsAmendedLine("Work review 1", n, pending()) : prompts.correctingInPlaceLine("Work review 1", n, pending());
-          assert.ok(said(t).includes(batchLine), said(t));
-          const outcomes = pending().map((e) => [e.id, allRecords || madeFlags[flag++ % madeFlags.length]!] as const);
-          const madeIds = new Set(outcomes.filter(([, m]) => m).map(([id]) => id as string));
-          entries = entries.map((e) => (e.made !== null ? e : madeIds.has(e.id) ? { ...e, made: n } : { ...e, scope: "work" }));
-          for (const [id, m] of outcomes) if (!m) history.get(id)!.push("work");
-          t = drive(batched(t, allRecords ? amended : corrected(...outcomes)));
+          t = atEnd(t, t.state.round);
+          if (t === null) return;
         } else {
-          const findings = Array.isArray(c) ? c : c.ask;
+          const findings = Array.isArray(c) ? c : "ask" in c ? c.ask : [{ id: lastBatched, ...c.again }];
           const answered = scopedAnswer(findings.map((f) => [f.id, f.action, f.dispositionScope] as const));
-          response = Array.isArray(c) ? answered : withQuestion(answered);
+          response = "ask" in c ? withQuestion(answered) : answered;
           const round = t.state.round;
+          // Issue #273, called rather than restated: the issues uncounted at this review (the scripted work_effect differs).
+          const uncounted = new Set(findings.filter((f) => uncountedRecords({ correctionScope: f.issueScope, workEffect: null } as never, reportCorrected)).map((f) => f.id));
           t = drive(run(t, scopedReview(...findings.map((f) => [f.id, f.issueScope] as const))));
           for (const f of findings) {
             if (!accepts(f.action)) continue;
@@ -536,17 +569,25 @@ test("issue #269 (property): leave with all where a pending correction is work; 
             history.set(f.id, kinds);
             const at = entries.findIndex((e) => e.id === f.id && e.made === null);
             const scope = uniform(kinds);
-            if (at < 0) entries = [...entries, { id: f.id as IssueId, round, scope, made: null, withoutReview: false }];
-            else entries = entries.map((e, k) => (k === at ? { ...e, scope } : e));
+            const withoutReview = scope === "records" && uncounted.has(f.id);
+            if (at < 0) entries = [...entries, { id: f.id as IssueId, round, scope, made: null, withoutReview }];
+            else entries = entries.map((e, k) => (k === at ? { ...e, scope, withoutReview: withoutReview && e.withoutReview } : e));
           }
-          if (!Array.isArray(c)) {
+          if ("ask" in c) {
             // The developer answers the response's own question: the loop leaves on the decision, the round collected.
             assert.equal(last(t).kind, "AskDecision", JSON.stringify(last(t)));
             t = drive(advance(t.state, { kind: "DecisionGiven", text: "do it" }));
             assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
-            assert.deepEqual(exemptOfState(t.state.collected), exemptModel());
+            assert.deepEqual(exemptOfState(t.state.collected), exemptAll());
             assert.deepEqual(pendingListOf(t.state.collected), pending().map((e) => ({ id: e.id, round: e.round })));
             return;
+          }
+          // Issue #273: a closing round (no counted issue, some uncounted) ends the review at its response where each of
+          // its issues was accepted and collected without review; any other answer goes on to a further cycle.
+          const closes = uncounted.size === findings.length && findings.every((f) => accepts(f.action) && entries.some((e) => e.id === f.id && e.made === null && e.withoutReview));
+          if (closes) {
+            t = atEnd(t, round);
+            if (t === null) return;
           }
         }
         assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
@@ -555,6 +596,15 @@ test("issue #269 (property): leave with all where a pending correction is work; 
     }),
     { numRuns: 300 },
   );
+});
+
+// W4-R2-3-1 (work review 4 of the run of 20 Dec 2026): the sequence the property's earlier model failed on: records,
+// amended, then records again, uncounted since the report was corrected, so amended without review and converged.
+test("W4-R2-3-1: records, amended, then records again: amended without review, then converged", () => {
+  const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
+  const again = run(batched(t, amended), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
+  assert.deepEqual(last(again), { kind: "AmendRecords", round: 3, issues: [{ ...records("A", 3), withoutReview: true }] });
+  assert.deepEqual(last(batched(again, amended)), { kind: "Finish", result: "converged" });
 });
 
 // Issue #269, S11 (W1-R1-S3-1): an id keeps a kind other than work only where every acceptance of it in the review,
