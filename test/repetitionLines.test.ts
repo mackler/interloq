@@ -22,7 +22,7 @@ const lines = (round: number, issues: readonly CollectedIssue[], repetitions?: r
         prompts.madeInPlaceConvergedLine("Code review 3", round, issues),
       ]
     : [
-        prompts.collectedLeaveLine("Code review 3", round, issues, [], repetitions),
+        prompts.collectedLeaveLine("Code review 3", round, issues, [], 0, repetitions),
         prompts.recordsAmendedLine("Code review 3", round, issues, repetitions),
         prompts.correctingInPlaceLine("Code review 3", round, issues, repetitions),
         prompts.madeInPlaceConvergedLine("Code review 3", round, issues, repetitions),
@@ -49,7 +49,7 @@ test("(property) with repetitions every line names each with its target; without
       (heading, round, raw, repetitions) => {
         const issues = raw.map((i): CollectedIssue => ({ ...i, scope: "records", made: null }));
         const withReps = [
-          prompts.collectedLeaveLine(heading, round, issues, [], repetitions),
+          prompts.collectedLeaveLine(heading, round, issues, [], 0, repetitions),
           prompts.recordsAmendedLine(heading, round, issues, repetitions),
           prompts.correctingInPlaceLine(heading, round, issues, repetitions),
           prompts.madeInPlaceConvergedLine(heading, round, issues, repetitions),
@@ -60,7 +60,7 @@ test("(property) with repetitions every line names each with its target; without
           for (const r of repetitions) assert.ok(line.includes(`${r.id} repeats ${r.of}`), line);
         }
         const empty = [
-          prompts.collectedLeaveLine(heading, round, issues, [], []),
+          prompts.collectedLeaveLine(heading, round, issues, [], 0, []),
           prompts.recordsAmendedLine(heading, round, issues, []),
           prompts.correctingInPlaceLine(heading, round, issues, []),
           prompts.madeInPlaceConvergedLine(heading, round, issues, []),

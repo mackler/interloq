@@ -6,7 +6,7 @@ import type { LimitWaitBasis } from "./limitReset.ts";
 import type { NetworkCode } from "./transport.ts";
 import type { CommandReport, SuitePart } from "./testCounts.ts";
 import { agentReconnectingLine, commandReportsText,
-  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine, limitRefusalsLine, batchRailLine } from "./prompts.ts";
+  suitePartsText, cycleHeading, modelLine, type NamedModel, networkRetryLine, phaseLabel, runningNote, trackerRecoveredLine, trackerRateLimitLine, trackerRetryLine, transportRecoveredLine, transportRetryLine, usageLimitLiftedLine, usageLimitWaitLine, limitRefusalsLine, batchRailLine, batchMadeLine } from "./prompts.ts";
 import type { PresentedQuestion } from "./question.ts";
 import type { LoopResponse } from "./schema.ts";
 import type { DecisionAnalysis, ExecOutcome, RecordedPlan, Review, UserQuestion, EffectReview, WorkReview } from "./schema.ts";
@@ -45,7 +45,12 @@ export type UiEvent =
   | Readonly<{ _tag: "ResponseReceived"; subject: SubjectId; round: number; response: LoopResponse }>
   | Readonly<{ _tag: "LoopFinished"; subject: SubjectId; result: LoopResult }>
   /** Issue #273 (Q3): a batch of corrections made in place at the end of cycle `round`, those the next cycle reviews and those made without review. */
-  | Readonly<{ _tag: "CorrectionsBatched"; subject: SubjectId; round: number; reviewed: readonly string[]; withoutReview: readonly string[] }>
+  | Readonly<{ _tag: "CorrectionsBatched"; subject: SubjectId; round: number; reviewed: readonly string[]; withoutReview: readonly string[]; outcomeFollows: boolean }>
+  /**
+   * W2-R2-1 of the run of 20 Dec 2026 of issue #267: the batch's outcome, after its call: the corrections made and those
+   * not made, left for planning. `CorrectionsBatched.outcomeFollows` is false only on a batch recorded before this event.
+   */
+  | Readonly<{ _tag: "CorrectionsMade"; subject: SubjectId; round: number; made: readonly string[]; notMade: readonly string[] }>
   /** A plan was written; its questions for the user are presented one by one after it (S19), not listed here. */
   | Readonly<{ _tag: "PlanWritten"; phase: number; revised: boolean }>
   | Readonly<{ _tag: "ExecutionEnded"; phase: number; outcome: ExecOutcome }>
@@ -194,8 +199,12 @@ export const describeEvent = (event: UiEvent): string => {
       return `response in ${subjectDir(event.subject)}, round ${event.round}`;
     case "LoopFinished":
       return `${subjectDir(event.subject)} finished: ${event.result}`;
-    case "CorrectionsBatched":
-      return batchRailLine(event);
+    case "CorrectionsBatched": {
+      const batch = { round: event.round, reviewed: event.reviewed, withoutReview: event.withoutReview };
+      return batchRailLine(event.outcomeFollows ? { _tag: "Scheduled", batch, ended: false } : { _tag: "Legacy", batch });
+    }
+    case "CorrectionsMade":
+      return batchMadeLine(subjectDir(event.subject), event);
     case "PlanWritten":
       return `plan written in phase ${event.phase}`;
     case "ExecutionEnded":

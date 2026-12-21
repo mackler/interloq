@@ -12,7 +12,7 @@ const collected: readonly CollectedIssue[] = [
   { id: id("W1-R2-1-2"), round: 2, scope: "work", made: null, withoutReview: false },
 ];
 const lines = (round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[], minor: prompts.SetApartMinor): readonly string[] => [
-  prompts.collectedLeaveLine("Code review 1", round, issues, [], repetitions, minor),
+  prompts.collectedLeaveLine("Code review 1", round, issues, [], 0, repetitions, minor),
   prompts.recordsAmendedLine("Code review 1", round, issues, repetitions, minor),
   prompts.correctingInPlaceLine("Code review 1", round, issues, repetitions, minor),
   prompts.madeInPlaceConvergedLine("Code review 1", round, issues, repetitions, minor),
@@ -65,7 +65,7 @@ test("(property) with no minor issue set apart every line is as before", () => {
       (round, raw, repetitions) => {
         const issues = raw.map((i): CollectedIssue => ({ ...i, scope: "records", made: null }));
         assert.deepEqual(lines(round, issues, repetitions, prompts.NO_MINOR_SET_APART), [
-          prompts.collectedLeaveLine("Code review 1", round, issues, [], repetitions),
+          prompts.collectedLeaveLine("Code review 1", round, issues, [], 0, repetitions),
           prompts.recordsAmendedLine("Code review 1", round, issues, repetitions),
           prompts.correctingInPlaceLine("Code review 1", round, issues, repetitions),
           prompts.madeInPlaceConvergedLine("Code review 1", round, issues, repetitions),

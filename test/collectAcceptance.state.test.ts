@@ -168,7 +168,7 @@ test("issue #269 (2): a correction reported not made becomes work, and the next 
   assert.equal(last(next).kind, "CallReviewer");
   const ended = advance(next.state, reviewOf());
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-  assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 3, [scoped("B", 1, "work")], [scoped("A", 1, "check", 2)])));
+  assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 3, [scoped("B", 1, "work")], [scoped("A", 1, "check", 2)], 3)));
 });
 
 test("issue #269 (3): a correction made in cycle 2 and a work correction accepted in cycle 3 leave together, the line naming both", () => {
@@ -176,7 +176,7 @@ test("issue #269 (3): a correction made in cycle 2 and a work correction accepte
   const next = batched(t, corrected(["A", true]));
   const ended = run(next, scopedReview(["B", "work"]), scopedAnswer([["B", "accepted", "work"]]), observed, reviewOf());
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-  const line = prompts.collectedLeaveLine("Work review 1", 4, [scoped("B", 3, "work")], [scoped("A", 1, "check", 2)]);
+  const line = prompts.collectedLeaveLine("Work review 1", 4, [scoped("B", 3, "work")], [scoped("A", 1, "check", 2)], 4);
   assert.ok(said(ended).includes(line), said(ended));
   assert.ok(line.includes("A") && line.includes("B"));
 });
@@ -511,7 +511,7 @@ test("issue #269 (property): leave with all where a pending correction is work; 
           }
           if (pending().some((e) => e.scope === "work")) {
             assert.deepEqual(end, { kind: "Finish", result: "revise" });
-            assert.ok(said(t).includes(prompts.collectedLeaveLine("Work review 1", n, pending(), made())), said(t));
+            assert.ok(said(t).includes(prompts.collectedLeaveLine("Work review 1", n, pending(), made(), n)), said(t));
             return;
           }
           const allRecords = pending().every((e) => e.scope === "records");
@@ -572,7 +572,7 @@ test("S11 (2): records, amended, then trivial: the next review with no counted i
   const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
   const again = run(batched(t, amended), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   assert.deepEqual(last(again), { kind: "Finish", result: "revise" });
-  assert.ok(said(again).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 3, "work")], [scoped("A", 1, "records", 2)])), said(again));
+  assert.ok(said(again).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 3, "work")], [scoped("A", 1, "records", 2)], 4)), said(again));
 });
 
 test("S11 (3): check, made, then check again is made again; then trivial instead leaves with revise", () => {
@@ -677,7 +677,7 @@ for (const bKind of ["records", "check"] as const) {
     const ended = runSettled(cycle4, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
     assert.ok(!ended.commands.some((c) => c.kind === "CorrectInPlace"), JSON.stringify(last(ended)));
     assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-    assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 5, [scoped("A", 4, "work")], [scoped("B", 1, bKind, 3)])), said(ended));
+    assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 5, [scoped("A", 4, "work")], [scoped("B", 1, bKind, 3)], 5)), said(ended));
   });
 }
 

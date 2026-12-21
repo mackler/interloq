@@ -80,7 +80,7 @@ test("a batch made without review crosses the protocol and the page's reducer to
   assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring))), 0);
   const expected = batchOf(1, [{ id: id as IssueId, round: 1, scope: "records", made: null, withoutReview: true }]);
   const emitted = probe.ui.notified.filter((e) => e._tag === "CorrectionsBatched");
-  assert.deepEqual(emitted, [{ _tag: "CorrectionsBatched", subject: { work: 1 }, ...expected }]);
+  assert.deepEqual(emitted, [{ _tag: "CorrectionsBatched", subject: { work: 1 }, ...expected, outcomeFollows: true }]);
   const started = { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "1", title: "t" } };
   const replay = { type: "replay", runs: [{ id: 1, events: [{ time: T, event: started }, ...probe.ui.notified.map((event) => ({ time: T, event: { _tag: "Notified", event } }))] }], ui: [] };
   const decoded = decodeServer(JSON.stringify(replay));
@@ -89,5 +89,6 @@ test("a batch made without review crosses the protocol and the page's reducer to
   const run = decoded.success.runs[0]!.events.reduce(foldEvent, emptyRun(1));
   const batches = run.timeline.flatMap((e) => e.groups).flatMap((g) => g.batches);
   assert.equal(batches.length, 1);
-  assert.equal(batchRailLine(batches[0]!), batchRailLine(expected));
+  // W2-R2-1: the batch, made wholly without review, needs no review and is shown so.
+  assert.equal(batchRailLine(batches[0]!), batchRailLine({ _tag: "Made", batch: expected, outcome: { round: 1, made: [id], notMade: [] }, review: "none" }));
 });

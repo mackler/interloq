@@ -75,7 +75,7 @@ test("(a) a records issue Codex states changes nothing counts 0, gets a response
   assert.ok(said(t).includes(prompts.recordsAmendedLine("Work review 1", 1, [entry("A", 1, "records", true)])), said(t));
   assert.ok(!said(t).includes(prompts.reviewConvergedMarkdown("Work review 1", 1, "changes.diff", prompts.passNoun({ work: 1 }))));
   // (e) the batch's event: every correction made without review.
-  assert.deepEqual(batches(t), [{ _tag: "CorrectionsBatched", subject: { work: 1 }, round: 1, reviewed: [], withoutReview: ["A"] }]);
+  assert.deepEqual(batches(t), [{ _tag: "CorrectionsBatched", subject: { work: 1 }, round: 1, reviewed: [], withoutReview: ["A"], outcomeFollows: true }]);
   const ended = batched(t, amended);
   assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
   assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));

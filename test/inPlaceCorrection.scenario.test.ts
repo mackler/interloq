@@ -6,8 +6,13 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { Effect } from "effect";
-import { program } from "../src/program.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Effect, Fiber, Result } from "effect";
+import { exitCodeOf, program } from "../src/program.ts";
+import { decodeServer } from "../src/protocol.ts";
+import { emptyRun, foldEvent } from "../web/src/state.ts";
+import type { ConcludedEnding } from "../src/ending.ts";
+import { COMPLETED, HALTED, INTERRUPTED, endedEvent } from "./endingFixtures.ts";
 import { renderDecision } from "../src/render.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
@@ -402,7 +407,7 @@ test("(15) S19: A check withdrawn, B records amended, A raised again trivial: wo
   // S26 (W3-R1-S19-4): the revision prompt names A, pending at the review's end, as to be corrected in this revision.
   assert.ok(revision.includes(`${A} (first accepted in cycle 4)`) && revision.includes("are to be made in this revision"), revision);
   // The leave line names A as pending work.
-  assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null, withoutReview: false }], [{ id: B as never, round: 1, scope: "records", made: 3, withoutReview: false }])), conversation.slice(-3000));
+  assert.ok(conversation.includes(prompts.collectedLeaveLine("Work review 1", 5, [{ id: A as never, round: 4, scope: "work", made: null, withoutReview: false }], [{ id: B as never, round: 1, scope: "records", made: 3, withoutReview: false }], 5)), conversation.slice(-3000));
 });
 
 // Issue #269, S20 (W2-R1-1): the revision is told only the corrections still made at the review's end.
@@ -687,4 +692,106 @@ test("W2-R3-1: a batch made in place is reviewed with colon-prefixed ignorePaths
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.equal(inPlaceCalls(probe), 1, "one in-place call");
   assert.ok(read(probe.dir, "work-review-1/changes.diff").includes("trivial edit"), "the change record was rewritten after the batch");
+});
+
+// Work review 2 of the run of 20 Dec 2026 of issue #267 (W2-R2-1): a batch is announced as scheduled before its call,
+// its outcome after it, and the page's rail line and conversation.md claim no correction made or reviewed before that
+// happened. Each case folds the run's notified events through the page's decoder and reducer, the run's Ended appended
+// as the run manager publishes it.
+const railLinesOf = (probe: ReturnType<typeof runProgram>["probe"], ending: ConcludedEnding): readonly string[] => {
+  const started = { _tag: "Started", task: "t", project: "/p", location: "/p", mode: "implementation", item: { id: "1", title: "t" } };
+  const events = [{ time: T267, event: started }, ...probe.ui.notified.map((event) => ({ time: T267, event: { _tag: "Notified", event } })), { time: T267, event: endedEvent(ending) }];
+  const decoded = decodeServer(JSON.stringify({ type: "replay", runs: [{ id: 1, events }], ui: [] }));
+  assert.ok(Result.isSuccess(decoded), Result.isFailure(decoded) ? String(decoded.failure) : "");
+  assert.ok(decoded.success.type === "replay");
+  const run = decoded.success.runs[0]!.events.reduce(foldEvent, emptyRun(1));
+  return run.timeline.flatMap((e) => e.groups).flatMap((g) => g.batches).map((b) => prompts.batchRailLine(b));
+};
+const T267 = "2026-12-21T00:00:00.000Z";
+const NOT_COMPLETED = "Corrections in place after cycle 2 were not completed.";
+/** The lines of conversation.md after the scheduled batch line, which must claim nothing made or reviewed. */
+const afterScheduled = (conversation: string): string => conversation.slice(conversation.lastIndexOf("Interloq asks the implementer to"));
+const CLAIMS = ["made in place after cycle", "reviewed by cycle", "cycle 3 reviews", "were made", "was made"];
+
+test("W2-R2-1 (i) a correction reported not made: batchMadeLine names it left for planning, no line claims it made or reviewed, and the run re-plans it", async () => {
+  const A = "W1-R1-1-1";
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [{ id: A, outcome: { kind: "notMade", reason: "the command needs a server" } }] } }, { output: noQuestions }],
+    reviews: reviews(6),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), empty(), empty()] },
+  });
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  const conversation = read(probe.dir, "conversation.md");
+  assert.ok(conversation.includes(prompts.batchMadeLine("Work review 1", { round: 2, made: [], notMade: [A] })), conversation.slice(-3000));
+  for (const claim of ["reviewed by cycle", "cycle 3 reviews", "already made in place and reviewed"]) assert.ok(!conversation.includes(claim), claim);
+  assert.ok(exists(probe.dir, "planning-2"));
+  assert.deepEqual(railLinesOf(probe, COMPLETED), ["No correction could be made in place after cycle 2; 1 was left for planning."]);
+});
+
+test("W2-R2-1 (ii) the in-place call refused twice: no line after the scheduled one claims the batch made, and the rail says not completed", async () => {
+  const A = "W1-R1-1-1";
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [] } }, { output: { corrections: [] } }],
+    reviews: reviews(3),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty()] },
+  });
+  assert.equal(await code, 1);
+  const after = afterScheduled(read(probe.dir, "conversation.md"));
+  for (const claim of CLAIMS) assert.ok(!after.includes(claim), `${claim}: ${after.slice(0, 2000)}`);
+  assert.deepEqual(railLinesOf(probe, HALTED), [NOT_COMPLETED]);
+});
+
+test("W2-R2-1 (iii) a batch reviewed by the next cycle: the rail says reviewed by cycle 3", async () => {
+  const A = "W1-R1-1-1";
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [{ id: A, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "12 passed" } }] } }],
+    reviews: reviews(4),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty(), empty()] },
+  });
+  assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
+  assert.deepEqual(railLinesOf(probe, COMPLETED), ["1 correction made in place after cycle 2; reviewed by cycle 3."]);
+});
+
+test("W2-R2-1 (iv) the in-place call interrupted: the run ends 130, no line after the scheduled one claims the batch made, and the rail says not completed", async () => {
+  const A = "W1-R1-1-1";
+  let entered: () => void = () => {};
+  const reached = new Promise<void>((r) => (entered = r));
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const { wiring, probe } = testWiring(tempRepo(), {
+    tracker: fakeTrackerOf([scriptedItem]),
+    config,
+    suite: [passed, passed],
+    execs: [report, finished],
+    execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}],
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "check")), { output: { corrections: [] }, gate: () => (entered(), held) }],
+    reviews: reviews(3),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "check")] }, empty()] },
+  });
+  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project, "implementation"), wiring)));
+  try {
+    const bound = <T>(p: Promise<T>, what: string): Promise<T> => Promise.race([p, sleep(60_000).then(() => Promise.reject(new Error(`timed out waiting for ${what}`)))]);
+    await bound(reached, "the in-place call");
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    assert.equal(exitCodeOf(await bound(Effect.runPromise(Fiber.await(fiber)), "the run's end")), 130);
+  } finally {
+    release();
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  }
+  const after = afterScheduled(read(probe.dir, "conversation.md"));
+  for (const claim of CLAIMS) assert.ok(!after.includes(claim), `${claim}: ${after.slice(0, 2000)}`);
+  assert.deepEqual(railLinesOf(probe, INTERRUPTED), [NOT_COMPLETED]);
+});
+
+test("W2-R2-1 (v) a records-only batch whose amendment is refused twice: no line after the scheduled one claims it made, and the rail says not completed", async () => {
+  const A = "W1-R1-1-1";
+  const { probe, code } = runProgram({
+    steps: [{ output: noQuestions, plan: "v1" }, response(disposition(A, "records")), { output: { amendments: [] } }, { output: { amendments: [] } }],
+    reviews: reviews(3),
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty()] },
+  });
+  assert.equal(await code, 1);
+  const after = afterScheduled(read(probe.dir, "conversation.md"));
+  for (const claim of CLAIMS) assert.ok(!after.includes(claim), `${claim}: ${after.slice(0, 2000)}`);
+  assert.deepEqual(railLinesOf(probe, HALTED), [NOT_COMPLETED]);
 });

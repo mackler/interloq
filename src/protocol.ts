@@ -320,7 +320,16 @@ export const UiEventSchema = Schema.Union([
   // the issue brought up to date (issue #216) and a verdict's what the requirements leave out (issue #186).
   withoutLegacyText("ResponseReceived", { ...round, response: S.LoopResponse }),
   tagged("LoopFinished", { subject: SubjectIdSchema, result: Schema.Literals(["converged", "proceed", "revise"]) }),
-  tagged("CorrectionsBatched", { subject: SubjectIdSchema, round: Schema.Int, reviewed: Schema.Array(Schema.String), withoutReview: Schema.Array(Schema.String) }),
+  // W2-R2-1 of the run of 20 Dec 2026 of issue #267: a batch recorded before its outcome was announced decodes with
+  // outcomeFollows false, so the page shows it as scheduled only.
+  tagged("CorrectionsBatched", {
+    subject: SubjectIdSchema,
+    round: Schema.Int,
+    reviewed: Schema.Array(Schema.String),
+    withoutReview: Schema.Array(Schema.String),
+    outcomeFollows: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  }),
+  tagged("CorrectionsMade", { subject: SubjectIdSchema, round: Schema.Int, made: Schema.Array(Schema.String), notMade: Schema.Array(Schema.String) }),
   withoutLegacyText("PlanWritten", { phase: Int, revised: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
   tagged("ExecutionEnded", { phase: Int, outcome: S.ExecOutcome }),
   tagged("AgentCallStarted", { agent: AgentSchema, purpose: Str, callId: Str }),

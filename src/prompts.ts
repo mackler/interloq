@@ -1417,28 +1417,49 @@ const acceptedText = (issues: readonly CollectedIssue[]): string => `accepted ${
  * Issue #252: a collecting code review that raised no new counted issue leaves for planning with what it accepted;
  * issue #267: the line names each accepted issue with its cycle, so it never reads as a review that found nothing;
  * issue #273: a closing round is named as raising no counted issue, and the corrections made in place are split by
- * whether a cycle reviewed them.
+ * whether a cycle reviewed them; W2-R2-1 of the run of 20 Dec 2026 of issue #267: a correction made in place is named
+ * reviewed only where a later cycle's review was received, `reviewedThrough` being the last cycle whose review was.
  */
-export const collectedLeaveLine = (heading: string, round: number, issues: readonly CollectedIssue[], made: readonly CollectedIssue[] = [], repetitions: readonly Repetition[] = [], minor: SetApartMinor = NO_MINOR_SET_APART): string =>
-  `${heading} ${acceptedText(issues)} and ${endingClause(round, issues, repetitions, minor)}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${madeClause(made.filter((m) => !m.withoutReview), "already made in place and reviewed")}${madeClause(made.filter((m) => m.withoutReview), "made in place without review")}`;
+export const collectedLeaveLine = (
+  heading: string,
+  round: number,
+  issues: readonly CollectedIssue[],
+  made: readonly CollectedIssue[] = [],
+  reviewedThrough = 0,
+  repetitions: readonly Repetition[] = [],
+  minor: SetApartMinor = NO_MINOR_SET_APART,
+): string =>
+  `${heading} ${acceptedText(issues)} and ${endingClause(round, issues, repetitions, minor)}; Interloq returns to planning to carry ${issues.length === 1 ? "it" : "them"} out.${madeClauses(made, reviewedThrough)}`;
+/**
+ * W2-R2-1: the sentences naming the corrections made in place, split into those a later cycle reviewed, those made
+ * without review, and those no cycle reviewed; none where the list is empty.
+ */
+const madeClauses = (made: readonly CollectedIssue[], reviewedThrough: number): string => {
+  const reviewed = (m: CollectedIssue): boolean => !m.withoutReview && m.made !== null && m.made < reviewedThrough;
+  return `${madeClause(made.filter(reviewed), "already made in place and reviewed")}${madeClause(made.filter((m) => m.withoutReview), "made in place without review")}${madeClause(made.filter((m) => !m.withoutReview && !reviewed(m)), "made in place and not reviewed")}`;
+};
+/** W2-R2-1: a collecting code review that leaves for planning at another point than its end names its corrections made in place. */
+export const madeInPlaceLeaveLine = (heading: string, made: readonly CollectedIssue[], reviewedThrough: number): string => `${heading} leaves for planning.${madeClauses(made, reviewedThrough)}`;
 /** Issue #273, W1-R5-1: a sentence naming corrections made in place, none where the list is empty. */
 const madeClause = (made: readonly CollectedIssue[], what: string): string =>
   made.length === 0 ? "" : ` ${madeText(made)} ${made.length === 1 ? "was" : "were"} ${what}.`;
 /**
  * Issue #267: a collecting code review whose every accepted correction changes only the execution's report, amended
- * without a new plan; issue #269: the next cycle reviews the amendment, except the corrections issue #273 makes without review.
+ * without a new plan; issue #269: the next cycle reviews the amendment, except the corrections issue #273 makes without
+ * review. W2-R2-1: written before the batch's call, it says what is scheduled, never that a correction was made or reviewed.
  */
 export const recordsAmendedLine = (heading: string, round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[] = [], minor: SetApartMinor = NO_MINOR_SET_APART): string =>
-  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues, repetitions, minor)}; ${IMPLEMENTER} amends the report${batchClause(batchOf(round, issues), "it")}`;
-/** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session. */
+  `${heading} ${acceptedText(issues)} whose corrections change only the execution's report, and ${endingClause(round, issues, repetitions, minor)}; Interloq asks ${IMPLEMENTER} to amend the report${batchClause(batchOf(round, issues), "it")}`;
+/** Issue #269: a collecting code review that makes its records, check and trivial corrections in place, in its own session; W2-R2-1: as scheduled. */
 export const correctingInPlaceLine = (heading: string, round: number, issues: readonly CollectedIssue[], repetitions: readonly Repetition[] = [], minor: SetApartMinor = NO_MINOR_SET_APART): string =>
-  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues, repetitions, minor)}; ${IMPLEMENTER} makes them in this review's session${batchClause(batchOf(round, issues), "them")}`;
+  `${heading} ${acceptedText(issues)} whose corrections are records, checks to run or trivial edits, and ${endingClause(round, issues, repetitions, minor)}; Interloq asks ${IMPLEMENTER} to make them in this review's session${batchClause(batchOf(round, issues), "them")}`;
 /** Issue #269: a collecting code review whose corrections were all made in place converges without a new plan. */
 export const madeInPlaceConvergedLine = (heading: string, round: number, made: readonly CollectedIssue[], repetitions: readonly Repetition[] = [], minor: SetApartMinor = NO_MINOR_SET_APART): string =>
   `${heading} made ${made.length} correction${made.length === 1 ? "" : "s"} in place (${byCycle(made, (ids, r) => `${ids}, cycle ${r}`)}) and ${endingClause(round, made, repetitions, minor)}; Interloq goes on without a new plan.`;
 /**
  * Issue #273: a batch of corrections made in place at the end of cycle `round`, divided into those the next cycle
- * reviews and those made without review. The reviewing cycle is always `round + 1`, derived wherever `reviewed` is not empty.
+ * reviews and those made without review. The reviewing cycle is always `round + 1`, derived wherever `reviewed` is not
+ * empty. W2-R2-1: the batch as scheduled.
  */
 export type BatchCase = Readonly<{ round: number; reviewed: readonly string[]; withoutReview: readonly string[] }>;
 /** Issue #273: the batch of the given corrections, from each one's `withoutReview`. */
@@ -1447,23 +1468,79 @@ export const batchOf = (round: number, issues: readonly CollectedIssue[]): Batch
   reviewed: issues.filter((i) => !i.withoutReview).map((i) => i.id),
   withoutReview: issues.filter((i) => i.withoutReview).map((i) => i.id),
 });
-/** Issue #273 (Q3): the rail's line under the batch's cycle, worded so that it stays true after the corrections finish. */
-export const batchRailLine = (batch: BatchCase): string =>
-  batch.withoutReview.length === 0
-    ? `Corrections made in place; reviewed by cycle ${batch.round + 1}.`
-    : batch.reviewed.length === 0
-      ? "Corrections made in place without review; no further cycle."
-      : `Corrections made in place: ${batch.reviewed.length} reviewed by cycle ${batch.round + 1}, ${batch.withoutReview.length} made without review.`;
+/** W2-R2-1: what a batch's call made of it: the corrections made and those it could not make, left for planning. */
+export type BatchOutcome = Readonly<{ round: number; made: readonly string[]; notMade: readonly string[] }>;
 /**
- * Issue #273: what follows a batch, in its three cases: every correction reviewed by the next cycle (the text before
- * issue #273), none (the review ends), or the ids of each.
+ * W2-R2-1: whether the corrections a batch made are reviewed: the next cycle's review is pending, was received, or never
+ * came because the loop or the run ended first; `none` where nothing made is to be reviewed.
+ */
+export type BatchReview = "pending" | "reviewed" | "notReviewed" | "none";
+/**
+ * W2-R2-1: a batch as the page shows it, from the events received alone: scheduled (`ended` once the loop or the run
+ * ended before its outcome arrived), made with its outcome and its review, or recorded before outcomes were announced.
+ */
+export type BatchShown =
+  | Readonly<{ _tag: "Scheduled"; batch: BatchCase; ended: boolean }>
+  | Readonly<{ _tag: "Made"; batch: BatchCase; outcome: BatchOutcome; review: BatchReview }>
+  | Readonly<{ _tag: "Legacy"; batch: BatchCase }>;
+/** W2-R2-1: a count of corrections, "1 correction" or "n corrections". */
+const corrections = (n: number): string => `${n} correction${n === 1 ? "" : "s"}`;
+/** W2-R2-1: the ids a batch made that the next cycle is to review, and those made without review. */
+const madeSplit = (shown: Extract<BatchShown, { _tag: "Made" }>): Readonly<{ toReview: number; without: number }> => ({
+  toReview: shown.outcome.made.filter((id) => shown.batch.reviewed.includes(id)).length,
+  without: shown.outcome.made.filter((id) => !shown.batch.reviewed.includes(id)).length,
+});
+/** W2-R2-1: the review clause of a made batch, by its state. */
+const reviewClause = (shown: Extract<BatchShown, { _tag: "Made" }>): string => {
+  const { toReview, without } = madeSplit(shown);
+  const next = shown.batch.round + 1;
+  const withoutText = without === 0 ? "" : `, ${without} made without review`;
+  switch (shown.review) {
+    case "pending":
+      return without === 0 ? `; cycle ${next} is to review ${toReview === 1 ? "it" : "them"}` : `; cycle ${next} is to review ${toReview}${withoutText}`;
+    case "reviewed":
+      return without === 0 ? `; reviewed by cycle ${next}` : `; ${toReview} reviewed by cycle ${next}${withoutText}`;
+    case "notReviewed":
+      return without === 0 ? `; not reviewed, since the review ended before cycle ${next}` : `; ${toReview} not reviewed, since the review ended before cycle ${next}${withoutText}`;
+    case "none":
+      return "; made without review";
+  }
+};
+/**
+ * Issue #273 (Q3): the rail's line under the batch's cycle; W2-R2-1: it asserts only the state the events received
+ * established, so it never claims a correction made or reviewed before that happened.
+ */
+export const batchRailLine = (shown: BatchShown): string => {
+  const round = shown.batch.round;
+  switch (shown._tag) {
+    case "Legacy":
+      return `Corrections to be made in place after cycle ${round}.`;
+    case "Scheduled":
+      return shown.ended ? `Corrections in place after cycle ${round} were not completed.` : `Making corrections in place after cycle ${round}.`;
+    case "Made": {
+      const { made, notMade } = shown.outcome;
+      const left = `${notMade.length} ${notMade.length === 1 ? "was" : "were"} left for planning`;
+      if (made.length === 0) return `No correction could be made in place after cycle ${round}; ${left}.`;
+      const notMadeText = notMade.length === 0 ? "" : `, ${notMade.length} could not be made and ${notMade.length === 1 ? "was" : "were"} left for planning`;
+      return `${corrections(made.length)} made in place after cycle ${round}${notMadeText}${reviewClause(shown)}.`;
+    }
+  }
+};
+/** W2-R2-1: the ids of one list of a batch line, or "none". */
+const idList = (ids: readonly string[]): string => (ids.length === 0 ? "none" : ids.join(", "));
+/** W2-R2-1: written after a batch's call, the corrections it made and those it could not make, left for planning; it claims no review. */
+export const batchMadeLine = (heading: string, outcome: BatchOutcome): string =>
+  `${heading} made in place after cycle ${outcome.round}: ${idList(outcome.made)}.${outcome.notMade.length === 0 ? "" : ` Not made, left for planning: ${idList(outcome.notMade)}.`}`;
+/**
+ * Issue #273: what follows a batch, in its three cases: every correction to be reviewed by the next cycle, none (no
+ * further cycle), or the ids of each. W2-R2-1: as scheduled, before the batch's call.
  */
 const batchClause = (batch: BatchCase, pronoun: "it" | "them"): string =>
   batch.withoutReview.length === 0
-    ? `, and cycle ${batch.round + 1} reviews ${pronoun}.`
+    ? `, and cycle ${batch.round + 1} is to review ${pronoun}.`
     : batch.reviewed.length === 0
-      ? "; the review ends with no further cycle."
-      : `; cycle ${batch.round + 1} reviews ${batch.reviewed.join(", ")}, and ${batch.withoutReview.join(", ")} ${batch.withoutReview.length === 1 ? "is" : "are"} made without review.`;
+      ? "; no correction needs review, so no further cycle is to follow."
+      : `; cycle ${batch.round + 1} is to review ${idList(batch.reviewed)}, and ${idList(batch.withoutReview)} ${batch.withoutReview.length === 1 ? "is" : "are"} to be made without review.`;
 /**
  * Issue #287: the minor issues a code review's cycle after its first raised and set apart from its count: those its
  * response accepted in full or in part (collected) and the rest.

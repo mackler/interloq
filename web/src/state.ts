@@ -13,7 +13,7 @@ import type { Asked, Countdown as AnswerCountdown, ChainFrameSettings, CurrentRu
 import { RUN_MODES, type RunMode } from "../../src/runMode.ts";
 import { added, afterHello as noticesAfterHello, type ConnectionCondition, dismissed, EMPTY_NOTICES, type NoticeId, type Notices } from "./notices.ts";
 import type { PresentedQuestion } from "../../src/question.ts";
-import { LIST_TAB, runTabName, waitingTabName, endedTabName, chainEndedText, chainEntryText, chainRunsLine, chainStatusText, type TimeText, usageLimitActivity, limitRefusalsLine, analysisProgressLine, clarificationProgress, cycleHeading, reconnectingActivity, retryActivity, networkRetryActivity, trackerRateLimitActivity, cycleLine, clarificationHelp, pagePromptText, progressLine, purposeLabel, stepLabel, stepOfPhase, planWrittenHeading, planWrittenBody, documentLabel, modelLine, NO_UNANSWERED_QUESTIONS, SUMMARY_PROPOSED_HEADING, noIssueLine, type BatchCase } from "../../src/prompts.ts";
+import { LIST_TAB, runTabName, waitingTabName, endedTabName, chainEndedText, chainEntryText, chainRunsLine, chainStatusText, type TimeText, usageLimitActivity, limitRefusalsLine, analysisProgressLine, clarificationProgress, cycleHeading, reconnectingActivity, retryActivity, networkRetryActivity, trackerRateLimitActivity, cycleLine, clarificationHelp, pagePromptText, progressLine, purposeLabel, stepLabel, stepOfPhase, planWrittenHeading, planWrittenBody, documentLabel, modelLine, NO_UNANSWERED_QUESTIONS, SUMMARY_PROPOSED_HEADING, noIssueLine, type BatchCase, type BatchOutcome, type BatchShown } from "../../src/prompts.ts";
 import { clarificationSays, renderResponse, renderReview, subjectHeading } from "../../src/render.ts";
 import { piecesText } from "../../src/pieces.ts";
 import { isDecide, isTermsRequest } from "../../src/input.ts";
@@ -60,7 +60,7 @@ export type Cycle = Readonly<{ round: number; raised: number | null; counted: nu
  * accepted dispositions, effective self-corrections), and how it ended (null while it runs; `done` with it).
  */
 /** Issue #273 (Q3): `batches`, the batches of corrections made in place at the end of the loop's cycles, kept for the run. */
-export type RoundGroup = Readonly<{ subject: SubjectId; heading: string; rounds: readonly Cycle[]; corrections: number; result: LoopResult | null; done: boolean; batches: readonly BatchCase[] }>;
+export type RoundGroup = Readonly<{ subject: SubjectId; heading: string; rounds: readonly Cycle[]; corrections: number; result: LoopResult | null; done: boolean; batches: readonly BatchShown[] }>;
 /** A step of Gather Requirements (issue #21): its cycles and, for a clarification, the answered questions of the total. */
 /**
  * The state of a phase or step (issue #6): foreseen and not yet begun ("ahead"), running, done, stopped, or never reached
@@ -851,6 +851,40 @@ const roundBegan = (timeline: readonly TimelineEntry[], subject: SubjectId, roun
   return timeline.map((e, i) => (i === index ? next : e));
 };
 /** The timeline with every open group of the subject, in the entries and in their steps, changed by `f`. */
+/**
+ * W2-R2-1 of the run of 20 Dec 2026 of issue #267: what happens to a loop's batches of corrections made in place: a
+ * batch scheduled, its outcome, a review of cycle `round` (which reviews the batch of the cycle before it), and the loop's
+ * or the run's end before what was due.
+ */
+type BatchEvent =
+  | Readonly<{ kind: "scheduled"; batch: BatchCase; outcomeFollows: boolean }>
+  | Readonly<{ kind: "made"; outcome: BatchOutcome }>
+  | Readonly<{ kind: "reviewed"; round: number }>
+  | Readonly<{ kind: "closed" }>;
+/** W2-R2-1: a scheduled batch with its outcome: pending review where it made a correction the next cycle is to review. */
+const madeBatch = (b: Extract<BatchShown, { _tag: "Scheduled" }>, outcome: BatchOutcome): BatchShown => ({
+  _tag: "Made",
+  batch: b.batch,
+  outcome,
+  review: !outcome.made.some((id) => b.batch.reviewed.includes(id)) ? "none" : b.ended ? "notReviewed" : "pending",
+});
+/** W2-R2-1: a loop's batches after one event, the one place their state changes; a batch claims only what the events established. */
+const batchesAfter = (batches: readonly BatchShown[], e: BatchEvent): readonly BatchShown[] => {
+  switch (e.kind) {
+    case "scheduled":
+      return [...batches, e.outcomeFollows ? { _tag: "Scheduled", batch: e.batch, ended: false } : { _tag: "Legacy", batch: e.batch }];
+    case "made":
+      return batches.map((b) => (b._tag === "Scheduled" && b.batch.round === e.outcome.round ? madeBatch(b, e.outcome) : b));
+    case "reviewed":
+      return batches.map((b) => (b._tag === "Made" && b.review === "pending" && b.batch.round + 1 === e.round ? { ...b, review: "reviewed" } : b));
+    case "closed":
+      return batches.map((b) => (b._tag === "Scheduled" ? { ...b, ended: true } : b._tag === "Made" && b.review === "pending" ? { ...b, review: "notReviewed" } : b));
+  }
+};
+const withBatchEvent = (g: RoundGroup, e: BatchEvent): RoundGroup => ({ ...g, batches: batchesAfter(g.batches, e) });
+/** W2-R2-1: every group of the timeline, done or not, a step's included; the run's end settles them all. */
+const everyGroup = (timeline: readonly TimelineEntry[], f: (g: RoundGroup) => RoundGroup): readonly TimelineEntry[] =>
+  timeline.map((e) => ({ ...e, groups: e.groups.map(f), steps: e.steps.map((st) => ({ ...st, groups: st.groups.map(f) })) }));
 const openGroups = (timeline: readonly TimelineEntry[], subject: SubjectId, f: (g: RoundGroup) => RoundGroup): readonly TimelineEntry[] => {
   const each = (groups: readonly RoundGroup[]) => groups.map((g) => (sameSubject(g.subject, subject) && !g.done ? f(g) : g));
   return timeline.map((e) => ({ ...e, groups: each(e.groups), steps: e.steps.map((st) => ({ ...st, groups: each(st.groups) })) }));
@@ -960,14 +994,17 @@ const notifiedEvent = (run: RunView, event: UiEvent, time: string): RunView => {
       return { ...run, timeline: inQuestionPhase(run.timeline, termsStep) };
     case "CorrectionsBatched": {
       // Issue #273 (Q3): the batch stays on its loop's group for the run, so the rail shows why another cycle follows.
+      // W2-R2-1: scheduled, its outcome following (or, recorded before outcomes, scheduled only).
       const batch: BatchCase = { round: event.round, reviewed: event.reviewed, withoutReview: event.withoutReview };
-      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => ({ ...g, batches: [...g.batches, batch] })) };
+      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => withBatchEvent(g, { kind: "scheduled", batch, outcomeFollows: event.outcomeFollows })) };
     }
+    case "CorrectionsMade":
+      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => withBatchEvent(g, { kind: "made", outcome: { round: event.round, made: event.made, notMade: event.notMade } })) };
     case "LoopFinished":
-      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => ({ ...g, result: event.result, done: true })) };
+      return { ...run, timeline: openGroups(run.timeline, event.subject, (g) => ({ ...withBatchEvent(g, { kind: "closed" }), result: event.result, done: true })) };
     case "ReviewReceived": {
       const counts = (c: Cycle): Cycle => ({ ...c, raised: event.review.issues.length, counted: event.counted, reviewIds: event.review.issues.map((i) => i.id) });
-      const timeline = openGroups(run.timeline, event.subject, (g) => inCycle(g, event.round, counts));
+      const timeline = openGroups(run.timeline, event.subject, (g) => withBatchEvent(inCycle(g, event.round, counts), { kind: "reviewed", round: event.round }));
       const body = event.review.issues.length === 0 ? noIssueLine(event.subject) : withoutAuthorHeading(renderReview(event.review));
       return withRight({ ...run, timeline }, message(run, time, "reviewer", body, "markdown", cycleHeading(subjectHeading(event.subject), event.round)));
     }
@@ -1371,7 +1408,7 @@ export const foldEvent = (run: RunView, { time, event }: Stamped): RunView => {
         return notifiedEvent(r, event.event, time);
       case "Ended": {
         const quiet = withoutHelp(withActivity(r, ""));
-        const ended: RunView = { ...quiet, dashboard: { ...quiet.dashboard, draft: null, preparing: null }, explaining: null, deciding: [], termsRequested: [], ended: { ending: event.ending, runTimeMs: r.startedAt === null ? null : elapsedMs(r.startedAt, Date.parse(time)) }, pending: null, busy: false, calls: [], retry: null, limitWaits: [], timeline: r.timeline.map((e) => (e.state === "active" ? recorded(endEntry(e, event.ending, time), r.plan) : endEntry(e, event.ending, time))) };
+        const ended: RunView = { ...quiet, dashboard: { ...quiet.dashboard, draft: null, preparing: null }, explaining: null, deciding: [], termsRequested: [], ended: { ending: event.ending, runTimeMs: r.startedAt === null ? null : elapsedMs(r.startedAt, Date.parse(time)) }, pending: null, busy: false, calls: [], retry: null, limitWaits: [], timeline: everyGroup(r.timeline, (g) => withBatchEvent(g, { kind: "closed" })).map((e) => (e.state === "active" ? recorded(endEntry(e, event.ending, time), r.plan) : endEntry(e, event.ending, time))) };
         return reshow(ended);
       }
     }

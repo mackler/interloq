@@ -460,15 +460,60 @@ describe("the cycles of a review loop in the timeline", () => {
   });
 
   // Issue #273 (Q3): a batch of corrections made in place is kept on its loop's group for the run, the loop's end included.
-  test("CorrectionsBatched adds its batch to the running loop's group, LoopFinished keeps it, and a decision's batch changes nothing", () => {
-    const batch = { round: 2, reviewed: ["A"], withoutReview: ["B"] };
-    const batched = [...events, notified({ _tag: "CorrectionsBatched", subject: plan, ...batch })];
-    expect(groupOf(fold(live(batched)))?.batches).toEqual([batch]);
-    const finished = [...batched, notified({ _tag: "LoopFinished", subject: plan, result: "converged" })];
-    expect(groupOf(fold(live(finished)))?.batches).toEqual([batch]);
+  // W2-R2-1: its state follows the events received: scheduled, made, reviewed, or not completed or not reviewed.
+  const batch = { round: 2, reviewed: ["A"], withoutReview: ["B"] };
+  const scheduled = notified({ _tag: "CorrectionsBatched", subject: plan, ...batch, outcomeFollows: true });
+  const madeEvent = (made: readonly string[], notMade: readonly string[] = []) => notified({ _tag: "CorrectionsMade", subject: plan, round: 2, made, notMade });
+  const reviewOf3 = notified({ _tag: "ReviewReceived", subject: plan, round: 3, review: { issues: [] }, counted: 0 });
+  const loopEnd = notified({ _tag: "LoopFinished", subject: plan, result: "revise" });
+  const shownBatches = (all: readonly RunEvent[]) => groupOf(fold(live(all)))?.batches;
+  test("CorrectionsBatched adds its scheduled batch to the running loop's group, LoopFinished keeps it ended, and a decision's batch changes nothing", () => {
+    expect(shownBatches([...events, scheduled])).toEqual([{ _tag: "Scheduled", batch, ended: false }]);
+    const finished = [...events, scheduled, loopEnd];
+    expect(shownBatches(finished)).toEqual([{ _tag: "Scheduled", batch, ended: true }]);
     expect(runOf(replayed(finished), "implementation")?.timeline).toEqual(runOf(fold(live(finished)), "implementation")?.timeline);
-    const decision = [...events, notified({ _tag: "CorrectionsBatched", subject: { decision: 1 }, ...batch })];
+    const decision = [...events, notified({ _tag: "CorrectionsBatched", subject: { decision: 1 }, ...batch, outcomeFollows: true })];
     expect(runOf(fold(live(decision)), "implementation")?.timeline).toEqual(runOf(fold(live(events)), "implementation")?.timeline);
+  });
+  test("W2-R2-1: a batch folds scheduled, then made, then reviewed by the next cycle's review", () => {
+    const outcome = { round: 2, made: ["A", "B"], notMade: [] };
+    expect(shownBatches([...events, scheduled, madeEvent(["A", "B"])])).toEqual([{ _tag: "Made", batch, outcome, review: "pending" }]);
+    expect(shownBatches([...events, scheduled, madeEvent(["A", "B"]), reviewOf3])).toEqual([{ _tag: "Made", batch, outcome, review: "reviewed" }]);
+  });
+  test("W2-R2-1: a made batch whose loop ends with no later review is not reviewed; one with nothing to review needs none", () => {
+    expect(shownBatches([...events, scheduled, madeEvent(["A"], ["B"]), loopEnd])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["A"], notMade: ["B"] }, review: "notReviewed" }]);
+    expect(shownBatches([...events, scheduled, madeEvent(["B"], ["A"])])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["B"], notMade: ["A"] }, review: "none" }]);
+  });
+  test("W2-R2-1: the run's end with no LoopFinished settles a scheduled batch as not completed and a pending one as not reviewed", () => {
+    const ended = endedEvent(INTERRUPTED) as RunEvent;
+    expect(shownBatches([...events, scheduled, ended])).toEqual([{ _tag: "Scheduled", batch, ended: true }]);
+    expect(shownBatches([...events, scheduled, madeEvent(["A", "B"]), ended])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["A", "B"], notMade: [] }, review: "notReviewed" }]);
+  });
+  test("W2-R2-1: a batch recorded before outcomes were announced shows as scheduled only, whatever follows", () => {
+    const legacy = notified({ _tag: "CorrectionsBatched", subject: plan, ...batch, outcomeFollows: false });
+    expect(shownBatches([...events, legacy, reviewOf3, loopEnd, endedEvent(INTERRUPTED) as RunEvent])).toEqual([{ _tag: "Legacy", batch }]);
+  });
+  test("W2-R2-1 (property): a batch's rail line claims a review only after the next cycle's review followed its outcome, and nothing is being made or pending once the loop or the run ended", () => {
+    const step = fc.constantFrom("made", "review", "loopEnd", "ended", "otherReview");
+    fc.assert(
+      fc.property(fc.array(step, { maxLength: 6 }), fc.boolean(), (steps, someNotMade) => {
+        const tail = steps.map((k) =>
+          k === "made" ? madeEvent(someNotMade ? ["A"] : ["A", "B"], someNotMade ? ["B"] : []) : k === "review" ? reviewOf3 : k === "loopEnd" ? loopEnd : k === "ended" ? (endedEvent(INTERRUPTED) as RunEvent) : notified({ _tag: "ReviewReceived", subject: plan, round: 4, review: { issues: [] }, counted: 0 }),
+        );
+        const shown = shownBatches([...events, scheduled, ...tail]) ?? [];
+        expect(shown.length).toBe(1);
+        const line = prompts.batchRailLine(shown[0]!);
+        const madeAt = steps.indexOf("made");
+        const closedAt = Math.min(...(["loopEnd", "ended"] as const).map((k) => (steps.indexOf(k) < 0 ? Infinity : steps.indexOf(k))));
+        const reviewedAfterMade = madeAt >= 0 && madeAt < closedAt && steps.slice(madeAt + 1).some((k, i) => k === "review" && madeAt + 1 + i < closedAt);
+        expect(line.includes("reviewed by cycle")).toBe(reviewedAfterMade);
+        if (closedAt !== Infinity) {
+          expect(line.startsWith("Making corrections")).toBe(false);
+          expect(line.includes("is to review")).toBe(false);
+        }
+      }),
+      { numRuns: 200 },
+    );
   });
 
   // Issue #30 (P1-R2-2): a corrective turn's reply is a second ResponseReceived of the same round; it replaces the

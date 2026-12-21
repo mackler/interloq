@@ -47,7 +47,7 @@ test("(2) Q1 alone: cycle 1's only issue is records with no effect on the work: 
   assert.ok(!exists(probe.dir, "work-review-1/review-2.json"), "no cycle 2");
   assert.ok(!exists(probe.dir, "planning-2"));
   assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments, [{ id: X, round: 1, text: "the inventory is complete" }]);
-  assert.ok(conversation().includes("the review ends with no further cycle"), conversation().slice(-3000));
+  assert.ok(conversation().includes("no correction needs review, so no further cycle is to follow"), conversation().slice(-3000));
   assert.ok(conversation().includes("raised no counted issue in cycle 1"), conversation().slice(-3000));
   assert.ok(!conversation().includes("raised none in cycle 1"), conversation().slice(-3000));
 });
@@ -66,7 +66,7 @@ test("(3a) a mixed batch: a records correction with no effect beside a check is 
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.ok(exists(probe.dir, "work-review-1/in-place-2.json"));
   assert.equal(codeReviewPrompts(probe).length, 3, "cycle 3 reviews the batch");
-  assert.ok(read(probe.dir, "conversation.md").includes(`cycle 3 reviews ${Y}, and ${X} is made without review`));
+  assert.ok(read(probe.dir, "conversation.md").includes(`cycle 3 is to review ${Y}, and ${X} is to be made without review`));
 });
 
 // Issue #273, S4: the run of adammackler/iou-notes item #147 replayed: W2-R1-S11-1 accepted as records in cycle 1 and
@@ -103,7 +103,7 @@ test("(1) the iou-notes run replayed: the inventory raised again in cycle 3 with
   assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments.map((a: { round: number }) => a.round), [1, 3]);
   assert.ok(conversation().includes("raised no counted issue in cycle 3"), conversation().slice(-3000));
   assert.ok(!conversation().includes("raised none in cycle 3"), conversation().slice(-3000));
-  assert.ok(conversation().includes("the review ends with no further cycle"));
+  assert.ok(conversation().includes("no correction needs review, so no further cycle is to follow"));
 });
 
 test("(3b) the mixed batch's next cycle calls every part, and its note names the check and not the correction made without review", async () => {

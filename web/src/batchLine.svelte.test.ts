@@ -1,9 +1,10 @@
 // Issue #273 (Q3): the rail shows why another cycle follows a cycle with no issue: the batch of corrections made in place
-// under its cycle while the loop runs, and under the loop's summary once it finished, worded by batchRailLine.
+// under its cycle while the loop runs, and under the loop's summary once it finished, worded by batchRailLine; W2-R2-1:
+// in each state the events established.
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, expect, test } from "vitest";
 import TimelineRail from "./components/TimelineRail.svelte";
-import { batchRailLine, type BatchCase } from "../../src/prompts.ts";
+import { batchRailLine, type BatchShown } from "../../src/prompts.ts";
 import { railView } from "./rail.ts";
 import { emptyRun, type RoundGroup, type TimelineEntry } from "./state.ts";
 
@@ -29,13 +30,25 @@ const show = (group: RoundGroup): HTMLElement => {
   flushSync();
   return root;
 };
-const group = (batches: readonly BatchCase[], done: boolean): RoundGroup => ({ subject: { work: 1 }, heading: "Code review", rounds: [cycle(1), cycle(2), cycle(3)], corrections: 1, result: done ? "converged" : null, done, batches });
+const group = (batches: readonly BatchShown[], done: boolean): RoundGroup => ({ subject: { work: 1 }, heading: "Code review", rounds: [cycle(1), cycle(2), cycle(3)], corrections: 1, result: done ? "converged" : null, done, batches });
 
-const CASES: readonly BatchCase[] = [
-  { round: 2, reviewed: ["A"], withoutReview: [] },
-  { round: 2, reviewed: [], withoutReview: ["A"] },
-  { round: 2, reviewed: ["A"], withoutReview: ["B"] },
+// W2-R2-1: each state of a batch, from its scheduled announcement to its review.
+const all = { round: 2, reviewed: ["A"], withoutReview: [] };
+const mixed = { round: 2, reviewed: ["A"], withoutReview: ["B"] };
+const CASES: readonly BatchShown[] = [
+  { _tag: "Scheduled", batch: all, ended: false },
+  { _tag: "Made", batch: { round: 2, reviewed: [], withoutReview: ["A"] }, outcome: { round: 2, made: ["A"], notMade: [] }, review: "none" },
+  { _tag: "Made", batch: mixed, outcome: { round: 2, made: ["A", "B"], notMade: [] }, review: "pending" },
+  { _tag: "Made", batch: all, outcome: { round: 2, made: ["A"], notMade: [] }, review: "reviewed" },
+  { _tag: "Made", batch: all, outcome: { round: 2, made: ["A"], notMade: [] }, review: "notReviewed" },
+  { _tag: "Scheduled", batch: all, ended: true },
+  { _tag: "Legacy", batch: all },
 ];
+
+test("a scheduled batch's line says the corrections are being made", () => {
+  const root = show(group([CASES[0]!], false));
+  expect(root.querySelector("[data-batch]")?.textContent).toBe("Making corrections in place after cycle 2.");
+});
 
 test("while the loop runs, each case's line stands right after its cycle's line", () => {
   for (const batch of CASES) {
@@ -50,9 +63,15 @@ test("while the loop runs, each case's line stands right after its cycle's line"
 });
 
 test("once the loop finished, the line stands after its summary", () => {
+  for (const batch of CASES) {
+    const root = show(group([batch], true));
+    const line = root.querySelector("[data-batch]");
+    expect(line?.textContent).toBe(batchRailLine(batch));
+    expect(line?.previousElementSibling?.hasAttribute("data-summary")).toBe(true);
+    document.body.innerHTML = "";
+  }
   const root = show(group([CASES[1]!], true));
   const line = root.querySelector("[data-batch]");
-  expect(line?.textContent).toBe(batchRailLine(CASES[1]!));
   expect(line?.previousElementSibling?.hasAttribute("data-summary")).toBe(true);
 });
 

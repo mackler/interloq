@@ -12,7 +12,7 @@ test("the leave line names the issue, its cycle and the return to planning, as t
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [one]), "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) and raised none in cycle 2; Interloq returns to planning to carry it out.");
   assert.equal(
     prompts.recordsAmendedLine("Work review 1", 2, [{ ...one, scope: "records", made: null, withoutReview: false }]),
-    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 2; the implementer amends the report, and cycle 3 reviews it.",
+    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 2; Interloq asks the implementer to amend the report, and cycle 3 is to review it.",
   );
 });
 
@@ -56,7 +56,7 @@ test("the in-place lines and the leave line's made clause, as the plan words the
   const check: CollectedIssue = { ...one, scope: "check" };
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 2, [check]),
-    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections are records, checks to run or trivial edits, and raised none in cycle 2; the implementer makes them in this review's session, and cycle 3 reviews them.",
+    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections are records, checks to run or trivial edits, and raised none in cycle 2; Interloq asks the implementer to make them in this review's session, and cycle 3 is to review them.",
   );
   assert.equal(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...check, made: 2 }]), "Work review 1 made 1 correction in place (W1-R1-S1-1, cycle 1) and raised none in cycle 3; Interloq goes on without a new plan.");
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [one], []), prompts.collectedLeaveLine("Work review 1", 2, [one]));
@@ -85,24 +85,24 @@ test("the batch lines in their three cases, the all-reviewed case unchanged (rol
   const exempt: CollectedIssue = { ...one, id: "W1-R3-1" as IssueId, round: 3, scope: "records", withoutReview: true };
   assert.equal(
     prompts.recordsAmendedLine("Work review 1", 3, [exempt]),
-    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections change only the execution's report, and raised no counted issue in cycle 3; the implementer amends the report; the review ends with no further cycle.",
+    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections change only the execution's report, and raised no counted issue in cycle 3; Interloq asks the implementer to amend the report; no correction needs review, so no further cycle is to follow.",
   );
   assert.equal(
     prompts.recordsAmendedLine("Work review 1", 3, [reviewed, exempt]),
-    "Work review 1 accepted 2 issues (W1-R1-1, cycle 1; W1-R3-1, cycle 3) whose corrections change only the execution's report, and raised no counted issue in cycle 3; the implementer amends the report; cycle 4 reviews W1-R1-1, and W1-R3-1 is made without review.",
+    "Work review 1 accepted 2 issues (W1-R1-1, cycle 1; W1-R3-1, cycle 3) whose corrections change only the execution's report, and raised no counted issue in cycle 3; Interloq asks the implementer to amend the report; cycle 4 is to review W1-R1-1, and W1-R3-1 is to be made without review.",
   );
   assert.equal(
     prompts.recordsAmendedLine("Work review 1", 3, [reviewed]),
-    "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 3; the implementer amends the report, and cycle 4 reviews it.",
+    "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 3; Interloq asks the implementer to amend the report, and cycle 4 is to review it.",
   );
   const check: CollectedIssue = { ...one, id: "W1-R2-1" as IssueId, round: 2, scope: "check" };
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 3, [check, exempt]),
-    "Work review 1 accepted 2 issues (W1-R2-1, cycle 2; W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; the implementer makes them in this review's session; cycle 4 reviews W1-R2-1, and W1-R3-1 is made without review.",
+    "Work review 1 accepted 2 issues (W1-R2-1, cycle 2; W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; cycle 4 is to review W1-R2-1, and W1-R3-1 is to be made without review.",
   );
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 3, [exempt]),
-    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; the implementer makes them in this review's session; the review ends with no further cycle.",
+    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; no correction needs review, so no further cycle is to follow.",
   );
   assert.equal(
     prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...exempt, made: 3 }]),
@@ -129,12 +129,17 @@ test("the leave line names a closing round and splits the made corrections by wh
   assert.ok(b.includes("The correction of W1-R1-3, cycle 1 was made in place without review."), b);
   assert.ok(!b.includes("reviewed."), b);
   // (c) mixed.
-  const c = prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade, unreviewedMade]);
+  const c = prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade, unreviewedMade], 3);
   assert.ok(c.includes("The correction of W1-R1-2, cycle 1 was already made in place and reviewed."), c);
   assert.ok(c.includes("The correction of W1-R1-3, cycle 1 was made in place without review."), c);
   // (d) every made correction reviewed: today's text.
   assert.equal(
-    prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade]),
+    prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade], 3),
     "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) and raised none in cycle 3; Interloq returns to planning to carry it out. The correction of W1-R1-2, cycle 1 was already made in place and reviewed.",
+  );
+  // (e) W2-R2-1: a correction made at cycle 1's end whose next review was never received is made in place and not reviewed.
+  assert.equal(
+    prompts.collectedLeaveLine("Work review 1", 3, [work], [reviewedMade], 1),
+    "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) and raised none in cycle 3; Interloq returns to planning to carry it out. The correction of W1-R1-2, cycle 1 was made in place and not reviewed.",
   );
 });

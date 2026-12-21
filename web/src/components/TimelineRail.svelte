@@ -137,7 +137,7 @@
       {#if groups.length > 1}<span class="m3-font-label-medium">{group.heading}</span>{/if}
       <ul>
         {#if group.result === null}
-          {#each group.rounds as r (r.round)}<li class="m3-font-body-small" data-cycle>{cycleLine(r.round, r.raised, r.counted)}</li>{#each group.batches.filter((x) => x.round === r.round) as batch, k (k)}<li class="m3-font-body-small batch-line" data-batch>{batchRailLine(batch)}</li>{/each}{/each}
+          {#each group.rounds as r (r.round)}<li class="m3-font-body-small" data-cycle>{cycleLine(r.round, r.raised, r.counted)}</li>{#each group.batches.filter((x) => x.batch.round === r.round) as batch, k (k)}<li class="m3-font-body-small batch-line" data-batch>{batchRailLine(batch)}</li>{/each}{/each}
         {:else}
           <li class="m3-font-body-small" data-summary>{loopSummary(group.rounds.length, group.corrections, group.result)}</li>
           {#each group.batches as batch, k (k)}<li class="m3-font-body-small batch-line" data-batch>{batchRailLine(batch)}</li>{/each}

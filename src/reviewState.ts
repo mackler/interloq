@@ -345,6 +345,8 @@ export type ReviewState = Readonly<{
   reportCorrected: boolean;
   /** Issue #273: the parts the next cycle calls. */
   nextParts: ReviewParts;
+  /** W2-R2-1 of the run of 20 Dec 2026 of issue #267: the last cycle whose review was received, 0 before any. */
+  reviewedThrough: number;
 }>;
 
 export type Transition = Readonly<{ state: ReviewState; commands: readonly ReviewCommand[] }>;
@@ -377,6 +379,7 @@ export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds
   investigated: new Set(),
   reportCorrected: false,
   nextParts: "all",
+  reviewedThrough: 0,
 });
 
 // ---- rendering ----------------------------------------------------------------------------------
@@ -668,11 +671,11 @@ const onFinishingBoundary = (s0: ReviewState, held: Ending, answers: readonly Bo
   if (toApply && result === "converged") return applyBeside(s, commands);
   switch (held.kind) {
     case "finish": {
-      const final = result === held.result ? held.final : finished(s, result);
+      const final = result === held.result ? held.final : [...(result === "revise" ? madeLeaveLines(s) : []), ...finished(s, result)];
       return done(s, { kind: "Finish", result }, [...commands, ...final]);
     }
     case "correct":
-      return result === "converged" ? correctOrFinish(s, held.round, commands) : done(s, { kind: "Finish", result }, [...commands, ...finished(s, result)]);
+      return result === "converged" ? correctOrFinish(s, held.round, commands) : done(s, { kind: "Finish", result }, [...commands, ...(result === "revise" ? madeLeaveLines(s) : []), ...finished(s, result)]);
   }
 };
 
@@ -698,7 +701,8 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
     return done(s, { kind: "Finish", result: "converged" }, [...before, ...withdrawnLines, ...madeLines, ...minorLines, checkpoint(s, "reviewed"), ...finished(s, "converged")]);
   }
   // Issue #273 (Q3): the batch, divided into the corrections the next cycle reviews and those made without review.
-  const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left) });
+  // W2-R2-1: the batch as scheduled; its outcome follows its call (afterBatch).
+  const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left), outcomeFollows: true });
   if (left.every((c) => c.scope === "records"))
     return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left, s.current.repetitions, s.current.minorEnding)), batch, { kind: "AmendRecords", round: n, issues: left }] };
   return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left, s.current.repetitions, s.current.minorEnding)), batch, { kind: "CorrectInPlace", round: n, issues: left }] };
@@ -727,10 +731,13 @@ const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIss
   const reportCorrected = s.reportCorrected || issues.some((c) => c.scope === "records" && madeIds.has(c.id));
   const nextParts = issues.every((c) => c.scope === "records") ? "whole" : "all";
   const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" }, reportCorrected, nextParts };
+  // W2-R2-1: the batch's outcome, said once the call returned: what was made and what was left for planning.
+  const outcome: prompts.BatchOutcome = { round, made: issues.filter((c) => madeIds.has(c.id)).map((c) => c.id), notMade: issues.filter((c) => !madeIds.has(c.id)).map((c) => c.id) };
+  const outcomeLines = [notify({ _tag: "CorrectionsMade", subject: s.setup.subject, ...outcome }), ...recorded(prompts.batchMadeLine(s.setup.heading, outcome))];
   // Issue #273: a batch made wholly without review ends the review, once the answers open beside it are read.
   if (notMade.length === 0 && issues.every((c) => c.withoutReview))
-    return ending(next, "converged", [], [...recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, round, madeOf(collected), [], s.current.minorEnding)), checkpoint(next, "reviewed"), ...finished(next, "converged")]);
-  return withBefore(startRound(next), [checkpoint(next, "reviewed")]);
+    return ending(next, "converged", outcomeLines, [...recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, round, madeOf(collected), [], s.current.minorEnding)), checkpoint(next, "reviewed"), ...finished(next, "converged")]);
+  return withBefore(startRound(next), [...outcomeLines, checkpoint(next, "reviewed")]);
 };
 
 /**
@@ -997,7 +1004,7 @@ const onReviewDecoded = (s: ReviewState, review: Review, validated: ValidatedRev
   const counted = countedIds.size;
   const uncounted = new Set(review.issues.filter((i) => counts(i) && exempted.has(i.id)).map((i) => i.id));
   const minor = new Set(setsMinorApart ? review.issues.filter((i) => i.severity === "minor").map((i) => i.id) : []);
-  const state: ReviewState = { ...s, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated, uncounted, counted: countedIds, minor } };
+  const state: ReviewState = { ...s, reviewedThrough: n, counts: [...s.counts, counted], current: { ...freshRound, startText: s.current.startText, startLog: s.current.startLog, review, validatedReview: validated, uncounted, counted: countedIds, minor } };
   const before: ReviewCommand[] = [
     { kind: "SaveReview", round: n, review },
     { kind: "SaveRound", record: { kind: "no_response", subject: s.setup.dirName, phase: s.setup.phase, round: n, reconstructed: false, review: validated } },
@@ -1237,7 +1244,7 @@ const endOfLoop = (s: ReviewState, n: number): Readonly<{ kind: "finish"; result
       }
     : pendingOf(s.collected).some((c) => c.scope === "work")
       ? // Issue #269: once planning is incurred every accepted correction goes into it, those made in place named as made.
-        { kind: "finish", result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, pendingOf(s.collected), madeOf(s.collected), s.current.repetitions, s.current.minorEnding)) }
+        { kind: "finish", result: "revise", lines: recorded(prompts.collectedLeaveLine(s.setup.heading, n, pendingOf(s.collected), madeOf(s.collected), s.reviewedThrough, s.current.repetitions, s.current.minorEnding)) }
       : // Issues #267 and #269: no reviewConvergedMarkdown block, whose text says the review raised nothing; correctOrFinish decides.
         { kind: "correct" };
 
@@ -1288,7 +1295,14 @@ const collectedFor = (s: ReviewState): ReviewState => {
 };
 
 /** The loop leaves for a planning phase (a work review, plan 2.4). */
-const leave = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ending(s, "revise", before, finished(s, "revise"));
+const leave = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ending(s, "revise", before, [...madeLeaveLines(s), ...finished(s, "revise")]);
+/**
+ * W2-R2-1 of the run of 20 Dec 2026 of issue #267: a collecting loop that leaves for planning other than at its end
+ * (its limit, a decision, an answer read at a boundary) names its corrections made in place, reviewed only where a later
+ * cycle's review was received; nothing where it made none.
+ */
+const madeLeaveLines = (s: ReviewState): readonly ReviewCommand[] =>
+  s.setup.onAcceptance === "collect" && madeOf(s.collected).length > 0 ? recorded(prompts.madeInPlaceLeaveLine(s.setup.heading, madeOf(s.collected), s.reviewedThrough)) : [];
 
 /**
  * The issue log update. A measured subject (issue #31) first observes the file, so that the log carries the response's
