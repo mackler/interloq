@@ -3,13 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import fc from "fast-check";
-import { advance as advanceState, exemptOf, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
-import { type IssueId, validateReview } from "../src/round.ts";
+import { advance as advanceState, initialState, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, roundCheckOf, type Transition } from "../src/reviewState.ts";
+import { validateReview } from "../src/round.ts";
 import * as S from "../src/schema.ts";
 import type { Action, PlannerResponse, Review } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
-import type { CollectedIssue } from "../src/correctionScope.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { issue, respond } from "./helpers.ts";
 
@@ -62,7 +60,6 @@ const settle = (t: Transition, response: TestEvent): Transition => {
   return next;
 };
 const drained = (t: Transition): Transition => (last(t).kind === "AwaitBoundary" ? advance(t.state, { kind: "BoundaryReached", answers: [] }) : t);
-const entry = (id: string, round: number, scope: S.CorrectionScope, withoutReview: boolean, made: number | null = null): CollectedIssue => ({ id: id as IssueId, round, scope, made, withoutReview });
 
 
 const made = (t: Transition) => notified(t).flatMap((e) => (e._tag === "CorrectionsMade" ? [e] : []));
@@ -119,4 +116,31 @@ test("W2-R2-1 (e) where the batch call halts, nothing written after the schedule
     assert.deepEqual(made(t), []);
     for (const claim of CLAIMS) assert.ok(!said(t).includes(claim), `${claim}: ${said(t)}`);
   }
+});
+
+/** A self-correction withdrawing the correction of `id`, which Codex's position keeps (a disputed self-correction). */
+const withdraw = (id: string) => ({ id, new_action: "rejected", explanation: "x", concern: "c", remedy: "m", resolution: null }) as never;
+const answerWith = (pairs: readonly (readonly [string, Action, S.CorrectionScope])[], selfs: PlannerResponse["self_corrections"]): TestEvent => {
+  const r = answer(...pairs) as Readonly<{ kind: "ResponseDecoded"; response: PlannerResponse }>;
+  return { kind: "ResponseDecoded", response: { ...r.response, self_corrections: selfs } };
+};
+
+test("W2-R2-1 (f) a dispute's answer for Codex's position read right after a batch: the loop leaves with revise and no review, the decision recorded and acknowledged, and the correction named made in place and not reviewed", () => {
+  // Cycle 1 accepts A and B (check); cycle 2 rejects Z and withdraws B's correction, a disputed self-correction opened
+  // beside the review; cycle 3 raises nothing, so the boundary is read and A is made in place with the dispute still open.
+  const response = answerWith([["Z", "rejected", "work"]], [withdraw("B")]);
+  let t = run(begin(), reviewOf(["A", "check", "differs"], ["B", "check", "differs"]), answer(["A", "accepted", "check"], ["B", "accepted", "check"]), observed, reviewOf(["Z", "work", "differs"]), response);
+  t = run(drained(settle(t, response)), reviewOf());
+  const key = t.state.beside.find((b) => b.question.kind === "dispute")?.key;
+  assert.ok(key !== undefined, JSON.stringify(t.commands.map((c) => c.kind)));
+  t = drained(t);
+  assert.equal(last(t).kind, "CorrectInPlace", JSON.stringify(last(t)));
+  const held = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }] });
+  assert.equal(last(held).kind, "AwaitBoundary", JSON.stringify(last(held)));
+  const ended = advance(held.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.REVIEWER_POSITION }] });
+  assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
+  assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));
+  assert.ok(ended.commands.some((c) => c.kind === "AcknowledgeDisputes" && c.keys.includes(key!)), JSON.stringify(ended.commands));
+  assert.ok(ended.commands.some((c) => c.kind === "RecordDecision"), JSON.stringify(ended.commands.map((c) => c.kind)));
+  assert.ok(said(ended).includes("The correction of A, cycle 1 was made in place and not reviewed."), said(ended));
 });
