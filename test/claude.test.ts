@@ -25,6 +25,7 @@ import { platformLayer } from "../src/platform.ts";
 import { makeStore } from "../src/store.ts";
 import { bashResult, bashUse, changed, monitorResult, monitorUse, noTasksChanged, notification, started, watchChanged, watchNotification, watchStarted, watchSummary, watchUpdated } from "./backgroundMessages.ts";
 import { assistantText, assistantTool, failure, FakeSdk, init, limitError, limitResult, messages, rateLimit, reportStep, success, type Script } from "./fakeSdk.ts";
+import { type Held, heldProcesses } from "./heldProcesses.ts";
 import { heldClock, noDecider, noReporter, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, questionOf, para, plain, term , TEST_ROOT } from "./helpers.ts";
 import { planningCall } from "../src/review.ts";
 import { after, afterReply } from "../src/sessionReplay.ts";
@@ -2204,7 +2205,15 @@ test("issue #40 (Q1's accepted limitation): a text before the tool use of its ow
   assert.deepEqual(said(fake), [{ text: "npm test passes in full", running: [] }]);
 });
 
-test("issue #49: an interrupted execution call ends its open command Unknown on the live panel", async () => {
+/** Forks an execution call and registers it with `held`, so a failed wait interrupts it (issue #258, S66). */
+const forkedExecution = (held: Held, planner: PlannerShape) => {
+  const fiber = Effect.runFork(planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
+  held.fiber(fiber);
+  return fiber;
+};
+
+test("issue #49: an interrupted execution call ends its open command Unknown on the live panel", async (t) => {
+  const held = heldProcesses(t);
   const fake = await planner([
     async function* (call) {
       yield init();
@@ -2212,13 +2221,14 @@ test("issue #49: an interrupted execution call ends its open command Unknown on 
       await aborted(call.options);
     },
   ]);
-  const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
+  const fiber = forkedExecution(held, fake.planner);
   await waitUntil(() => fake.ui.outputs.length > 0, "live output event");
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.deepEqual(fake.ui.outputs.map((e) => (e._tag === "Finished" ? `Finished ${e.status._tag}` : e._tag)), ["Started", "Finished Unknown"]);
 });
 
-test("issue #49 (W1-R1-1): a background task's end reaches the live panel when Stop task interrupts its output-file read", async () => {
+test("issue #49 (W1-R1-1): a background task's end reaches the live panel when Stop task interrupts its output-file read", async (t) => {
+  const held = heldProcesses(t);
   const fake = await planner([
     async function* (call) {
       yield init();
@@ -2230,7 +2240,7 @@ test("issue #49 (W1-R1-1): a background task's end reaches the live panel when S
   ]);
   fake.sdk.hangingOutputFiles.add("/tmp/hang.out");
   fake.sdk.outputFiles.set("/tmp/hang.out", "never read\n");
-  const fiber = Effect.runFork(fake.planner.executing("implement the plan", noReporter).pipe(Effect.provideService(Decider, noDecider)));
+  const fiber = forkedExecution(held, fake.planner);
   await waitUntil(() => fake.sdk.outputReads.includes("/tmp/hang.out"), "read of the task's output file");
   assert.ok(fake.sdk.outputReads.includes("/tmp/hang.out"));
   await Effect.runPromise(Fiber.interrupt(fiber));

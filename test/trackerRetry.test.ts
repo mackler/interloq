@@ -20,6 +20,7 @@ import { commentKeyOf, commentText } from "../src/itemComments.ts";
 import { heldTrackerEnv, unattendedTrackerEnv, readCommentsWithRetry, readWithRetry, runTrackerEnv, type TrackerWrite, TrackerWriteFailed, writeWithRetry } from "../src/trackerRetry.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { makeFakeTracker, type FakeItem } from "./fakeTracker.ts";
+import { type Held, heldProcesses } from "./heldProcesses.ts";
 import { resolvable, type ScriptedAnswer, ScriptedUi, steppingClock, tempRepo, testLayer } from "./helpers.ts";
 
 const ID = "155" as ItemId;
@@ -151,10 +152,18 @@ test("Retry again makes a full new set of repeats, numbered from 1, and the requ
   assert.ok(t.held().some((r) => r.includes(prompts.trackerDecisionLine("retry", "GitHub", "reading item 155"))));
 });
 
-test("an interruption during a wait interrupts the request", async () => {
+/** Forks the read and registers it with `held`, so a failed wait interrupts it (issue #258, S67). */
+const forkedRead = (held: Held, t: Awaited<ReturnType<typeof setup>>) => {
+  const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
+  held.fiber(fiber);
+  return fiber;
+};
+
+test("an interruption during a wait interrupts the request", async (context) => {
+  const held = heldProcesses(context);
   const t = await setup([], 2, 60);
   await t.failNext("read", unreached());
-  const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
+  const fiber = forkedRead(held, t);
   await waitUntil(() => tagged(t.ui.notified, "TrackerRetrying").length > 0, "TrackerRetrying event");
   assert.equal(tagged(t.ui.notified, "TrackerRetrying").length, 1, "the wait never began");
   const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
@@ -536,10 +545,11 @@ test("#219: rate limits spend none of the repeats: three in a row, then every re
   assert.deepEqual(t.ui.asked, []);
 });
 
-test("#219: the developer ends the rate-limit wait early and the read is made at once", async () => {
+test("#219: the developer ends the rate-limit wait early and the read is made at once", async (context) => {
+  const held = heldProcesses(context);
   const t = await setup();
   await Effect.runPromise(t.fake.failNext("read", rateLimited(3600)));
-  const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
+  const fiber = forkedRead(held, t);
   await waitUntil(() => tagged(t.ui.notified, "TrackerRateLimitWaiting").length > 0, "TrackerRateLimitWaiting event");
   const [announced] = tagged(t.ui.notified, "TrackerRateLimitWaiting");
   assert.ok(announced?._tag === "TrackerRateLimitWaiting", "the wait never began");
@@ -549,10 +559,11 @@ test("#219: the developer ends the rate-limit wait early and the read is made at
   assert.equal(tagged(t.ui.notified, "WaitEndedEarly").length, 1);
 });
 
-test("#219: an interruption during the rate-limit wait ends the request", async () => {
+test("#219: an interruption during the rate-limit wait ends the request", async (context) => {
+  const held = heldProcesses(context);
   const t = await setup();
   await Effect.runPromise(t.fake.failNext("read", rateLimited(3600)));
-  const fiber = Effect.runFork(readWithRetry(t.fake.tracker, ID, t.env));
+  const fiber = forkedRead(held, t);
   await waitUntil(() => tagged(t.ui.notified, "TrackerRateLimitWaiting").length > 0, "TrackerRateLimitWaiting event");
   const exit = await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber))));
   assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));

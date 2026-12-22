@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { cleanupAll, exitFallbackTargets, heldProcesses } from "./heldProcesses.ts";
+import { cleanupAll, exitFallbackTargets, heldProcesses, isProcessId, spawnedPid, type Kill } from "./heldProcesses.ts";
 import { waitUntil } from "./eventWait.ts";
 import { EVENT_WAIT_MS } from "./testTimeout.ts";
 
@@ -31,7 +31,7 @@ const killQuietly = (target: number): void => {
 const sleeper = (): number => {
   const child = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
   child.unref();
-  return child.pid ?? -1;
+  return spawnedPid(child.pid, "sleep 600");
 };
 const turns = async (n: number): Promise<void> => {
   for (let i = 0; i < n; i++) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -91,6 +91,41 @@ test("a cleaned fixture leaves the exit fallback", async (t) => {
   for (const p of [pid, group, named]) await waitUntil(() => !alive(p), "the cleaned sleep's process gone");
 });
 
+test("an invalid process identifier is never registered or signaled", async (t) => {
+  const calls: Array<[number, string]> = [];
+  const stub: Kill = (target, signal) => {
+    calls.push([target, signal]);
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-invalid-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const held = heldProcesses(t, stub);
+  for (const bad of [-1, 0, 1, 1.5, Number.NaN]) assert.throws(() => held.pid(bad), /process identifier/, `held.pid(${bad}) throws`);
+  for (const bad of [1, -5]) assert.throws(() => held.group(bad), /process identifier/, `held.group(${bad}) throws`);
+  const minusOne = path.join(dir, "minus-one.pid");
+  const one = path.join(dir, "one.pid");
+  fs.writeFileSync(minusOne, "-1");
+  fs.writeFileSync(one, "1");
+  held.pidFile(minusOne);
+  held.groupFile(one);
+  held.pidFile(one);
+  held.groupFile(minusOne);
+  held.pid(4242);
+  held.group(4243);
+  const targets = exitFallbackTargets();
+  for (const key of ["pid:4242", "group:4243", `pidFile:${minusOne}`, `groupFile:${one}`]) {
+    assert.ok(!targets.includes(key), `${key} is not in the exit fallback`);
+  }
+  await held.cleanup();
+  assert.deepEqual(calls, [[4242, "SIGKILL"], [-4243, "SIGKILL"]]);
+});
+
+test("a spawn with no pid fails before anything is registered", () => {
+  assert.throws(() => spawnedPid(undefined, "sleep 600"), /sleep 600/);
+  assert.throws(() => spawnedPid(-1, "x"), /x/);
+  assert.equal(spawnedPid(4242, "x"), 4242);
+  assert.equal(isProcessId(2), true);
+});
+
 const FIXTURE = path.join(import.meta.dirname, "heldProcesses.fixture.ts");
 
 test("held processes are gone after a test times out or fails early", async (t) => {
@@ -102,7 +137,7 @@ test("held processes are gone after a test times out or fails early", async (t) 
       return text === "" ? [] : [Number(text)];
     });
   const killNamed = (): void => {
-    for (const pid of named()) {
+    for (const pid of named().filter(isProcessId)) {
       killQuietly(-pid);
       killQuietly(pid);
     }
@@ -133,4 +168,21 @@ test("held processes are gone after a test times out or fails early", async (t) 
   } finally {
     killNamed();
   }
+});
+
+const FIBERS_FIXTURE = path.join(import.meta.dirname, "heldFibers.fixture.ts");
+
+test("a failed wait leaves no forked work running without --test-force-exit", async () => {
+  // A leaked fiber or gate holds a live timer, which keeps the child alive until execFile kills it.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "NODE_TEST_CONTEXT"));
+  const ended = await new Promise<{ error: (Error & { killed?: boolean; signal?: NodeJS.Signals | null; code?: unknown }) | null; stdout: string }>((resolve) => {
+    execFile(process.execPath, ["--test", "--test-timeout=3000", FIBERS_FIXTURE], { env, timeout: EVENT_WAIT_MS }, (error, stdout) => resolve({ error, stdout }));
+  });
+  assert.ok(ended.error !== null, "the child run failed, its two tests having failed");
+  assert.equal(ended.error.killed, false, "the child ended by itself");
+  assert.equal(ended.error.signal ?? null, null, "the child was not killed by a signal");
+  assert.notEqual(ended.error.code, 0);
+  // node:test reports the test its timeout ended as cancelled, the other as failed.
+  assert.match(ended.stdout, /fail 1\n/u, `the failed wait's test failed: ${ended.stdout}`);
+  assert.match(ended.stdout, /cancelled 1\n/u, `the unending wait's test was ended by its timeout: ${ended.stdout}`);
 });

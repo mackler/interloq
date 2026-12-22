@@ -87,15 +87,17 @@ const heldShell = (held: Held, command: string): string => {
   return `echo $$ > ${file}; ${command}`;
 };
 
-test("a command that exits 0 passes with its output", async () => {
-  const result = await run("echo hello");
+test("a command that exits 0 passes with its output", async (t) => {
+  const held = heldProcesses(t);
+  const result = await run(heldShell(held, "echo hello"));
   assert.equal(result._tag, "Passed");
   assert.equal(result.output, "hello\n");
   assert.ok(result.ms >= 0);
 });
 
-test("a command that exits 3 fails with its exit code, and both streams are kept", async () => {
-  const result = await run("echo out; echo err >&2; exit 3");
+test("a command that exits 3 fails with its exit code, and both streams are kept", async (t) => {
+  const held = heldProcesses(t);
+  const result = await run(heldShell(held, "echo out; echo err >&2; exit 3"));
   assert.equal(result._tag, "Failed");
   assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "exit", code: 3 });
   assert.match(result.output, /out\n/u);
@@ -141,8 +143,9 @@ test("an interrupted run kills its process group, and nothing is uncaught", asyn
   });
 });
 
-test("the command runs in the given directory with the given environment", async () => {
-  const result = await run("pwd; echo $SUITE_PROBE", QUICK_CEILING_MS, { ...process.env, SUITE_PROBE: "probe-value" });
+test("the command runs in the given directory with the given environment", async (t) => {
+  const held = heldProcesses(t);
+  const result = await run(heldShell(held, "pwd; echo $SUITE_PROBE"), QUICK_CEILING_MS, { ...process.env, SUITE_PROBE: "probe-value" });
   assert.equal(result._tag, "Passed");
   assert.equal(result.output, `${fs.realpathSync(DIR)}\nprobe-value\n`);
 });
@@ -302,9 +305,10 @@ test("issue #49: onOutput receives every chunk of both streams in order, togethe
 
 // Issue #39 (S7): the command is told, in INTERLOQ_TEST_COUNTS_FILE, the file to write its counts to, beside the
 // environment it inherits.
-test("the command receives the counts file's path in INTERLOQ_TEST_COUNTS_FILE", async () => {
+test("the command receives the counts file's path in INTERLOQ_TEST_COUNTS_FILE", async (t) => {
+  const held = heldProcesses(t);
   const counts = path.join(DIR, "named-counts.json");
-  const result = await run(`printf '%s' "$INTERLOQ_TEST_COUNTS_FILE" > counts-path.txt; printf '%s' "$KEPT" > kept.txt`, QUICK_CEILING_MS, { ...process.env, KEPT: "yes" }, counts);
+  const result = await run(heldShell(held, `printf '%s' "$INTERLOQ_TEST_COUNTS_FILE" > counts-path.txt; printf '%s' "$KEPT" > kept.txt`), QUICK_CEILING_MS, { ...process.env, KEPT: "yes" }, counts);
   assert.equal(result._tag, "Passed");
   assert.equal(fs.readFileSync(path.join(DIR, "counts-path.txt"), "utf8"), counts);
   assert.equal(fs.readFileSync(path.join(DIR, "kept.txt"), "utf8"), "yes");

@@ -14,6 +14,7 @@ import { type PreparationOutcome, prepareItem } from "../src/preparation.ts";
 import { Tracker, type TrackerShape } from "../src/services.ts";
 import { itemIdOf } from "../src/tracker.ts";
 import { type FakeItem, type FakeTracker, seededId } from "./fakeTracker.ts";
+import { heldProcesses } from "./heldProcesses.ts";
 import { fakeTrackerOf, issue, questionEntry, respond, scriptedItem, type TestOptions, tempRepo, testWiring } from "./helpers.ts";
 
 const ITEM: FakeItem = { ...scriptedItem, id: Result.getOrThrow(itemIdOf("131")), title: "Prepare questions", body: "The developer's text.", state: "unrefined", marked: true };
@@ -80,13 +81,16 @@ test("a stale preparation on the item is deleted before the new comments are wri
   assert.equal(preparationOf(after.comments ?? [], after, 1)._tag, "Prepared");
 });
 
-test("an interruption after the first question comment deletes every comment of the preparation", async () => {
+test("an interruption after the first question comment deletes every comment of the preparation", async (t) => {
+  const held = heldProcesses(t);
   let release: () => void = () => {};
   const gate = new Promise<void>((r) => (release = r));
+  held.finalizer(async () => release());
   let written = 0;
   const holding = (t: TrackerShape): TrackerShape => ({ ...t, comment: (id, text) => Effect.suspend(() => (++written === 2 ? Effect.promise(() => gate) : Effect.void)).pipe(Effect.andThen(t.comment(id, text))) });
   const s = setup(twoQuestions, fakeTrackerOf([ITEM]), holding);
   const fiber = Effect.runFork(s.prepare());
+  held.fiber(fiber);
   await waitUntil(() => written >= 2, "write of the second question comment");
   assert.equal(((await s.held()).comments ?? []).length, 1);
   await Effect.runPromise(Fiber.interrupt(fiber));
@@ -96,13 +100,16 @@ test("an interruption after the first question comment deletes every comment of 
   assert.ok(fs.readFileSync(path.join(s.probe.project, "plan-review", "runs", dir!, "conversation.md"), "utf8").includes("**Preparation stopped.**"));
 });
 
-test("an interruption once the preparation's own comment is written deletes nothing, and the preparation stays complete", async () => {
+test("an interruption once the preparation's own comment is written deletes nothing, and the preparation stays complete", async (t) => {
+  const held = heldProcesses(t);
   let release: () => void = () => {};
   const gate = new Promise<void>((r) => (release = r));
+  held.finalizer(async () => release());
   let written = 0;
   const holding = (t: TrackerShape): TrackerShape => ({ ...t, comment: (id, text) => t.comment(id, text).pipe(Effect.andThen(Effect.suspend(() => (++written === 3 ? Effect.promise(() => gate) : Effect.void)))) });
   const s = setup(twoQuestions, fakeTrackerOf([ITEM]), holding);
   const fiber = Effect.runFork(s.prepare());
+  held.fiber(fiber);
   await waitUntil(() => written >= 3, "write of the preparation's own comment");
   assert.equal(((await s.held()).comments ?? []).length, 3);
   await Effect.runPromise(Fiber.interrupt(fiber));

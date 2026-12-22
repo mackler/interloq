@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { cleanupAll, heldProcesses } from "./heldProcesses.ts";
+import { cleanupAll, heldProcesses, spawnedPid } from "./heldProcesses.ts";
 import { waitUntil } from "./eventWait.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -17,7 +17,7 @@ const never = (): Promise<void> => new Promise<void>(() => {});
 const sleeper = (): number => {
   const child = spawn("sleep", ["600"], { detached: true, stdio: "ignore" });
   child.unref();
-  return child.pid ?? -1;
+  return spawnedPid(child.pid, "sleep 600");
 };
 
 test("a test that times out", async (t) => {

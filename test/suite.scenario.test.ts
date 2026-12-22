@@ -19,9 +19,16 @@ import type { OutputEvent } from "../src/liveOutput.ts";
 import type { StoreShape } from "../src/services.ts";
 import { fakeTrackerOf, finished, presentedQuestions, resolvable, scriptedItem, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 import { makeWebUi } from "../src/webUi.ts";
+import { type Held, heldProcesses } from "./heldProcesses.ts";
 import type { RunEvent } from "../src/protocol.ts";
 
 const noQuestions = { questions_for_user: [] };
+/** Forks the run and registers it with `held`, so a failed wait interrupts it (issue #258, S66). */
+const forkedRun = (held: Held, wiring: Parameters<typeof program>[1], project: string) => {
+  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(project), wiring)));
+  held.fiber(fiber);
+  return fiber;
+};
 const SUITE = "script/test --all";
 const failing: SuiteResult = { _tag: "Failed", reason: { kind: "exit", code: 1 }, output: `${Array.from({ length: 250 }, (_, i) => `line ${i + 1}`).join("\n")}\nnot ok 7 the parser rejects a blank id\n`, ms: 5000 };
 const one = { steps: [{ output: noQuestions, plan: "v1" }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished] };
@@ -75,9 +82,10 @@ test("(c) no suite command: no suite run, and the run finishes after the work re
   assert.ok(!fs.existsSync(path.join(probe.dir, "suite-1.log")));
 });
 
-test("(d) Stop task during the suite ends the run with 130", async () => {
+test("(d) Stop task during the suite ends the run with 130", async (t) => {
+  const held = heldProcesses(t);
   const { wiring, probe } = testWiring(tempRepo(), { ...one, suite: ["hang"], config: { suiteCommand: SUITE } });
-  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  const fiber = forkedRun(held, wiring, probe.project);
   await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   assert.equal(probe.suite.runs.length, 1, "the suite did not start");
   await Effect.runPromise(Fiber.interrupt(fiber));
@@ -218,9 +226,10 @@ test("(n) a failing suite's Finished carries its exit code", async () => {
   assert.deepEqual(ends.map((e) => (e._tag === "Finished" ? [e.key, e.status] : null)), [["suite:1", { _tag: "Exited", code: 1 }], ["suite:2", { _tag: "Exited", code: 0 }]]);
 });
 
-test("(o) Stop task during the suite leaves a Finished with Stopped as its last output event", async () => {
+test("(o) Stop task during the suite leaves a Finished with Stopped as its last output event", async (t) => {
+  const held = heldProcesses(t);
   const { wiring, probe } = testWiring(tempRepo(), { ...one, suite: ["hang"], config: { suiteCommand: SUITE } });
-  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  const fiber = forkedRun(held, wiring, probe.project);
   await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   await Effect.runPromise(Fiber.interrupt(fiber));
   assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 130);

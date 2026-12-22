@@ -13,6 +13,7 @@ import { itemIdOf } from "../src/tracker.ts";
 import { refinementOf, withoutRefinement, withRefinement } from "../src/refinement.ts";
 import { commentText, runCommentKey } from "../src/itemComments.ts";
 import { type Conclusion, defectMessage, exitCodeOf, type FaultSignal, makeFaultSignal, program, type Wiring } from "../src/program.ts";
+import { type Held, heldProcesses } from "./heldProcesses.ts";
 import { askedInPlanReview, heldClock, presentedQuestions, tempDir, finished, scriptedTask, scriptedStart, steppingClock, tempRepo, testWiring, type WiringProbe, questionOf, questionEntry , TEST_ROOT, scriptedItem, fakeTrackerOf, haltConversationOf, haltReasonOf, withoutReturnLine } from "./helpers.ts";
 import { within } from "./suitePartsHarness.ts";
 import type { RunRoot } from "../src/artifacts.ts";
@@ -795,11 +796,13 @@ describe("the first read of the item, repeated", () => {
     assert.deepEqual(probe.planner.prompts, []);
   });
 
-  test("Stop task during a first-read wait ends the run with 130", async () => {
+  test("Stop task during a first-read wait ends the run with 130", async (t) => {
+    const held = heldProcesses(t);
     const tracker = fakeTrackerOf([scriptedItem]);
     await failReads(tracker, 1);
     const { wiring, probe } = testWiring(tempRepo(), { ...converging, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 60 } });
     const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+    held.fiber(fiber);
     await waitUntil(() => probe.ui.notified.some((e) => e._tag === "TrackerRetrying"), "TrackerRetrying event");
     assert.ok(probe.ui.notified.some((e) => e._tag === "TrackerRetrying"), "the wait never began");
     await Effect.runPromise(Fiber.interrupt(fiber));
@@ -823,6 +826,12 @@ describe("issue #186: how a send-back ends", () => {
     const concluded = Effect.runSync(Ref.make(Option.none<Conclusion>()));
     const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring, signal, undefined, undefined, concluded)));
     return { concluded, fiber };
+  };
+  /** `started`, its run registered with `held`, so a failed wait interrupts it (issue #258, S67). */
+  const startedHeld = (held: Held, probe: WiringProbe, wiring: Wiring, signal?: FaultSignal) => {
+    const run = started(probe, wiring, signal);
+    held.fiber(run.fiber);
+    return run;
   };
   const ended = async (probe: WiringProbe, wiring: Wiring) => {
     const { concluded, fiber } = started(probe, wiring);
@@ -868,12 +877,13 @@ describe("issue #186: how a send-back ends", () => {
     assert.equal(await stateOf(probe), "implementing");
   });
 
-  test("a guard stop and a send-back, each stopped by Stop task during the comment write with nothing to park, conclude 130 with NothingParked", async () => {
+  test("a guard stop and a send-back, each stopped by Stop task during the comment write with nothing to park, conclude 130 with NothingParked", async (t) => {
+    const held = heldProcesses(t);
     for (const asked of [false, true]) {
       const tracker = fakeTrackerOf([itemAsked(asked)]);
       Effect.runSync(tracker.failNext("comment", new TrackerUnreachable({ tracker: "fake", message: "down", status: null })));
       const { wiring, probe } = testWiring(tempRepo(), { ...verdictAtFirstPlan, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 60 } });
-      const { concluded, fiber } = started(probe, wiring);
+      const { concluded, fiber } = startedHeld(held, probe, wiring);
       await waitFor(probe, "TrackerRetrying");
       await Effect.runPromise(Fiber.interrupt(fiber));
       assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 130);
@@ -932,12 +942,13 @@ describe("issue #186: how a send-back ends", () => {
     assert.equal(await stateOf(probe), "implementing");
   });
 
-  test("a guard stop interrupted by the server's fault during its comment write concludes 1 and keeps the item implementing", async () => {
+  test("a guard stop interrupted by the server's fault during its comment write concludes 1 and keeps the item implementing", async (t) => {
+    const held = heldProcesses(t);
     const tracker = fakeTrackerOf([itemAsked(false)]);
     Effect.runSync(tracker.failNext("comment", new TrackerUnreachable({ tracker: "fake", message: "down", status: null })));
     const { wiring, probe } = testWiring(tempRepo(), { ...verdictAtFirstPlan, tracker, config: { maxTrackerRetries: 2, trackerRetryDelaySeconds: 60 } });
     const signal = Effect.runSync(makeFaultSignal);
-    const { concluded, fiber } = started(probe, wiring, signal);
+    const { concluded, fiber } = startedHeld(held, probe, wiring, signal);
     await waitFor(probe, "TrackerRetrying");
     await Effect.runPromise(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
     assert.equal(exitCodeOf(await Effect.runPromise(Fiber.await(fiber))), 1);

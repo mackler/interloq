@@ -142,8 +142,10 @@ test("bin/ilcli's RUN_CHECK_SCRIPT ends a connection that never answers by its o
   assert.ok(script !== null, "bin/ilcli holds RUN_CHECK_SCRIPT");
   const port = await silentListener(t);
   const started = Date.now();
-  // Only the script's 2 s timer ends this check: it prints nothing and exits 0. The bound fails only for a wait the
-  // script cannot cause, since Node's start under load is no part of what this test measures.
+  // Only the script's 2 s timer ends this check: it prints nothing and exits 0. The measured interval
+  // includes Node's start, since `started` is read before `check` launches the child. SCRIPT_TIMER_DETECTION_MS,
+  // 15 times the script's 2 s timer and below CHILD_LIMIT_MS, leaves headroom for that start under load, while a
+  // check the timer did not end still fails it.
   assert.deepEqual(await check(script, port), { stdout: "", code: 0, signal: null });
   assert.ok(Date.now() - started < SCRIPT_TIMER_DETECTION_MS, "the check of a connection that never answers was not ended by its own timer");
 });

@@ -33,9 +33,29 @@ const fallback = new Map<string, Target>();
 /** Every Held whose cleanup has not settled. */
 const active = new Set<Held>();
 
-const killQuietly = (target: number): void => {
+/** How a Held signals its targets: `process.kill` by default, a recording stub in the helper's own tests. */
+export type Kill = (target: number, signal: "SIGKILL") => void;
+
+/**
+ * Whether a value names one process a fixture may own: a safe integer greater than 1. Zero and negative values name
+ * process groups or every process, and 1 is init, whose group would be `-1`, every process the runner may signal.
+ */
+export const isProcessId = (value: number): boolean => Number.isSafeInteger(value) && value > 1;
+
+/** A spawned child's pid, or a thrown error naming the command, so a failed spawn fails its test before anything is registered. */
+export const spawnedPid = (pid: number | undefined, what: string): number => {
+  if (pid === undefined || !isProcessId(pid)) throw new Error(`${what} did not start: its process identifier is ${String(pid)}`);
+  return pid;
+};
+const checkedId = (value: number, what: string): number => {
+  if (!isProcessId(value)) throw new Error(`${what} ${String(value)} is not a process identifier a fixture may own`);
+  return value;
+};
+
+const killQuietly = (signal: Kill, target: number): void => {
+  if (!isProcessId(Math.abs(target))) return;
   try {
-    process.kill(target, "SIGKILL");
+    signal(target, "SIGKILL");
   } catch {
     // already gone
   }
@@ -43,27 +63,30 @@ const killQuietly = (target: number): void => {
 const pidIn = (file: string): number | null => {
   try {
     const pid = Number(fs.readFileSync(file, "utf8").trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    return isProcessId(pid) ? pid : null;
   } catch {
     return null;
   }
 };
-/** Kills what a target names, synchronously; an absent pid file names nothing. */
-const kill = (target: Target): void => {
+/** Kills what a target names, synchronously, through `signal`; an absent pid file names nothing. */
+const kill = (signal: Kill, target: Target): void => {
   switch (target.kind) {
     case "pid":
-      return killQuietly(Number(target.value));
+      return killQuietly(signal, Number(target.value));
     case "group":
-      return killQuietly(-Number(target.value));
+      return killQuietly(signal, -Number(target.value));
     case "pidFile": {
       const pid = pidIn(target.value);
-      return pid === null ? undefined : killQuietly(pid);
+      return pid === null ? undefined : killQuietly(signal, pid);
     }
     case "groupFile": {
       const pid = pidIn(target.value);
-      return pid === null ? undefined : killQuietly(-pid);
+      return pid === null ? undefined : killQuietly(signal, -pid);
     }
   }
+};
+const processKill: Kill = (target, signal) => {
+  process.kill(target, signal);
 };
 
 let exitHandlerInstalled = false;
@@ -71,18 +94,23 @@ const installExitHandler = (): void => {
   if (exitHandlerInstalled) return;
   exitHandlerInstalled = true;
   process.once("exit", () => {
-    for (const target of fallback.values()) kill(target);
+    for (const target of fallback.values()) kill(processKill, target);
   });
 };
 
-export const heldProcesses = (t: TestContext): Held => {
+/**
+ * The Held of one test. `signal` is the helper's own tests' seam: a Held given one signals only through it and
+ * registers nothing in the exit fallback, so a synthetic identifier never reaches `process.kill`; none is given in use.
+ */
+export const heldProcesses = (t: TestContext, signal?: Kill): Held => {
   installExitHandler();
+  const own = signal ?? processKill;
   const targets: Target[] = [];
   const fibers: Fiber.Fiber<unknown, unknown>[] = [];
   const finalizers: (() => Promise<void>)[] = [];
   const register = (target: Target): void => {
     targets.push(target);
-    fallback.set(keyOf(target), target);
+    if (signal === undefined) fallback.set(keyOf(target), target);
   };
   let running: Promise<void> | null = null;
   const run = async (): Promise<void> => {
@@ -97,14 +125,14 @@ export const heldProcesses = (t: TestContext): Held => {
     for (const release of [...finalizers].reverse()) await attempt(release);
     for (const fiber of fibers) await attempt(() => Effect.runPromise(Fiber.interrupt(fiber)));
     for (const target of targets) {
-      await attempt(() => kill(target));
+      await attempt(() => kill(own, target));
       fallback.delete(keyOf(target));
     }
     if (errors.length > 0) throw errors[0];
   };
   const held: Held = {
-    pid: (pid) => register({ kind: "pid", value: String(pid) }),
-    group: (pgid) => register({ kind: "group", value: String(pgid) }),
+    pid: (pid) => register({ kind: "pid", value: String(checkedId(pid, "the pid")) }),
+    group: (pgid) => register({ kind: "group", value: String(checkedId(pgid, "the process group")) }),
     pidFile: (file) => register({ kind: "pidFile", value: file }),
     groupFile: (file) => register({ kind: "groupFile", value: file }),
     fiber: (fiber) => {

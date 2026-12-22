@@ -10,19 +10,22 @@ import { Effect, Fiber } from "effect";
 import { exitCodeOf, program } from "../src/program.ts";
 import { FULL_SUITE_PHASE, suitePassedLine } from "../src/prompts.ts";
 import { finished, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
+import { heldProcesses } from "./heldProcesses.ts";
 
 const SUITE = "script/test --all";
 const CLAIM = "npm test passes in full (unit 567, e2e 33)";
 
-test("no program-generated success appears on the page or in conversation.md until the held suite completes", async () => {
+test("no program-generated success appears on the page or in conversation.md until the held suite completes", async (t) => {
+  const held = heldProcesses(t);
   let release = (): void => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const suiteGate = new Promise<void>((resolve) => (release = resolve));
+  held.finalizer(async () => release());
   const { wiring, probe } = testWiring(tempRepo(), {
     steps: [{ output: { questions_for_user: [] }, plan: "v1" }],
     reviews: [{ issues: [] }, { issues: [] }],
     execs: [finished],
     execScripts: [{ said: [{ text: CLAIM, running: [] }] }],
-    suite: [{ gate: () => held, result: { _tag: "Passed", output: "all passed\n", ms: 1 } }],
+    suite: [{ gate: () => suiteGate, result: { _tag: "Passed", output: "all passed\n", ms: 1 } }],
     config: { suiteCommand: SUITE },
   });
   const passed = suitePassedLine(FULL_SUITE_PHASE, SUITE, []);
@@ -31,6 +34,7 @@ test("no program-generated success appears on the page or in conversation.md unt
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   };
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  held.fiber(fiber);
   await waitUntil(() => probe.suite.runs.length > 0, "start of the suite run");
   assert.equal(probe.suite.runs.length, 1, "the suite did not start");
   await sleep(100);
