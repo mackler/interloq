@@ -10,7 +10,7 @@ import { Effect, Exit, Fiber, Result } from "effect";
 import { type CommandLine, commandLineOf } from "../src/schema.ts";
 import { SUITE_CLOSE_GRACE_MS, suiteRunner } from "../src/suiteExec.ts";
 import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
-import { cleanupAll, type Held, heldProcesses } from "./heldProcesses.ts";
+import { cleanupAll, type Held, heldProcesses, removeWhenReleased } from "./heldProcesses.ts";
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "suite-exec-"));
 // Held fixtures are released before their directory goes (issue #258, S53), so every pid file is still there to read.
@@ -18,7 +18,8 @@ after(async () => {
   try {
     await cleanupAll();
   } finally {
-    fs.rmSync(DIR, { recursive: true, force: true });
+    // A directory holding a pid file still unpublished goes only after the exit handler has read it (S82).
+    removeWhenReleased(DIR);
   }
 });
 const line = (text: string): CommandLine => Result.getOrThrow(commandLineOf(text));

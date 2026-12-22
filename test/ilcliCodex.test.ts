@@ -18,6 +18,7 @@ import { initialState as initialChain, OFF_SETTINGS } from "../src/chain.ts";
 import { PREPARATION_OFF } from "../src/preparationSwitch.ts";
 import { tempDir } from "./helpers.ts";
 import { heldProcesses } from "./heldProcesses.ts";
+import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -71,12 +72,31 @@ const CHILD_LIMIT_MS = 60_000;
  * the timer did not end, killed at CHILD_LIMIT_MS, fails it.
  */
 const SCRIPT_TIMER_DETECTION_MS = 30_000;
+/**
+ * The child limit of a real-server hello case (issue #258, S84): its copy of the script waits up to EVENT_WAIT_MS for
+ * the hello, so the limit lies above that by 30 s, for Node's start under load, and below TEST_TIMEOUT_MS. When the
+ * server answers, the script exits at once.
+ */
+const HELLO_CHILD_LIMIT_MS = EVENT_WAIT_MS + 30_000;
+/** The run check's own timer, as RUN_CHECK_SCRIPT of bin/ilcli writes it. */
+const SCRIPT_TIMER = "setTimeout(() => process.exit(0), 2000)";
+/**
+ * The run check with its timer set to `ms`: a hello case's copy, so a loaded machine cannot make the script's own 2 s
+ * timer end it before the server's hello arrives. The replacement must occur exactly once and change the script, so a
+ * change of the script's text fails the test rather than testing an unchanged timer.
+ */
+const withTimer = (script: string, ms: number): string => {
+  assert.equal(script.split(SCRIPT_TIMER).length, 2, "RUN_CHECK_SCRIPT holds its 2 s timer exactly once");
+  const copy = script.replace(SCRIPT_TIMER, `setTimeout(() => process.exit(0), ${String(ms)})`);
+  assert.notEqual(copy, script, "the copy's timer differs from the script's");
+  return copy;
+};
 
 // `signal` is the signal that killed the child (SIGTERM at the limit), null where it exited by itself.
 type Checked = Readonly<{ stdout: string; code: number; signal: string | null }>;
-const check = (script: string, port: number): Promise<Checked> =>
+const check = (script: string, port: number, limitMs = CHILD_LIMIT_MS): Promise<Checked> =>
   new Promise((resolve) => {
-    execFile(process.execPath, ["-e", script, String(port)], { timeout: CHILD_LIMIT_MS }, (error, stdout) => {
+    execFile(process.execPath, ["-e", script, String(port)], { timeout: limitMs }, (error, stdout) => {
       resolve({
         stdout,
         code: error === null ? 0 : typeof error.code === "number" ? error.code : -1,
@@ -85,7 +105,7 @@ const check = (script: string, port: number): Promise<Checked> =>
     });
   });
 
-const checkAgainst = (current: CurrentRuns, script: string): Promise<Checked> =>
+const checkAgainst = (current: CurrentRuns, script: string, limitMs = CHILD_LIMIT_MS): Promise<Checked> =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -94,7 +114,7 @@ const checkAgainst = (current: CurrentRuns, script: string): Promise<Checked> =>
         yield* Effect.addFinalizer(() => web.closeAll);
         const address = (yield* HttpServer.HttpServer).address;
         const port = address._tag === "UnixPathAddress" ? 0 : address.port;
-        return yield* Effect.promise(() => check(script, port));
+        return yield* Effect.promise(() => check(script, port, limitMs));
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -102,8 +122,11 @@ const checkAgainst = (current: CurrentRuns, script: string): Promise<Checked> =>
 test("bin/ilcli's RUN_CHECK_SCRIPT reads the real server's hello: an implementation run in progress, or none", async () => {
   const script = constantOf("RUN_CHECK_SCRIPT");
   assert.ok(script !== null, "bin/ilcli holds RUN_CHECK_SCRIPT");
-  assert.deepEqual(await checkAgainst({ refinement: [], implementation: 7 }, script), { stdout: "implementation\n", code: 0, signal: null });
-  assert.deepEqual(await checkAgainst({ refinement: [3], implementation: null }, script), { stdout: "", code: 0, signal: null });
+  // The hello cases run a copy whose timer is EVENT_WAIT_MS; the refused connection below keeps the script unchanged.
+  assert.ok(HELLO_CHILD_LIMIT_MS > EVENT_WAIT_MS && HELLO_CHILD_LIMIT_MS < TEST_TIMEOUT_MS, "the hello cases' child limit lies above the copy's timer and below the hang guard");
+  const hello = withTimer(script, EVENT_WAIT_MS);
+  assert.deepEqual(await checkAgainst({ refinement: [], implementation: 7 }, hello, HELLO_CHILD_LIMIT_MS), { stdout: "implementation\n", code: 0, signal: null });
+  assert.deepEqual(await checkAgainst({ refinement: [3], implementation: null }, hello, HELLO_CHILD_LIMIT_MS), { stdout: "", code: 0, signal: null });
   // A port nothing listens on: a server's own port, freed.
   const free = await Effect.runPromise(
     Effect.scoped(

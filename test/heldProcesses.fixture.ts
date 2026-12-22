@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { test } from "node:test";
-import { cleanupAll, heldProcesses, spawnedPid } from "./heldProcesses.ts";
+import { after, test } from "node:test";
+import { waitUntil } from "./eventWait.ts";
+import { cleanupAll, heldProcesses, publishedPid, removeWhenReleased, spawnedPid } from "./heldProcesses.ts";
 import { tempDir } from "./helpers.ts";
 
 const DIR = process.env["HELD_PID_DIR"] ?? "";
@@ -76,4 +77,29 @@ test("a cleanup that rejects", async (t) => {
     path.join(DIR, "reject.json"),
     JSON.stringify(settled.map((s) => ({ status: s.status, message: s.status === "rejected" ? String((s.reason as Error).message) : null }))),
   );
+});
+
+test("a file-only fixture whose directory outlives its cleanup", async (t) => {
+  const held = heldProcesses(t);
+  const files = path.join(DIR, "files");
+  fs.mkdirSync(files);
+  const file = path.join(files, "group.pid");
+  const gate = path.join(DIR, "files.gate");
+  // The shell publishes its pid once the file-level hook below opens the gate, after this test's cleanup (S82). Its
+  // group file alone is registered: this is the regression of cleanup through a pid file, so its group is not held.
+  const child = spawn("sh", ["-c", `while [ ! -e '${gate}' ]; do sleep 0.05; done; echo $$ > '${file}'; exec sleep 600`], { detached: true, stdio: "ignore" });
+  child.unref();
+  fs.writeFileSync(path.join(DIR, "files.spawned"), String(spawnedPid(child.pid, "the gated file-only shell")));
+  held.groupFile(file);
+  await never();
+});
+
+// After test/helpers.ts's hook, which calls cleanupAll: the pid is published after every cleanup and before the
+// process exits, so only the exit handler can read it, and the directory must still hold it then.
+after(async () => {
+  fs.writeFileSync(path.join(DIR, "files.gate"), "");
+  await waitUntil(() => publishedPid(path.join(DIR, "files", "group.pid")) !== null, "files/group.pid published");
+});
+after(() => {
+  removeWhenReleased(path.join(DIR, "files"));
 });

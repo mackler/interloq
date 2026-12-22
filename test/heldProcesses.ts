@@ -5,6 +5,7 @@
 // synchronous kill at the process's exit. The helper reads no clock and holds no wait. It imports nothing from
 // test/helpers.ts, whose file-level hook calls `cleanupAll`.
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { TestContext } from "node:test";
 import { Effect, Fiber } from "effect";
 
@@ -77,7 +78,11 @@ const killQuietly = (signal: Kill, target: number): void => {
     // already gone
   }
 };
-const pidIn = (file: string): number | null => {
+/**
+ * The pid a fixture published in a file, or null where the file is absent, empty, or holds no process identifier: a
+ * shell's redirection creates the file before `echo` writes into it, so the file's existence shows nothing.
+ */
+export const publishedPid = (file: string): number | null => {
   try {
     const pid = Number(fs.readFileSync(file, "utf8").trim());
     return isProcessId(pid) ? pid : null;
@@ -99,7 +104,7 @@ const kill = (signal: Kill, target: Target): "signaled" | "unpublished" => {
       return "signaled";
     case "pidFile":
     case "groupFile": {
-      const pid = pidIn(target.value);
+      const pid = publishedPid(target.value);
       if (pid === null) return "unpublished";
       killQuietly(signal, target.kind === "pidFile" ? pid : -pid);
       return "signaled";
@@ -116,6 +121,7 @@ const installExitHandler = (): void => {
   exitHandlerInstalled = true;
   process.once("exit", () => {
     for (const { target } of fallback.values()) kill(processKill, target);
+    for (const dir of deferred) fs.rmSync(dir, { recursive: true, force: true });
   });
 };
 
@@ -186,3 +192,22 @@ export const cleanupAll = async (): Promise<void> => {
 
 /** A read-only view of the exit fallback's resources, each `pid:<n>`, `group:<n>`, `pidFile:<path>` or `groupFile:<path>`. */
 export const exitFallbackTargets = (): readonly string[] => [...fallback.keys()];
+
+/** The fixture directories whose removal waits for the exit handler, which reads their pid files first (S82). */
+const deferred: string[] = [];
+const inside = (dir: string, file: string): boolean => {
+  const relative = path.relative(dir, file);
+  return relative !== "" && !path.isAbsolute(relative) && !relative.startsWith("..");
+};
+/**
+ * Removes a fixture directory, at once where no pid or group file inside it is still in the exit fallback, and
+ * otherwise after the exit handler has read those files: a process that publishes its pid after its test's cleanup and
+ * before this process exits is then still found.
+ */
+export const removeWhenReleased = (dir: string): void => {
+  const unpublished = [...fallback.values()].some(({ target }) => (target.kind === "pidFile" || target.kind === "groupFile") && inside(dir, target.value));
+  if (unpublished) {
+    installExitHandler();
+    deferred.push(dir);
+  } else fs.rmSync(dir, { recursive: true, force: true });
+};

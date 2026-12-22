@@ -23,6 +23,7 @@ import { USAGE_LIMIT_RETRY_SECONDS } from "../src/limitReset.ts";
 import type { CommandLine } from "../src/schema.ts";
 import { phaseName } from "../src/uiEvents.ts";
 import { seededId } from "./fakeTracker.ts";
+import { EVENT_WAIT_MS } from "./testTimeout.ts";
 
 const noQuestions = { questions_for_user: [] };
 const runProgram = (probe: WiringProbe, wiring: Wiring): Promise<number> => Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
@@ -177,7 +178,7 @@ const interruptWhen = async (probe: WiringProbe, wiring: Wiring, reached: Promis
   // stays far below the runner's own limit, and since the timer is cleared a passing test never waits for it. In issue
   // #219's suite run 10 this test passed 30 s once at a load under which it had run in 5 to 11 s; the cause was not
   // reproduced, and a later failure's message names where the program stood.
-  await awaitPoint(fiber, reached, 120_000, where);
+  await awaitPoint(fiber, reached, EVENT_WAIT_MS, where);
   await sleep(10);
   await Effect.runPromise(Fiber.interrupt(fiber));
   return Effect.runPromise(Fiber.await(fiber));

@@ -10,7 +10,7 @@ import ts from "typescript";
 import { declared, programOf, stripped } from "./sourceTokens.ts";
 
 const root = new URL("../", import.meta.url);
-const WAITS = new Set(["waitUntil", "within", "until", "releaseAll", "pollUntil", "bounded"]);
+const WAITS = new Set(["waitUntil", "within", "until", "releaseAll", "pollUntil", "bounded", "awaitPoint"]);
 const OUTSIDE = new Set(["test/eventWaitBounds.test.ts", "test/suiteExec.test.ts", "test/codexExec.test.ts", "test/ilcliCodex.test.ts"]);
 
 /** The real-process tests' bounds that may stay (issue #258, S47): each finding with the reason it is not a wait the load can eat. */
@@ -25,6 +25,8 @@ export const ALLOWED_SHORT_BOUNDS: ReadonlyMap<string, string> = new Map([
   ["test/recordsOnlyCorrection.scenario.test.ts: pollUntil(20)", "the test of pollUntil's own deadline: it rejects at 20 ms while a check is pending, and ignores a late result"],
   ["test/recordsOnlyCorrection.scenario.test.ts: bounded(1_000)", "the same test bounds its wait for pollUntil's own rejection, which comes at 20 ms"],
   ["test/webServer.test.ts: poll(3)", "no polling deadline: the scenario is repeated three times, each with a longer pause between a start and the next tab's connection, and asserts nothing when the count ends"],
+  ["test/program.test.ts: awaitPoint(5_000)", "the test of awaitPoint's own observation: it is cancelled when the point is reached, long before this bound"],
+  ["test/program.test.ts: awaitPoint(50)", "the test of awaitPoint's own deadline: it interrupts the program and rejects when the bound runs out"],
   ['test/webServer.test.ts: Effect.timeout("2 seconds")', "it bounds no wait for the program's progress: it asserts that the server's interruption does not complete while the HTTP shutdown waits for the tab, which load can only make truer"],
 ]);
 
@@ -245,6 +247,11 @@ test("the audit finds the two-argument Effect.timeout, named numeric constants a
   assert.deepEqual(shortBoundsIn("const D = 10_000; const until = async (ms = D) => {};"), ["until(D)"], "a named default");
   assert.deepEqual(shortBoundsIn('await pollUntil(() => ok(), "x", 60_000);'), ["pollUntil(60_000)"], "pollUntil");
   assert.deepEqual(shortBoundsIn("await bounded(p, 10_000);"), ["bounded(10_000)"], "bounded");
+});
+
+test("the audit finds the bound of program.test.ts's awaitPoint (W9-R1-9-1)", () => {
+  assert.deepEqual(shortBoundsIn("await awaitPoint(fiber, point, 120_000);"), ["awaitPoint(120_000)"]);
+  assert.deepEqual(shortBoundsIn("const B = 120_000; await awaitPoint(fiber, point, B);"), ["awaitPoint(B)"]);
 });
 
 test("the audit finds a count-bounded polling loop, a Promise-wrapped timer's included (W4-R1-2-1, P5-R1-1)", () => {

@@ -19,18 +19,19 @@ import { makeStore } from "../src/store.ts";
 import { FakeSdk } from "./fakeSdk.ts";
 import { ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
 import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
-import { cleanupAll, heldProcesses } from "./heldProcesses.ts";
+import { cleanupAll, heldProcesses, isProcessId, publishedPid, removeWhenReleased } from "./heldProcesses.ts";
 
 // Issue #158: the Codex CLI started by Interloq, tested against real child processes, because the defect is an
 // asynchronous 'error' event on the CLI's stdin, which a fake SDK's rejected promise does not reproduce.
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "codex-exec-"));
-// Held fixtures are released before their directory goes (issue #258, S54), so every pid file is still there to read.
+// Held fixtures are released before their directory goes (issue #258, S54), so every pid file is still there to read;
+// where one is still unpublished, the directory goes only after the exit handler has read it (S82).
 after(async () => {
   try {
     await cleanupAll();
   } finally {
-    fs.rmSync(DIR, { recursive: true, force: true });
+    removeWhenReleased(DIR);
   }
 });
 
@@ -210,15 +211,70 @@ test("cancellation with a pending write: the abort signal kills the child and no
 
 test("cancellation with a pending write: the stream's return kills the child and nothing is uncaught", async (t) => {
   const pidFile = path.join(DIR, "return.pid");
-  heldProcesses(t).pidFile(pidFile);
+  const controller = new AbortController();
+  // A cancellation of its own, independent of the stream: a return() queued behind a pending next() cannot end it,
+  // and a finalizer awaiting the stream would hold back the pid cleanup (S82).
+  const held = heldProcesses(t);
+  held.pidFile(pidFile);
+  held.finalizer(async () => controller.abort());
   const thread = codexThread(Result.succeed(sleeping(pidFile)), OPTIONS, process.env);
   const uncaught = await uncaughtDuring(async () => {
-    const { events } = await thread.runStreamed(BIG);
+    const { events } = await thread.runStreamed(BIG, { signal: controller.signal });
     assert.equal((await events.next()).done, false);
     await events.return(undefined);
     await gone(pidFile);
   });
   assert.deepEqual(uncaught, []);
+});
+
+/** A CLI that publishes its pid at once and prints its first event only once `gate` exists, so its first event is pending while it runs. */
+const gatedFirstEvent = (pidFile: string, gate: string): CodexExecutable =>
+  executable(
+    `#!/bin/sh\necho $$ > ${pidFile}\nwhile [ ! -e ${gate} ]; do sleep 0.05; done\necho '{"type":"thread.started","thread_id":"th-g"}'\nexec sleep ${HELD_LIFETIME_MS / 1000}\n`,
+  );
+
+test("cleanup ends a held CLI while its first event is pending", async (t) => {
+  const pidFile = path.join(DIR, "gated.pid");
+  const gate = path.join(DIR, "gated.gate");
+  const held = heldProcesses(t);
+  const controller = new AbortController();
+  const seen: { pid: number | null; nextSettled: boolean; cleaned: boolean } = { pid: null, nextSettled: false, cleaned: false };
+  held.pidFile(pidFile);
+  held.finalizer(async () => controller.abort());
+  const thread = codexThread(Result.succeed(gatedFirstEvent(pidFile, gate)), OPTIONS, process.env);
+  try {
+    const { events } = await thread.runStreamed("p", { signal: controller.signal });
+    const settle = (): void => {
+      seen.nextSettled = true;
+    };
+    events.next().then(settle, settle);
+    assert.ok(await until(() => (seen.pid = publishedPid(pidFile)) !== null, EVENT_WAIT_MS), "the gated CLI's pid published");
+    for (const _turn of [1, 2, 3, 4, 5]) await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(seen.nextSettled, false, "the first event is still pending when the cleanup starts");
+    const pid = seen.pid;
+    held.cleanup().then(
+      () => (seen.cleaned = true),
+      () => (seen.cleaned = true),
+    );
+    assert.ok(await until(() => seen.cleaned, EVENT_WAIT_MS), "the cleanup settled while the first event was pending");
+    assert.ok(pid !== null && (await until(() => !alive(pid), EVENT_WAIT_MS)), "the gated CLI's process gone");
+    // The CLI's stdout may stay open a moment after its pid is gone, held by the shell's polling sleep, and the stream
+    // ends only with stdout, so the pending first event is waited for, never asserted at once.
+    assert.ok(await until(() => seen.nextSettled, EVENT_WAIT_MS), "the pending first event settled after the cleanup");
+  } finally {
+    // A teardown of its own: a blocked memoized cleanup would also hold every hook that awaits it.
+    controller.abort();
+    fs.writeFileSync(gate, "");
+    const pid = seen.pid ?? publishedPid(pidFile);
+    if (pid !== null && isProcessId(pid)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    await until(() => seen.nextSettled, EVENT_WAIT_MS);
+  }
 });
 
 test("findCodexExecutable: on this machine the platform package's binary under node_modules/@openai/", () => {

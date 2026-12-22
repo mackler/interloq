@@ -74,10 +74,12 @@ test("a cleaned fixture leaves the exit fallback", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-fallback-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "named.pid");
+  const held = heldProcesses(t);
   const named = sleeper();
   spawned.push(named);
+  // The test holds the pid it spawned, so it registers it directly, beside the file (S74, S83); a detached sleeper leads its own group.
+  held.group(named);
   fs.writeFileSync(file, String(named));
-  const held = heldProcesses(t);
   held.pid(pid);
   held.group(group);
   held.pidFile(file);
@@ -85,9 +87,13 @@ test("a cleaned fixture leaves the exit fallback", async (t) => {
   assert.ok(targets.includes(`pid:${pid}`), "the pid is in the exit fallback");
   assert.ok(targets.includes(`group:${group}`), "the group is in the exit fallback");
   assert.ok(targets.includes(`pidFile:${file}`), "the pid file is in the exit fallback");
+  assert.ok(targets.includes(`group:${named}`), "the named sleeper's group is in the exit fallback");
   await held.cleanup();
   const after = exitFallbackTargets();
-  assert.ok(!after.includes(`pid:${pid}`) && !after.includes(`group:${group}`) && !after.includes(`pidFile:${file}`), "every released resource left the exit fallback");
+  assert.ok(
+    !after.includes(`pid:${pid}`) && !after.includes(`group:${group}`) && !after.includes(`pidFile:${file}`) && !after.includes(`group:${named}`),
+    "every released resource left the exit fallback",
+  );
   for (const p of [pid, group, named]) await waitUntil(() => !alive(p), "the cleaned sleep's process gone");
 });
 
@@ -188,7 +194,7 @@ const FIXTURE = path.join(import.meta.dirname, "heldProcesses.fixture.ts");
 test("held processes are gone after a test times out or fails early", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-child-"));
   const named = (): number[] =>
-    ["timeout.pid", "early.pid", "group.pid", "group.spawned"].flatMap((name) => {
+    ["timeout.pid", "early.pid", "group.pid", "group.spawned", "files.spawned"].flatMap((name) => {
       const file = path.join(dir, name);
       const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
       return text === "" ? [] : [Number(text)];
@@ -223,6 +229,9 @@ test("held processes are gone after a test times out or fails early", async (t) 
     fs.writeFileSync(path.join(dir, "group.gate"), "");
     const spawned = Number(fs.readFileSync(path.join(dir, "group.spawned"), "utf8").trim());
     await waitUntil(() => !alive(spawned), "group.spawned's process gone");
+    const filesSpawned = Number(fs.readFileSync(path.join(dir, "files.spawned"), "utf8").trim());
+    await waitUntil(() => !alive(filesSpawned), "files.spawned's process gone");
+    assert.equal(fs.existsSync(path.join(dir, "files")), false, "the exit handler removed the fixture directory after reading its pid file");
     assert.equal(fs.readFileSync(path.join(dir, "order.txt"), "utf8"), "present", "the fixture was released before its directory was removed");
     const rejected = JSON.parse(fs.readFileSync(path.join(dir, "reject.json"), "utf8")) as ReadonlyArray<{ status: string; message: string | null }>;
     assert.deepEqual(rejected, [0, 1, 2].map(() => ({ status: "rejected", message: "held cleanup refused" })));
