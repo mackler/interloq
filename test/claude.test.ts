@@ -2239,6 +2239,7 @@ test("issue #49 (W1-R1-1): a background task's end reaches the live panel when S
     },
   ]);
   fake.sdk.hangingOutputFiles.add("/tmp/hang.out");
+  held.finalizer(async () => fake.sdk.releaseHangingReads());
   fake.sdk.outputFiles.set("/tmp/hang.out", "never read\n");
   const fiber = forkedExecution(held, fake.planner);
   await waitUntil(() => fake.sdk.outputReads.includes("/tmp/hang.out"), "read of the task's output file");
@@ -2246,6 +2247,9 @@ test("issue #49 (W1-R1-1): a background task's end reaches the live panel when S
   await Effect.runPromise(Fiber.interrupt(fiber));
   const ofTask = fake.ui.outputs.filter((e) => e._tag !== "Touched" && e.key === "task:b1");
   assert.deepEqual(ofTask.map((e) => (e._tag === "Finished" ? `Finished ${e.status._tag}` : e._tag)), ["Started", "Finished Succeeded"]);
+  await held.cleanup();
+  assert.equal(fake.sdk.hangingReadsPending(), 0, "no output read is left pending");
+  await within("the execution fiber's end", Effect.runPromise(Fiber.await(fiber)));
 });
 
 // Issue #201: an execution call whose stream fails with a network code named only in its message is tried beyond the

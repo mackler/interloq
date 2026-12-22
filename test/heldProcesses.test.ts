@@ -91,7 +91,62 @@ test("a cleaned fixture leaves the exit fallback", async (t) => {
   for (const p of [pid, group, named]) await waitUntil(() => !alive(p), "the cleaned sleep's process gone");
 });
 
-test("an invalid process identifier is never registered or signaled", async (t) => {
+test("a Held's cleanup leaves the exit-fallback entries another Held still owns", async (t) => {
+  const spawned: number[] = [];
+  t.after(() => {
+    for (const pid of spawned) {
+      killQuietly(-pid);
+      killQuietly(pid);
+    }
+  });
+  const pid = sleeper();
+  spawned.push(pid);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-owners-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pidFile = path.join(dir, "owned.pid");
+  const groupFile = path.join(dir, "owned.group");
+  fs.writeFileSync(pidFile, String(pid));
+  fs.writeFileSync(groupFile, String(pid));
+  const keys = [`pid:${pid}`, `group:${pid}`, `pidFile:${pidFile}`, `groupFile:${groupFile}`];
+  const calls: Array<[number, string]> = [];
+  const stub: Kill = (target, signal) => {
+    calls.push([target, signal]);
+  };
+  const a = heldProcesses(t);
+  const b = heldProcesses(t, stub);
+  for (const held of [a, b]) {
+    held.pid(pid);
+    held.group(pid);
+    held.pidFile(pidFile);
+    held.groupFile(groupFile);
+  }
+  await b.cleanup();
+  for (const key of keys) assert.ok(exitFallbackTargets().includes(key), `${key} is still in the exit fallback after the injected-kill Held's cleanup`);
+  const c = heldProcesses(t);
+  c.pid(pid);
+  await c.cleanup();
+  assert.ok(exitFallbackTargets().includes(`pid:${pid}`), "the pid is still listed while another default Held owns it");
+  await a.cleanup();
+  for (const key of keys) assert.ok(!exitFallbackTargets().includes(key), `${key} left the exit fallback once no owner remained`);
+  await waitUntil(() => !alive(pid), "the sleep's process gone");
+});
+
+test("a pid file not yet written at cleanup stays in the exit fallback", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-unpublished-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const groupFile = path.join(dir, "unwritten.group");
+  const pidFile = path.join(dir, "unwritten.pid");
+  const held = heldProcesses(t);
+  held.groupFile(groupFile);
+  held.pidFile(pidFile);
+  await held.cleanup();
+  const targets = exitFallbackTargets();
+  for (const key of [`groupFile:${groupFile}`, `pidFile:${pidFile}`]) assert.ok(targets.includes(key), `${key} is still in the exit fallback`);
+});
+
+// Invalid pid and group values throw, and a pid file holding an invalid value is never signaled; a Held without the
+// stub shows that a refused identifier leaves the exit fallback unchanged.
+test("an invalid process identifier is refused and never signaled", async (t) => {
   const calls: Array<[number, string]> = [];
   const stub: Kill = (target, signal) => {
     calls.push([target, signal]);
@@ -111,12 +166,14 @@ test("an invalid process identifier is never registered or signaled", async (t) 
   held.groupFile(minusOne);
   held.pid(4242);
   held.group(4243);
-  const targets = exitFallbackTargets();
-  for (const key of ["pid:4242", "group:4243", `pidFile:${minusOne}`, `groupFile:${one}`]) {
-    assert.ok(!targets.includes(key), `${key} is not in the exit fallback`);
-  }
   await held.cleanup();
   assert.deepEqual(calls, [[4242, "SIGKILL"], [-4243, "SIGKILL"]]);
+  const real = heldProcesses(t);
+  const before = exitFallbackTargets();
+  assert.throws(() => real.pid(-1), /process identifier/);
+  assert.throws(() => real.pid(1), /process identifier/);
+  assert.throws(() => real.group(1), /process identifier/);
+  assert.deepEqual(exitFallbackTargets(), before, "a refused identifier leaves the exit fallback unchanged");
 });
 
 test("a spawn with no pid fails before anything is registered", () => {
@@ -131,7 +188,7 @@ const FIXTURE = path.join(import.meta.dirname, "heldProcesses.fixture.ts");
 test("held processes are gone after a test times out or fails early", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "held-child-"));
   const named = (): number[] =>
-    ["timeout.pid", "early.pid", "group.pid"].flatMap((name) => {
+    ["timeout.pid", "early.pid", "group.pid", "group.spawned"].flatMap((name) => {
       const file = path.join(dir, name);
       const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
       return text === "" ? [] : [Number(text)];
@@ -158,10 +215,14 @@ test("held processes are gone after a test times out or fails early", async (t) 
       );
     });
     assert.notEqual(code, 0, "the child run failed, its fixtures having timed out or failed");
-    for (const name of ["timeout.pid", "early.pid", "group.pid"]) {
+    for (const name of ["timeout.pid", "early.pid"]) {
       const pid = Number(fs.readFileSync(path.join(dir, name), "utf8").trim());
       await waitUntil(() => !alive(pid), `${name}'s process gone`);
     }
+    // The gated shell publishes its pid only now, after the child run ended (S74).
+    fs.writeFileSync(path.join(dir, "group.gate"), "");
+    const spawned = Number(fs.readFileSync(path.join(dir, "group.spawned"), "utf8").trim());
+    await waitUntil(() => !alive(spawned), "group.spawned's process gone");
     assert.equal(fs.readFileSync(path.join(dir, "order.txt"), "utf8"), "present", "the fixture was released before its directory was removed");
     const rejected = JSON.parse(fs.readFileSync(path.join(dir, "reject.json"), "utf8")) as ReadonlyArray<{ status: string; message: string | null }>;
     assert.deepEqual(rejected, [0, 1, 2].map(() => ({ status: "rejected", message: "held cleanup refused" })));

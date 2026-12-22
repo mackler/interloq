@@ -120,9 +120,23 @@ export class FakeSdk implements AgentSdk {
   /** Issue #49 (W1-R1-1): paths whose read never resolves, and the paths read so far. */
   readonly hangingOutputFiles = new Set<string>();
   readonly outputReads: string[] = [];
+  /** The resolvers of the hanging reads not yet released (issue #258, S75). */
+  #hanging: Array<(value: string | null) => void> = [];
+  /** Resolves every hanging read with null; a second call does nothing. */
+  releaseHangingReads(): void {
+    const pending = this.#hanging;
+    this.#hanging = [];
+    for (const resolve of pending) resolve(null);
+  }
+  /** How many hanging reads are not yet settled. */
+  hangingReadsPending(): number {
+    return this.#hanging.length;
+  }
   readOutputTail(path: string): Promise<string | null> {
     this.outputReads.push(path);
-    if (this.hangingOutputFiles.has(path)) return new Promise<string | null>(() => {});
+    if (this.hangingOutputFiles.has(path)) return new Promise<string | null>((resolve) => {
+      this.#hanging.push(resolve);
+    });
     return Promise.resolve(this.outputFiles.get(path) ?? null);
   }
 

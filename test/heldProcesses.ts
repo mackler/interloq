@@ -13,9 +13,12 @@ export type Held = Readonly<{
   pid: (pid: number) => void;
   /** A process group to SIGKILL at cleanup. */
   group: (pgid: number) => void;
-  /** A file the fixture writes a pid into, read only at cleanup; absent means the process never started. */
+  /**
+   * A file the fixture writes a pid into, read at cleanup and, where it is then absent or holds no valid pid, read again
+   * at the process's exit: an absent file may belong to a process already spawned that has not yet written its pid.
+   */
   pidFile: (file: string) => void;
-  /** A file the fixture writes its process group's leader pid into, read only at cleanup. */
+  /** A file the fixture writes its process group's leader pid into, read as `pidFile` is. */
   groupFile: (file: string) => void;
   /** A forked runner, interrupted at cleanup. */
   fiber: (fiber: Fiber.Fiber<unknown, unknown>) => void;
@@ -28,8 +31,22 @@ export type Held = Readonly<{
 type Target = Readonly<{ kind: "pid" | "group" | "pidFile" | "groupFile"; value: string }>;
 const keyOf = (target: Target): string => `${target.kind}:${target.value}`;
 
-/** Every resource not yet released by its cleanup, for the kill at the process's exit. */
-const fallback = new Map<string, Target>();
+/**
+ * Every resource not yet released by its cleanup, for the kill at the process's exit, with the default Helds that own
+ * it: a cleanup removes only its own claim, and the entry goes when no owner remains (S73).
+ */
+const fallback = new Map<string, Readonly<{ target: Target; owners: ReadonlySet<Held> }>>();
+const adopt = (target: Target, owner: Held): void => {
+  const entry = fallback.get(keyOf(target));
+  fallback.set(keyOf(target), { target, owners: new Set([...(entry?.owners ?? []), owner]) });
+};
+const retire = (target: Target, owner: Held): void => {
+  const entry = fallback.get(keyOf(target));
+  if (entry === undefined) return;
+  const owners = new Set([...entry.owners].filter((held) => held !== owner));
+  if (owners.size === 0) fallback.delete(keyOf(target));
+  else fallback.set(keyOf(target), { target, owners });
+};
 /** Every Held whose cleanup has not settled. */
 const active = new Set<Held>();
 
@@ -68,20 +85,24 @@ const pidIn = (file: string): number | null => {
     return null;
   }
 };
-/** Kills what a target names, synchronously, through `signal`; an absent pid file names nothing. */
-const kill = (signal: Kill, target: Target): void => {
+/**
+ * Kills what a target names, synchronously, through `signal`. A pid file or group file absent, or holding no valid pid,
+ * is unpublished: its process may be spawned and not yet have written its pid, so the caller keeps it for the exit.
+ */
+const kill = (signal: Kill, target: Target): "signaled" | "unpublished" => {
   switch (target.kind) {
     case "pid":
-      return killQuietly(signal, Number(target.value));
+      killQuietly(signal, Number(target.value));
+      return "signaled";
     case "group":
-      return killQuietly(signal, -Number(target.value));
-    case "pidFile": {
-      const pid = pidIn(target.value);
-      return pid === null ? undefined : killQuietly(signal, pid);
-    }
+      killQuietly(signal, -Number(target.value));
+      return "signaled";
+    case "pidFile":
     case "groupFile": {
       const pid = pidIn(target.value);
-      return pid === null ? undefined : killQuietly(signal, -pid);
+      if (pid === null) return "unpublished";
+      killQuietly(signal, target.kind === "pidFile" ? pid : -pid);
+      return "signaled";
     }
   }
 };
@@ -94,7 +115,7 @@ const installExitHandler = (): void => {
   if (exitHandlerInstalled) return;
   exitHandlerInstalled = true;
   process.once("exit", () => {
-    for (const target of fallback.values()) kill(processKill, target);
+    for (const { target } of fallback.values()) kill(processKill, target);
   });
 };
 
@@ -110,7 +131,7 @@ export const heldProcesses = (t: TestContext, signal?: Kill): Held => {
   const finalizers: (() => Promise<void>)[] = [];
   const register = (target: Target): void => {
     targets.push(target);
-    if (signal === undefined) fallback.set(keyOf(target), target);
+    if (signal === undefined) adopt(target, held);
   };
   let running: Promise<void> | null = null;
   const run = async (): Promise<void> => {
@@ -125,8 +146,11 @@ export const heldProcesses = (t: TestContext, signal?: Kill): Held => {
     for (const release of [...finalizers].reverse()) await attempt(release);
     for (const fiber of fibers) await attempt(() => Effect.runPromise(Fiber.interrupt(fiber)));
     for (const target of targets) {
-      await attempt(() => kill(own, target));
-      fallback.delete(keyOf(target));
+      let outcome: "signaled" | "unpublished" = "signaled";
+      await attempt(() => {
+        outcome = kill(own, target);
+      });
+      if (signal === undefined && outcome === "signaled") retire(target, held);
     }
     if (errors.length > 0) throw errors[0];
   };
