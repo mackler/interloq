@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Effect, Result } from "effect";
 import { HttpServer } from "effect/http";
@@ -16,6 +17,7 @@ import { makeWebServer } from "../src/webServer.ts";
 import { initialState as initialChain, OFF_SETTINGS } from "../src/chain.ts";
 import { PREPARATION_OFF } from "../src/preparationSwitch.ts";
 import { tempDir } from "./helpers.ts";
+import { heldProcesses } from "./heldProcesses.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -64,8 +66,9 @@ const managerOf = (current: CurrentRuns): RunManager => ({
 // machine (the parallel stages of `npm test`) can delay Node's own start by seconds, so this limit is far above that.
 const CHILD_LIMIT_MS = 60_000;
 /**
- * The bound of a refused connection's check (issue #258): 15 times the script's own 2 s timer, which ends a check that
- * waits, so the load cannot reach it, and below CHILD_LIMIT_MS, so a check the timer did not end fails it.
+ * The bound of the check of a connection only the script's own timer can end (issue #258, S55): a listener that accepts
+ * and never answers. 15 times the script's 2 s timer, so the load cannot reach it, and below CHILD_LIMIT_MS, so a check
+ * the timer did not end, killed at CHILD_LIMIT_MS, fails it.
  */
 const SCRIPT_TIMER_DETECTION_MS = 30_000;
 
@@ -110,10 +113,37 @@ test("bin/ilcli's RUN_CHECK_SCRIPT reads the real server's hello: an implementat
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
-  const started = Date.now();
+  // A refused connection ends the script through its error handler: it prints nothing and exits 0.
   assert.deepEqual(await check(script, free), { stdout: "", code: 0, signal: null });
-  // A refused connection does not leave the check waiting: the script's own 2 s timer guarantees it, and an exit 0 with
-  // no signal shows it. The bound fails only for a wait the script cannot cause, since Node's start under load is no
-  // part of what this test measures.
-  assert.ok(Date.now() - started < SCRIPT_TIMER_DETECTION_MS, "the check of a refused connection was not ended by its own timer");
+});
+
+/**
+ * A listener on the loopback address that accepts each TCP connection, keeps the socket and never answers, so a
+ * WebSocket to it stays connecting with neither a hello nor an error. It is released through `heldProcesses`, so it
+ * closes on success, failure and timeout alike.
+ */
+const silentListener = async (t: TestContext): Promise<number> => {
+  const sockets: net.Socket[] = [];
+  const server = net.createServer((socket) => void sockets.push(socket));
+  heldProcesses(t).finalizer(
+    () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  return typeof address === "object" && address !== null ? address.port : 0;
+};
+
+test("bin/ilcli's RUN_CHECK_SCRIPT ends a connection that never answers by its own timer", async (t) => {
+  const script = constantOf("RUN_CHECK_SCRIPT");
+  assert.ok(script !== null, "bin/ilcli holds RUN_CHECK_SCRIPT");
+  const port = await silentListener(t);
+  const started = Date.now();
+  // Only the script's 2 s timer ends this check: it prints nothing and exits 0. The bound fails only for a wait the
+  // script cannot cause, since Node's start under load is no part of what this test measures.
+  assert.deepEqual(await check(script, port), { stdout: "", code: 0, signal: null });
+  assert.ok(Date.now() - started < SCRIPT_TIMER_DETECTION_MS, "the check of a connection that never answers was not ended by its own timer");
 });

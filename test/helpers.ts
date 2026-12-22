@@ -3,6 +3,7 @@ import type { HaltBounds } from "../src/runManager.ts";
 import type { WorkExecution } from "../src/prompts.ts";
 import assert from "node:assert/strict";
 import { waitUntil } from "./eventWait.ts";
+import { cleanupAll } from "./heldProcesses.ts";
 import { marked } from "marked";
 import { type PresentedQuestion, type ShownExplanation, shownExplanations } from "../src/question.ts";
 import { programWritten } from "../src/questionContext.ts";
@@ -91,8 +92,14 @@ export const tempDir = (prefix: string): string => {
   tempDirs.push(dir);
   return dir;
 };
-after(() => {
-  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+// Held fixtures are released first (issue #258, S52), so a pid file is read and a held operation settled before its
+// directory goes; the directories are removed even where a cleanup rejects.
+after(async () => {
+  try {
+    await cleanupAll();
+  } finally {
+    for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /** The scripted execution's commit of its change to a.txt (issue #176): a.txt alone, so a test's other files stay as it left them. */

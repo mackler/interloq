@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Cause, Clock, Deferred, Effect, Exit, FileSystem, Fiber, Layer, Option, PlatformError, Result, Schema } from "effect";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -21,6 +21,7 @@ import { compareRecords, isOwnTemporary } from "../src/snapshot.ts";
 import { pathOf, type RunRoot, runRootOf } from "../src/artifacts.ts";
 import { steppingClock, tempRepo, TEST_ROOT } from "./helpers.ts";
 import { within } from "./suitePartsHarness.ts";
+import { heldProcesses } from "./heldProcesses.ts";
 
 // Plan step 2.3 (decision Q7; P1-R1-5, P1-R2-1, P1-R2-2, P4-R1-1): the baseline tree at init, the change
 // record before each work-review turn, and the two hashes of the work subject.
@@ -1518,18 +1519,71 @@ test("issue #278: an interrupted write whose rename has landed is journaled befo
 });
 
 // Work review 1 of issue #278 (W1-R3-2-1): usage.jsonl is no guarded record, so its append never waits behind a held write.
-test("issue #278: an append to usage.jsonl completes while a journaled write of a guarded record is held", async () => {
+/** What the usage-append fixture observed of its held write and its two operations (issue #258, S56). */
+type AppendSeen = { released: boolean; writing: Exit.Exit<unknown, unknown> | null; appending: Exit.Exit<unknown, unknown> | null };
+const GUARDED_WRITE = (store: StoreShape): Effect.Effect<unknown, unknown> => store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] });
+/**
+ * Holds a journaled write of a guarded record (by default a raw reply's), appends to usage.jsonl while it is held, and
+ * awaits the append through `wait`.
+ */
+const appendWhileHeld = async (
+  t: TestContext,
+  wait: (append: Promise<unknown>) => Promise<unknown>,
+  seen: AppendSeen,
+  guarded: (store: StoreShape) => Effect.Effect<unknown, unknown> = GUARDED_WRITE,
+): Promise<void> => {
   const repo = tempRepo();
   const hold = holdOf();
   const store = await heldStoreOf(repo, heldPlatform("writeFile", isOwnTemporary, "after", hold));
   await run(store.init("task"));
   hold.armed = true;
-  const writing = Effect.runFork(store.saveRawReply({ work: 1 }, 1, { reviewPart: "stage-1" }, { issues: [] }));
-  await hold.entered;
+  const writing = Effect.runFork(guarded(store));
+  let appending: Fiber.Fiber<unknown, unknown> | null = null;
+  // The release and settlement, once: a wait that fails or a test ended by its timeout still releases the held write and
+  // lets both operations end, the Exits recorded rather than thrown so no failure of theirs replaces the wait's error.
+  let settling: Promise<void> | null = null;
+  const settle = (): Promise<void> => {
+    settling ??= (async () => {
+      hold.release();
+      seen.released = true;
+      seen.writing = await run(Fiber.await(writing));
+      if (appending !== null) seen.appending = await run(Fiber.await(appending));
+    })();
+    return settling;
+  };
+  heldProcesses(t).finalizer(settle);
+  try {
+    await within("the guarded write's hold", hold.entered);
+    appending = Effect.runFork(store.recordUsage({ agent: "claudeReviewer", session: "s", turns: 1, totalCostUsd: 0.01 }));
+    await wait(run(Fiber.join(appending)));
+  } finally {
+    await settle();
+  }
+  // After a successful wait both operations must have succeeded: a failed guarded write still fails the test.
+  for (const [what, exit] of [["the guarded write", seen.writing], ["the append", seen.appending]] as const) {
+    if (exit !== null && Exit.isFailure(exit)) throw new Error(`${what} failed: ${Cause.pretty(exit.cause)}`);
+  }
+};
+const freshSeen = (): AppendSeen => ({ released: false, writing: null, appending: null });
+
+test("issue #278: an append to usage.jsonl completes while a journaled write of a guarded record is held", async (t) => {
   // Issue #258 (W3-R1-2-2): the append completes before the held write is released, bounded by EVENT_WAIT_MS.
-  await within("the append to usage.jsonl while a guarded write is held", run(store.recordUsage({ agent: "claudeReviewer", session: "s", turns: 1, totalCostUsd: 0.01 })));
-  hold.release();
-  await run(Fiber.join(writing));
+  await appendWhileHeld(t, (append) => within("the append to usage.jsonl while a guarded write is held", append), freshSeen());
+});
+
+test("issue #258: a failed wait in the usage-append fixture still releases the held write and settles both operations", async (t) => {
+  const seen = freshSeen();
+  await assert.rejects(appendWhileHeld(t, () => Promise.reject(new Error("forced")), seen), /forced/u);
+  assert.equal(seen.released, true, "the held write was released");
+  assert.ok(seen.writing !== null && seen.appending !== null, "both operations ended");
+});
+
+test("issue #258: a guarded write that fails after its release still fails the usage-append fixture", async (t) => {
+  const seen = freshSeen();
+  const failing = (store: StoreShape): Effect.Effect<unknown, unknown> => GUARDED_WRITE(store).pipe(Effect.andThen(Effect.fail(new Error("guarded write failed"))));
+  await assert.rejects(appendWhileHeld(t, (append) => within("the append to usage.jsonl while a guarded write is held", append), seen, failing), /guarded write failed/u);
+  assert.equal(seen.released, true, "the held write was released");
+  assert.ok(seen.writing !== null && seen.appending !== null, "both operations ended");
 });
 
 // Issue #265: Interloq's own lines in conversation.md, written by two fibers at once, never trip the records guard.

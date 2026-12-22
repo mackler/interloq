@@ -19,12 +19,20 @@ import { makeStore } from "../src/store.ts";
 import { FakeSdk } from "./fakeSdk.ts";
 import { ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
 import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
+import { cleanupAll, heldProcesses } from "./heldProcesses.ts";
 
 // Issue #158: the Codex CLI started by Interloq, tested against real child processes, because the defect is an
 // asynchronous 'error' event on the CLI's stdin, which a fake SDK's rejected promise does not reproduce.
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "codex-exec-"));
-after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+// Held fixtures are released before their directory goes (issue #258, S54), so every pid file is still there to read.
+after(async () => {
+  try {
+    await cleanupAll();
+  } finally {
+    fs.rmSync(DIR, { recursive: true, force: true });
+  }
+});
 
 let scripts = 0;
 /** An executable script in the temporary directory. */
@@ -176,53 +184,41 @@ const gone = async (pidFile: string): Promise<void> => {
   const pid = pidIn(pidFile);
   assert.ok(await until(() => !alive(pid), EVENT_WAIT_MS), "the child must be killed");
 };
-/** Kills the held CLI whose pid the file names, if it wrote one, so that no fixture outlives its test. */
-const killHeld = (pidFile: string): void => {
-  if (!fs.existsSync(pidFile)) return;
-  try {
-    process.kill(pidIn(pidFile), "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-};
 
 test("the held CLI outlives the wait for its disappearance and the hang guard", () => {
   assert.ok(HELD_LIFETIME_MS > EVENT_WAIT_MS && HELD_LIFETIME_MS > TEST_TIMEOUT_MS);
 });
 
-test("cancellation with a pending write: the abort signal kills the child and nothing is uncaught", async () => {
+test("cancellation with a pending write: the abort signal kills the child and nothing is uncaught", async (t) => {
   const pidFile = path.join(DIR, "abort.pid");
   const controller = new AbortController();
+  // The held CLI is registered before the stream is read, so a kill that never happens strands nothing (issue #258, S54).
+  const held = heldProcesses(t);
+  held.pidFile(pidFile);
+  held.finalizer(async () => controller.abort());
   const thread = codexThread(Result.succeed(sleeping(pidFile)), OPTIONS, process.env);
-  try {
-    const uncaught = await uncaughtDuring(async () => {
-      const { events } = await thread.runStreamed(BIG, { signal: controller.signal });
-      assert.equal((await events.next()).done, false);
-      const pending = events.next();
-      controller.abort();
-      await assert.rejects(pending);
-      await gone(pidFile);
-    });
-    assert.deepEqual(uncaught, []);
-  } finally {
-    killHeld(pidFile);
-  }
+  const uncaught = await uncaughtDuring(async () => {
+    const { events } = await thread.runStreamed(BIG, { signal: controller.signal });
+    assert.equal((await events.next()).done, false);
+    const pending = events.next();
+    controller.abort();
+    await assert.rejects(pending);
+    await gone(pidFile);
+  });
+  assert.deepEqual(uncaught, []);
 });
 
-test("cancellation with a pending write: the stream's return kills the child and nothing is uncaught", async () => {
+test("cancellation with a pending write: the stream's return kills the child and nothing is uncaught", async (t) => {
   const pidFile = path.join(DIR, "return.pid");
+  heldProcesses(t).pidFile(pidFile);
   const thread = codexThread(Result.succeed(sleeping(pidFile)), OPTIONS, process.env);
-  try {
-    const uncaught = await uncaughtDuring(async () => {
-      const { events } = await thread.runStreamed(BIG);
-      assert.equal((await events.next()).done, false);
-      await events.return(undefined);
-      await gone(pidFile);
-    });
-    assert.deepEqual(uncaught, []);
-  } finally {
-    killHeld(pidFile);
-  }
+  const uncaught = await uncaughtDuring(async () => {
+    const { events } = await thread.runStreamed(BIG);
+    assert.equal((await events.next()).done, false);
+    await events.return(undefined);
+    await gone(pidFile);
+  });
+  assert.deepEqual(uncaught, []);
 });
 
 test("findCodexExecutable: on this machine the platform package's binary under node_modules/@openai/", () => {

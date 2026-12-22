@@ -13,10 +13,10 @@ const root = new URL("../", import.meta.url);
 const WAITS = new Set(["waitUntil", "within", "until", "releaseAll", "pollUntil", "bounded"]);
 const OUTSIDE = new Set(["test/eventWaitBounds.test.ts", "test/suiteExec.test.ts", "test/codexExec.test.ts", "test/ilcliCodex.test.ts"]);
 
-/** The short bounds that stay, each because its test exercises the helper's own deadline or bounds no wait for the program's progress. */
 /** The real-process tests' bounds that may stay (issue #258, S47): each finding with the reason it is not a wait the load can eat. */
 export const REAL_PROCESS_BOUNDS: ReadonlyMap<string, string> = new Map([]);
 
+/** The short bounds that stay, each because its test exercises the helper's own deadline or bounds no wait for the program's progress. */
 export const ALLOWED_SHORT_BOUNDS: ReadonlyMap<string, string> = new Map([
   ["test/suiteParts.scenario.test.ts: releaseAll(50)", "test (0b) exercises releaseAll's own deadline and the runs it names"],
   ["test/suiteParts.scenario.test.ts: within(50)", "test (0) exercises within's own deadline and its message"],
