@@ -9,13 +9,15 @@ import { after, test } from "node:test";
 import { Effect, Exit, Fiber, Result } from "effect";
 import { type CommandLine, commandLineOf } from "../src/schema.ts";
 import { SUITE_CLOSE_GRACE_MS, suiteRunner } from "../src/suiteExec.ts";
-import { EVENT_WAIT_MS } from "./testTimeout.ts";
+import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "suite-exec-"));
 after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const line = (text: string): CommandLine => Result.getOrThrow(commandLineOf(text));
 const COUNTS = path.join(DIR, "suite-1-counts.json");
-const run = (command: string, ceilingMs = 10_000, env: Record<string, string | undefined> = process.env, countsFile = COUNTS) => Effect.runPromise(suiteRunner(env).run(line(command), DIR, ceilingMs, () => undefined, countsFile));
+/** The ceiling of every command expected to end at once: a test of one asserts its result, never the ceiling. */
+const QUICK_CEILING_MS = EVENT_WAIT_MS;
+const run = (command: string, ceilingMs = QUICK_CEILING_MS, env: Record<string, string | undefined> = process.env, countsFile = COUNTS) => Effect.runPromise(suiteRunner(env).run(line(command), DIR, ceilingMs, () => undefined, countsFile));
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -24,10 +26,31 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
-const waitGone = async (pid: number): Promise<boolean> => {
-  for (let i = 0; i < 50 && alive(pid); i++) await sleep(50);
-  return !alive(pid);
+/** Waits on the computer's clock until `ready` holds, polling every 20 ms up to `deadlineMs`; false if the deadline passed first. */
+const until = async (ready: () => boolean, deadlineMs: number): Promise<boolean> => {
+  const end = Date.now() + deadlineMs;
+  while (!ready() && Date.now() < end) await sleep(20);
+  return ready();
 };
+/** The bound of every wait for an event of a real process (issue #258): the shared EVENT_WAIT_MS. */
+const READY_DEADLINE_MS = EVENT_WAIT_MS;
+const waitGone = (pid: number): Promise<boolean> => until(() => !alive(pid), READY_DEADLINE_MS);
+/**
+ * The lifetime of every process a test must end itself, by an interruption, the runner's ceiling or a kill (issue #258):
+ * longer than the wait for its disappearance (READY_DEADLINE_MS) and the hang guard (TEST_TIMEOUT_MS), so that it never
+ * exits by itself while a broken kill is awaited.
+ */
+const HELD_LIFETIME_MS = 600_000;
+const HELD_SECONDS = HELD_LIFETIME_MS / 1000;
+/** Issue #219's suite run 4: starting node and its child took this long under load. */
+const NODE_START_UNDER_LOAD_MS = 4_544;
+/** The ceiling of the timed-out tests: at least twice NODE_START_UNDER_LOAD_MS, so the pid is written before it under load. */
+const CEILING_UNDER_TEST_MS = 10_000;
+/**
+ * The ceiling of every run a test ends by interrupting it: beyond the hang guard, so that the runner's own ceiling, which
+ * also kills the group and stops reading, can never end such a run before the test interrupts it.
+ */
+const INTERRUPTION_CEILING_MS = 2 * TEST_TIMEOUT_MS;
 
 /** Runs `body`, then asserts that nothing became an uncaught exception during it or in the 100 ms after it. */
 const noneUncaught = async (body: () => Promise<void>): Promise<void> => {
@@ -68,25 +91,21 @@ test("a command that exits 3 fails with its exit code, and both streams are kept
 
 test("a command past the ceiling is killed with its process group and fails as timed out", async () => {
   const pidFile = path.join(DIR, "timed.pid");
-  // The ceiling is 2 s so that the shell has written its pid file on a loaded machine; the suite run of 18 Oct 2026 missed it at 300 ms.
-  const ceilingMs = 2000;
-  const result = await run(`sleep 30 & echo $! > ${pidFile}; wait`, ceilingMs);
-  assert.equal(result._tag, "Failed");
-  assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "timedOut", ms: ceilingMs });
-  const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-  assert.ok(await waitGone(pid), "the background sleep of the suite was left running");
+  // The suite run of 18 Oct 2026 missed the pid file at a ceiling of 300 ms; CEILING_UNDER_TEST_MS leaves the load room.
+  let pid: number | null = null;
+  try {
+    const result = await run(`sleep ${HELD_SECONDS} & echo $! > ${pidFile}; wait`, CEILING_UNDER_TEST_MS);
+    assert.equal(result._tag, "Failed");
+    assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "timedOut", ms: CEILING_UNDER_TEST_MS });
+    pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+    assert.ok(await waitGone(pid), "the background sleep of the suite was left running");
+  } finally {
+    killQuietly(pid);
+  }
 });
 
-/** Waits until `ready` holds, polling every 20 ms up to `deadlineMs`; false if the deadline passed first. */
-const until = async (ready: () => boolean, deadlineMs: number): Promise<boolean> => {
-  const end = Date.now() + deadlineMs;
-  while (!ready() && Date.now() < end) await sleep(20);
-  return ready();
-};
-// The ceiling outlives each interrupted-run test, so the runner's own timeout, which also kills the group and stops
-// reading, can never be what ends the run.
+/** The ceiling of the two grace tests, which the result of a run that waited for it would reach (requirements.md). */
 const BEYOND_THE_TEST_MS = 60_000;
-const READY_DEADLINE_MS = EVENT_WAIT_MS;
 
 /** Interrupts the run's fiber and asserts that it ended by the interruption, not with a result settled before it. */
 const interruptAndAssert = async <A, E>(fiber: Fiber.Fiber<A, E>): Promise<void> => {
@@ -99,28 +118,31 @@ test("an interrupted run kills its process group, and nothing is uncaught", asyn
   // The shell prints the background sleep's pid on stdout; the test interrupts only once onOutput has delivered it, so
   // a loaded machine cannot interrupt before the pid exists (suite run 1 of issue #49 read a pid file never written).
   let printed = "";
-  const fiber = Effect.runFork(suiteRunner(process.env).run(line("sleep 30 & echo $!; wait"), DIR, BEYOND_THE_TEST_MS, (t) => void (printed += t), COUNTS));
+  let held: number | null = null;
+  const fiber = Effect.runFork(suiteRunner(process.env).run(line(`sleep ${HELD_SECONDS} & echo $!; wait`), DIR, INTERRUPTION_CEILING_MS, (t) => void (printed += t), COUNTS));
   try {
     await noneUncaught(async () => {
       const pidOf = (): RegExpExecArray | null => /^(\d+)\n/u.exec(printed);
       assert.ok(await until(() => pidOf() !== null, READY_DEADLINE_MS), `the shell printed no pid within ${READY_DEADLINE_MS} ms: ${JSON.stringify(printed)}`);
       const pid = Number(pidOf()?.[1]);
+      held = pid;
       await interruptAndAssert(fiber);
       assert.ok(await waitGone(pid), "the suite's process was left running");
     });
   } finally {
     await Effect.runPromise(Fiber.interrupt(fiber));
+    killQuietly(held);
   }
 });
 
 test("the command runs in the given directory with the given environment", async () => {
-  const result = await run("pwd; echo $SUITE_PROBE", 10_000, { ...process.env, SUITE_PROBE: "probe-value" });
+  const result = await run("pwd; echo $SUITE_PROBE", QUICK_CEILING_MS, { ...process.env, SUITE_PROBE: "probe-value" });
   assert.equal(result._tag, "Passed");
   assert.equal(result.output, `${fs.realpathSync(DIR)}\nprobe-value\n`);
 });
 
 test("a directory that does not exist fails as not started", async () => {
-  const result = await Effect.runPromise(suiteRunner(process.env).run(line("true"), path.join(DIR, "missing"), 1000, () => undefined, COUNTS));
+  const result = await Effect.runPromise(suiteRunner(process.env).run(line("true"), path.join(DIR, "missing"), QUICK_CEILING_MS, () => undefined, COUNTS));
   assert.equal(result._tag, "Failed");
   assert.equal(result._tag === "Failed" ? result.reason.kind : null, "notStarted");
 });
@@ -129,13 +151,20 @@ test("a directory that does not exist fails as not started", async () => {
 // must not wait for it. The command prints the descendant's pid, which the test kills itself so that it leaks nowhere.
 /** How long the detached descendant lives; the command that starts it is built from it, so the two cannot disagree. */
 const DESCENDANT_LIFETIME_MS = 30_000;
-const DETACHED = `node -e "const c=require('child_process').spawn('sleep',['${DESCENDANT_LIFETIME_MS / 1000}'],{detached:true,stdio:'inherit'});console.log('pid='+c.pid);c.unref()"`;
+/** A command that starts a detached descendant living `ms` and prints its pid. */
+const detached = (ms: number): string => `node -e "const c=require('child_process').spawn('sleep',['${ms / 1000}'],{detached:true,stdio:'inherit'});console.log('pid='+c.pid);c.unref()"`;
+const DETACHED = detached(DESCENDANT_LIFETIME_MS);
 /**
  * The bound of every detached-descendant test's result (issue #258): below the descendant's lifetime and the 60 s ceiling,
  * so a result that waited for the descendant (a missing grace, a missing ceiling) fails; 7.5 times SUITE_CLOSE_GRACE_MS,
  * so the load cannot. Issue #219's suite run 4 took 4,544 ms under load, starting node to spawn the descendant included.
  */
 const GRACE_DETECTION_BOUND_MS = DESCENDANT_LIFETIME_MS / 2;
+/**
+ * The bound of the ceiling-with-descendant test's result: below HELD_LIFETIME_MS, so a run the ceiling did not end fails;
+ * at least 5 times SUITE_CLOSE_GRACE_MS past CEILING_UNDER_TEST_MS, so the ceiling, its grace and the load stay under it.
+ */
+const CEILING_DETECTION_BOUND_MS = 45_000;
 const withDetached = async (command: string, ceilingMs: number, check: (result: Awaited<ReturnType<typeof run>>, elapsed: number) => void): Promise<void> => {
   let pid: number | null = null;
   try {
@@ -157,27 +186,30 @@ test("the detection bound lies below the descendant's lifetime and the ceiling, 
   assert.ok(GRACE_DETECTION_BOUND_MS < DESCENDANT_LIFETIME_MS, "a result that waited for the descendant would pass");
   assert.ok(GRACE_DETECTION_BOUND_MS < BEYOND_THE_TEST_MS, "a result that waited for the ceiling would pass");
   assert.ok(GRACE_DETECTION_BOUND_MS >= 5 * SUITE_CLOSE_GRACE_MS, "the load could exceed the bound");
+  assert.ok(CEILING_UNDER_TEST_MS >= 2 * NODE_START_UNDER_LOAD_MS, "the ceiling could end the run before the pid is written under load");
+  assert.ok(CEILING_DETECTION_BOUND_MS - CEILING_UNDER_TEST_MS >= 5 * SUITE_CLOSE_GRACE_MS, "the ceiling's grace and the load could exceed the bound");
+  assert.ok(CEILING_DETECTION_BOUND_MS < HELD_LIFETIME_MS, "a run the ceiling did not end would pass");
+  assert.ok(HELD_LIFETIME_MS > READY_DEADLINE_MS && HELD_LIFETIME_MS > TEST_TIMEOUT_MS, "a held process could exit by itself while a broken kill is awaited");
+  assert.ok(INTERRUPTION_CEILING_MS > TEST_TIMEOUT_MS, "the runner's ceiling could end an interrupted run before the test interrupts it");
 });
 
 test("the ceiling bounds a run whose detached descendant holds the output open", async () => {
-  // A ceiling of 2 s, so that node has printed the pid on a loaded machine; the shell and the descendant both live
-  // DESCENDANT_LIFETIME_MS, so a result under GRACE_DETECTION_BOUND_MS is the ceiling's.
-  const ceilingMs = 2000;
-  await withDetached(`${DETACHED}; sleep ${DESCENDANT_LIFETIME_MS / 1000}`, ceilingMs, (result, elapsed) => {
-    assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "timedOut", ms: ceilingMs });
-    assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
+  // The shell and the descendant both live HELD_LIFETIME_MS, so a result under CEILING_DETECTION_BOUND_MS is the ceiling's.
+  await withDetached(`${detached(HELD_LIFETIME_MS)}; sleep ${HELD_SECONDS}`, CEILING_UNDER_TEST_MS, (result, elapsed) => {
+    assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "timedOut", ms: CEILING_UNDER_TEST_MS });
+    assert.ok(elapsed < CEILING_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
 });
 
 test("a shell that exits while a detached descendant holds the output passes within the grace", async () => {
-  await withDetached(DETACHED, 60_000, (result, elapsed) => {
+  await withDetached(DETACHED, BEYOND_THE_TEST_MS, (result, elapsed) => {
     assert.equal(result._tag, "Passed");
     assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
 });
 
 test("a shell that exits 3 while a detached descendant holds the output fails with 3 within the grace", async () => {
-  await withDetached(`${DETACHED}; exit 3`, 60_000, (result, elapsed) => {
+  await withDetached(`${DETACHED}; exit 3`, BEYOND_THE_TEST_MS, (result, elapsed) => {
     assert.deepEqual(result._tag === "Failed" ? result.reason : null, { kind: "exit", code: 3 });
     assert.ok(elapsed < GRACE_DETECTION_BOUND_MS, `the result took ${elapsed} ms`);
   });
@@ -190,9 +222,9 @@ test("an interrupted run stops reading an output a detached descendant holds, an
   const pidFile = path.join(DIR, "writer.pid");
   const writer = path.join(DIR, "writer.js");
   fs.writeFileSync(writer, `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => process.stdout.write("x"), 50);`);
-  const command = `node -e "require('child_process').spawn(process.execPath,[${JSON.stringify(writer).replaceAll('"', "'")}],{detached:true,stdio:'inherit'}).unref()"; sleep 20`;
+  const command = `node -e "require('child_process').spawn(process.execPath,[${JSON.stringify(writer).replaceAll('"', "'")}],{detached:true,stdio:'inherit'}).unref()"; sleep ${HELD_SECONDS}`;
   let pid: number | null = null;
-  const fiber = Effect.runFork(suiteRunner(process.env).run(line(command), DIR, BEYOND_THE_TEST_MS, () => undefined, COUNTS));
+  const fiber = Effect.runFork(suiteRunner(process.env).run(line(command), DIR, INTERRUPTION_CEILING_MS, () => undefined, COUNTS));
   try {
     await noneUncaught(async () => {
       assert.ok(await until(() => fs.existsSync(pidFile), READY_DEADLINE_MS), `the detached writer wrote no pid file within ${READY_DEADLINE_MS} ms`);
@@ -212,31 +244,57 @@ test("an interrupted run stops reading an output a detached descendant holds, an
 test("a command spawn refuses synchronously fails as not started, and nothing is uncaught", async () => {
   await noneUncaught(async () => {
     // The cast bypasses commandLineOf on purpose, to reach the edge with a value the constructor refuses.
-    const result = await Effect.runPromise(suiteRunner(process.env).run("echo ok\u0000" as CommandLine, DIR, 1000, () => undefined, COUNTS));
+    const result = await Effect.runPromise(suiteRunner(process.env).run("echo ok\u0000" as CommandLine, DIR, QUICK_CEILING_MS, () => undefined, COUNTS));
     assert.equal(result._tag, "Failed");
     assert.equal(result._tag === "Failed" ? result.reason.kind : null, "notStarted");
   });
 });
 
 test("issue #49: onOutput receives every chunk of both streams in order, together the result's output, and nothing after an interruption", async () => {
+  // Each later write waits for a gate the test creates only once onOutput delivered the write before it, so the order and
+  // the chunk count hold however long the test process is delayed.
+  const gate = (name: string): string => path.join(DIR, `${name}.gate`);
+  const waitFor = (file: string): string => `while [ ! -e ${file} ]; do sleep 0.05; done`;
   const chunks: string[] = [];
-  const result = await Effect.runPromise(suiteRunner(process.env).run(line("echo one; sleep 0.1; echo two >&2; sleep 0.1; echo three"), DIR, 10_000, (t) => void chunks.push(t), COUNTS));
+  const pending = Effect.runPromise(
+    suiteRunner(process.env).run(line(`echo one; ${waitFor(gate("g1"))}; echo two >&2; ${waitFor(gate("g2"))}; echo three`), DIR, QUICK_CEILING_MS, (t) => void chunks.push(t), COUNTS),
+  );
+  assert.ok(await until(() => chunks.join("") === "one\n", READY_DEADLINE_MS), `chunks: ${JSON.stringify(chunks)}`);
+  fs.writeFileSync(gate("g1"), "");
+  assert.ok(await until(() => chunks.join("") === "one\ntwo\n", READY_DEADLINE_MS), `chunks: ${JSON.stringify(chunks)}`);
+  fs.writeFileSync(gate("g2"), "");
+  const result = await pending;
   assert.ok(chunks.length >= 3, `chunks: ${JSON.stringify(chunks)}`);
   assert.equal(chunks.join(""), result.output);
   assert.equal(result.output, "one\ntwo\nthree\n");
+  // The second half: the shell prints `after` only once `release` exists, which the test creates after the interruption,
+  // and then stays alive until it is killed, since `hold` is never created.
   const late: string[] = [];
-  const fiber = Effect.runFork(suiteRunner(process.env).run(line("echo first; sleep 0.5; echo after"), DIR, 10_000, (t) => void late.push(t), COUNTS));
-  for (let i = 0; i < 100 && late.length === 0; i++) await sleep(10);
-  await Effect.runPromise(Fiber.interrupt(fiber));
-  await sleep(800);
-  assert.deepEqual(late, ["first\n"]);
+  let pid: number | null = null;
+  const fiber = Effect.runFork(
+    suiteRunner(process.env).run(line(`echo first $$; ${waitFor(gate("release"))}; echo after; ${waitFor(gate("hold"))}`), DIR, INTERRUPTION_CEILING_MS, (t) => void late.push(t), COUNTS),
+  );
+  try {
+    assert.ok(await until(() => late.length > 0, READY_DEADLINE_MS), `no first chunk within ${READY_DEADLINE_MS} ms`);
+    const first = /^first (\d+)\n$/u.exec(late[0] ?? "");
+    assert.ok(first !== null, `the first chunk: ${JSON.stringify(late)}`);
+    pid = Number(first[1]);
+    await interruptAndAssert(fiber);
+    fs.writeFileSync(gate("release"), "");
+    const shell = pid;
+    assert.ok(await until(() => !alive(shell), READY_DEADLINE_MS), "the shell survived the interruption");
+    assert.deepEqual(late, [`first ${pid}\n`]);
+  } finally {
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    killQuietly(pid);
+  }
 });
 
 // Issue #39 (S7): the command is told, in INTERLOQ_TEST_COUNTS_FILE, the file to write its counts to, beside the
 // environment it inherits.
 test("the command receives the counts file's path in INTERLOQ_TEST_COUNTS_FILE", async () => {
   const counts = path.join(DIR, "named-counts.json");
-  const result = await run(`printf '%s' "$INTERLOQ_TEST_COUNTS_FILE" > counts-path.txt; printf '%s' "$KEPT" > kept.txt`, 10_000, { ...process.env, KEPT: "yes" }, counts);
+  const result = await run(`printf '%s' "$INTERLOQ_TEST_COUNTS_FILE" > counts-path.txt; printf '%s' "$KEPT" > kept.txt`, QUICK_CEILING_MS, { ...process.env, KEPT: "yes" }, counts);
   assert.equal(result._tag, "Passed");
   assert.equal(fs.readFileSync(path.join(DIR, "counts-path.txt"), "utf8"), counts);
   assert.equal(fs.readFileSync(path.join(DIR, "kept.txt"), "utf8"), "yes");

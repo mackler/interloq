@@ -18,6 +18,7 @@ import { RunConfig, Sdk, Store, Ui } from "../src/services.ts";
 import { makeStore } from "../src/store.ts";
 import { FakeSdk } from "./fakeSdk.ts";
 import { ScriptedUi, tempRepo, TEST_ROOT } from "./helpers.ts";
+import { EVENT_WAIT_MS, TEST_TIMEOUT_MS } from "./testTimeout.ts";
 
 // Issue #158: the Codex CLI started by Interloq, tested against real child processes, because the defect is an
 // asynchronous 'error' event on the CLI's stdin, which a fake SDK's rejected promise does not reproduce.
@@ -146,9 +147,15 @@ test("a missing executable rejects with ENOENT, and an unresolved one with its m
   await assert.rejects(async () => consume((await unresolved.runStreamed("p")).events), /no Codex CLI/);
 });
 
+/**
+ * The lifetime of the CLI a cancellation test must end itself (issue #258): longer than the wait for its disappearance
+ * (EVENT_WAIT_MS) and the hang guard (TEST_TIMEOUT_MS), so that it never exits by itself while a broken kill is awaited.
+ */
+const HELD_LIFETIME_MS = 600_000;
+
 /** A CLI that prints its pid's first event and sleeps without reading its input. */
 const sleeping = (pidFile: string): CodexExecutable =>
-  executable(`#!/bin/sh\necho $$ > ${pidFile}\necho '{"type":"thread.started","thread_id":"th-s"}'\nexec sleep 30\n`);
+  executable(`#!/bin/sh\necho $$ > ${pidFile}\necho '{"type":"thread.started","thread_id":"th-s"}'\nexec sleep ${HELD_LIFETIME_MS / 1000}\n`);
 
 const alive = (pid: number): boolean => {
   try {
@@ -158,37 +165,64 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
-const gone = async (pidFile: string): Promise<void> => {
-  const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
-  for (let i = 0; i < 200 && alive(pid); i++) await sleep(20);
-  assert.equal(alive(pid), false, "the child must be killed");
+/** Waits on the computer's clock until `ready` holds, polling every 20 ms up to `deadlineMs`; false if the deadline passed first. */
+const until = async (ready: () => boolean, deadlineMs: number): Promise<boolean> => {
+  const end = Date.now() + deadlineMs;
+  while (!ready() && Date.now() < end) await sleep(20);
+  return ready();
 };
+const pidIn = (pidFile: string): number => Number(fs.readFileSync(pidFile, "utf8").trim());
+const gone = async (pidFile: string): Promise<void> => {
+  const pid = pidIn(pidFile);
+  assert.ok(await until(() => !alive(pid), EVENT_WAIT_MS), "the child must be killed");
+};
+/** Kills the held CLI whose pid the file names, if it wrote one, so that no fixture outlives its test. */
+const killHeld = (pidFile: string): void => {
+  if (!fs.existsSync(pidFile)) return;
+  try {
+    process.kill(pidIn(pidFile), "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+};
+
+test("the held CLI outlives the wait for its disappearance and the hang guard", () => {
+  assert.ok(HELD_LIFETIME_MS > EVENT_WAIT_MS && HELD_LIFETIME_MS > TEST_TIMEOUT_MS);
+});
 
 test("cancellation with a pending write: the abort signal kills the child and nothing is uncaught", async () => {
   const pidFile = path.join(DIR, "abort.pid");
   const controller = new AbortController();
   const thread = codexThread(Result.succeed(sleeping(pidFile)), OPTIONS, process.env);
-  const uncaught = await uncaughtDuring(async () => {
-    const { events } = await thread.runStreamed(BIG, { signal: controller.signal });
-    assert.equal((await events.next()).done, false);
-    const pending = events.next();
-    controller.abort();
-    await assert.rejects(pending);
-    await gone(pidFile);
-  });
-  assert.deepEqual(uncaught, []);
+  try {
+    const uncaught = await uncaughtDuring(async () => {
+      const { events } = await thread.runStreamed(BIG, { signal: controller.signal });
+      assert.equal((await events.next()).done, false);
+      const pending = events.next();
+      controller.abort();
+      await assert.rejects(pending);
+      await gone(pidFile);
+    });
+    assert.deepEqual(uncaught, []);
+  } finally {
+    killHeld(pidFile);
+  }
 });
 
 test("cancellation with a pending write: the stream's return kills the child and nothing is uncaught", async () => {
   const pidFile = path.join(DIR, "return.pid");
   const thread = codexThread(Result.succeed(sleeping(pidFile)), OPTIONS, process.env);
-  const uncaught = await uncaughtDuring(async () => {
-    const { events } = await thread.runStreamed(BIG);
-    assert.equal((await events.next()).done, false);
-    await events.return(undefined);
-    await gone(pidFile);
-  });
-  assert.deepEqual(uncaught, []);
+  try {
+    const uncaught = await uncaughtDuring(async () => {
+      const { events } = await thread.runStreamed(BIG);
+      assert.equal((await events.next()).done, false);
+      await events.return(undefined);
+      await gone(pidFile);
+    });
+    assert.deepEqual(uncaught, []);
+  } finally {
+    killHeld(pidFile);
+  }
 });
 
 test("findCodexExecutable: on this machine the platform package's binary under node_modules/@openai/", () => {

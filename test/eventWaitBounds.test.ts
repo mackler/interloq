@@ -14,6 +14,9 @@ const WAITS = new Set(["waitUntil", "within", "until", "releaseAll", "pollUntil"
 const OUTSIDE = new Set(["test/eventWaitBounds.test.ts", "test/suiteExec.test.ts", "test/codexExec.test.ts", "test/ilcliCodex.test.ts"]);
 
 /** The short bounds that stay, each because its test exercises the helper's own deadline or bounds no wait for the program's progress. */
+/** The real-process tests' bounds that may stay (issue #258, S47): each finding with the reason it is not a wait the load can eat. */
+export const REAL_PROCESS_BOUNDS: ReadonlyMap<string, string> = new Map([]);
+
 export const ALLOWED_SHORT_BOUNDS: ReadonlyMap<string, string> = new Map([
   ["test/suiteParts.scenario.test.ts: releaseAll(50)", "test (0b) exercises releaseAll's own deadline and the runs it names"],
   ["test/suiteParts.scenario.test.ts: within(50)", "test (0) exercises within's own deadline and its message"],
@@ -269,4 +272,10 @@ test("every wait for the program's progress under test/ is bounded by EVENT_WAIT
   const files = fs.readdirSync(new URL("test/", root)).filter((f) => f.endsWith(".ts")).map((f) => `test/${f}`).filter((f) => !OUTSIDE.has(f));
   const findings = new Set(files.flatMap((file) => shortBoundsIn(fs.readFileSync(new URL(file, root), "utf8")).map((b) => `${file}: ${b}`)));
   assert.deepEqual([...findings].sort(), [...ALLOWED_SHORT_BOUNDS.keys()].sort(), "these waits carry a bound of their own; let EVENT_WAIT_MS of test/testTimeout.ts bound them");
+});
+
+const REAL_PROCESS_FILES = ["test/suiteExec.test.ts", "test/codexExec.test.ts", "test/ilcliCodex.test.ts"];
+test("the real-process tests hold no count-bounded poll or short race outside their allowance", () => {
+  const findings = new Set(REAL_PROCESS_FILES.flatMap((file) => shortBoundsIn(fs.readFileSync(new URL(file, root), "utf8")).map((b) => `${file}: ${b}`)));
+  assert.deepEqual([...findings].sort(), [...REAL_PROCESS_BOUNDS.keys()].sort(), "a real-process test's wait for an event is bounded by EVENT_WAIT_MS, or allowed in REAL_PROCESS_BOUNDS with its reason");
 });
