@@ -7,14 +7,15 @@ import { partCollisionValidation } from "../src/round.ts";
 import type { Review } from "../src/schema.ts";
 import * as S from "../src/schema.ts";
 import { mergePartReviews } from "../src/review.ts";
-import { issue, TEST_ROOT, workExecution } from "./helpers.ts";
+import { EARLIER_ROOT, issue, TEST_ROOT, workExecution } from "./helpers.ts";
+import { recordPath } from "../src/artifacts.ts";
 
 // Issue #252, S2: the prompts of a code review's parts, their id forms, and the validation that keeps a cycle's new ids
 // unique across its parts, from one source.
 
 const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
 // Issue #281: a step's part carries the test-first record of the phase that did it, here phase 1 for a code review 2.
-const RECORD: prompts.StepRecord = { phase: 1, testFirst: [{ step: "S1", tests: [{ test: "test/x.test.ts", observed: "an assertion: 1 !== 2" }], refactor: "nothing needed it" }] };
+const RECORD: prompts.StepRecord = { run: prompts.THIS_RUN, phase: 1, testFirst: [{ step: "S1", tests: [{ test: "test/x.test.ts", observed: "an assertion: 1 !== 2" }], refactor: "nothing needed it" }] };
 const stepOf = (id: string, text = `the text of ${id}`, record: prompts.StepRecord | null = RECORD): prompts.StageStep => ({ id, label: `label of ${id}`, text, record });
 // Issue #282: a code review's part is a stage of the plan with its steps recorded done.
 const stage = (number: number, ...steps: [prompts.StageStep, ...prompts.StageStep[]]): prompts.ReviewPart => ({ _tag: "Stage", number, title: `title of stage ${number}`, steps });
@@ -55,7 +56,7 @@ test("issue #281: a step's part carries its text, its record named by its phase,
 });
 
 test("issue #282: a stage's part names its number and title and each of its steps with its text and record, and asks each criterion of each step", () => {
-  const other: prompts.StepRecord = { phase: 2, testFirst: [{ step: "S2", tests: [{ test: "test/y.test.ts", observed: "SECOND-FAILURE" }], refactor: "r" }] };
+  const other: prompts.StepRecord = { run: prompts.THIS_RUN, phase: 2, testFirst: [{ step: "S2", tests: [{ test: "test/y.test.ts", observed: "SECOND-FAILURE" }], refactor: "r" }] };
   const part = stage(3, stepOf("S1", "TEXT-ONE"), stepOf("S2", "TEXT-TWO", other), stepOf("S3", "TEXT-THREE", null));
   for (const [round, thread] of [[1, "continued"], [3, "new"]] as const) {
     const text = prompt(part, round, thread);
@@ -181,4 +182,25 @@ test("mergePartReviews keeps work_effect none only where every part stated none"
   assert.deepEqual(merge(none, none), none);
   assert.deepEqual(merge(none, differs), differs);
   assert.deepEqual(merge(differs, none), differs);
+});
+
+// Issue #292: a step done by the earlier run whose plan this run took carries that run's record, named by its directory.
+const EARLIER: prompts.StepRecord = { run: { _tag: "EarlierRun", root: EARLIER_ROOT }, phase: 2, testFirst: [{ step: "S1", tests: [{ test: "test/e.test.ts", observed: "EARLIER-FAILURE" }], refactor: "none" }] };
+
+test("issue #292: an earlier run's record names that run's directory and phase in the embedded request", () => {
+  const text = prompt(step("S1", "t", EARLIER));
+  assert.ok(text.includes(`The tests execution phase 2 of the earlier run recorded in ${prompts.runDir(EARLIER_ROOT)} reported as first failing for step S1, and its refactor:\n- \`test/e.test.ts\` first failed: EARLIER-FAILURE`), text);
+  assert.ok(!text.includes("No execution phase reported"));
+});
+
+test("issue #292: an earlier run's record is named by that run's report path in the by-reference request", () => {
+  const text = prompts.workReviewPrompt(TEST_ROOT, 2, 1, false, "continued", step("S1", "t", EARLIER), null, "byReference");
+  assert.ok(text.includes(`the entry for step S1 in testFirst of ${recordPath(EARLIER_ROOT, { kind: "execution", phase: 2 })}`), text);
+});
+
+test("issue #292: this run's record keeps its wording", () => {
+  const text = prompt(step("S1"));
+  assert.ok(text.includes("The tests execution phase 1 reported as first failing for step S1, and its refactor:"));
+  assert.ok(text.includes(`the entry for step S1 in testFirst of ${recordPath(TEST_ROOT, { kind: "execution", phase: 1 })}`) === false);
+  assert.ok(prompts.workReviewPrompt(TEST_ROOT, 2, 1, false, "continued", step("S1"), null, "byReference").includes(`the entry for step S1 in testFirst of ${recordPath(TEST_ROOT, { kind: "execution", phase: 1 })}`));
 });

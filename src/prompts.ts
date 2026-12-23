@@ -53,7 +53,7 @@ export { REVIEWER_NAME };
  * The run's records directory as the prompts name it, relative to the project: plan-review/<root> (issue #120). Every
  * prompt that names a record takes the run's root, so that one run's agents read and write their own run's records.
  */
-const runDir = (root: RunRoot): string => `${RECORDS_DIR}/${root}`;
+export const runDir = (root: RunRoot): string => `${RECORDS_DIR}/${root}`;
 
 const SEVERITY = `Severity: blocking = the work cannot succeed with the file as written; major = the file as written will produce a defect or omits something required; minor = everything else.`;
 
@@ -108,7 +108,13 @@ Read both files again and review ${runDir(root)}/${file} again under the same ru
  * Issue #281: a step's test-first entries, from the latest execution phase whose report has an entry for that step, and
  * that phase's number, which the step's part of a code review is given in place of the checks it reported.
  */
-export type StepRecord = Readonly<{ phase: number; testFirst: readonly StepTestFirst[] }>;
+export type StepRecord = Readonly<{ run: RecordRun; phase: number; testFirst: readonly StepTestFirst[] }>;
+/**
+ * Issue #292: the run whose execution reports hold a step's record: this run, or the earlier run whose plan this run
+ * took (issue #180) or whose parked branch it merged (issue #185), named by its records directory.
+ */
+export type RecordRun = Readonly<{ _tag: "ThisRun" }> | Readonly<{ _tag: "EarlierRun"; root: RunRoot }>;
+export const THIS_RUN: RecordRun = { _tag: "ThisRun" };
 /** Issue #282: a step recorded done, as its stage's part of a code review gives it, with its record (issue #281). */
 export type StageStep = Readonly<{ id: string; label: string; text: string; record: StepRecord | null }>;
 /**
@@ -2379,8 +2385,21 @@ export const testFirstLines = (entries: readonly StepTestFirst[]): string =>
 /** Issue #281: a step's record, named by the phase that reported it, or that no phase reported one. */
 export const stepRecordText = (step: StageStep): string =>
   step.record === null
-    ? `No execution phase reported a test-first record for step ${step.id}.`
-    : `The tests execution phase ${step.record.phase} reported as first failing for step ${step.id}, and its refactor:\n${testFirstLines(step.record.testFirst)}`;
+    ? noRecordText(step.id)
+    : `The tests ${phaseOfRecord(step.record)} reported as first failing for step ${step.id}, and its refactor:\n${testFirstLines(step.record.testFirst)}`;
+/** Issue #292: that no execution phase of this run or of its earlier run reported a step's record. */
+const noRecordText = (id: string): string => `No execution phase reported a test-first record for step ${id}.`;
+/** Issue #292: the execution phase that reported a record, named with the earlier run's records directory where that run reported it. */
+const phaseOfRecord = (record: StepRecord): string => {
+  switch (record.run._tag) {
+    case "ThisRun":
+      return `execution phase ${record.phase}`;
+    case "EarlierRun":
+      return `execution phase ${record.phase} of the earlier run recorded in ${runDir(record.run.root)}`;
+  }
+};
+/** Issue #292: the run whose records hold a record: this run's, or the earlier run's. */
+const rootOfRecord = (root: RunRoot, record: StepRecord): RunRoot => (record.run._tag === "EarlierRun" ? record.run.root : root);
 /** Issue #282: how a stage's part applies the criteria written for one step. */
 export const STAGE_STEPS_SENTENCE = "Apply each criterion below that speaks of a step to each of these steps in turn, with that step's id in the location field where the criterion asks for a step's id.";
 /** Issue #252: a step's named tests and scenarios checked in one review. */
@@ -2408,8 +2427,8 @@ const stepEmbedded = (step: StageStep): string => `Step ${step.id} (${step.label
 const stepByReference = (root: RunRoot, step: StageStep): string =>
   `Step ${step.id} (${step.label}): read its text in ${recordPath(root, { kind: "planFile" })} under that id. ${
     step.record === null
-      ? `No execution phase reported a test-first record for step ${step.id}.`
-      : `Its test-first record is the entry for step ${step.id} in testFirst of ${recordPath(root, { kind: "execution", phase: step.record.phase })}.`
+      ? noRecordText(step.id)
+      : `Its test-first record is the entry for step ${step.id} in testFirst of ${recordPath(rootOfRecord(root, step.record), { kind: "execution", phase: step.record.phase })}.`
   }`;
 /** `part` and `since` (issue #252): the part of the cycle this request reviews, and the earlier code review whose change since is given; `detail` (issue #268) how a stage part gives its steps, ignored for the whole part. */
 export function workReviewPrompt(root: RunRoot, phase: number, round: number, withRequirements: boolean, thread: ReviewThread, part: ReviewPart, since: SinceReview, detail: StageDetail = "embedded"): string {

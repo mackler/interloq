@@ -15,6 +15,7 @@ import { program } from "../src/program.ts";
 import { implementationRun } from "../src/run.ts";
 import { NO_STEP_CHECKS, type RecordedPlan } from "../src/schema.ts";
 import type { ParkedEnding } from "../src/runEnding.ts";
+import { writeEarlierExecution } from "./earlierRunFixture.ts";
 import { EARLIER_ROOT, TEST_ROOT, fakeTrackerOf, finished, haltConversationOf, haltReasonOf, scriptedItem, scriptedStart, type TestOptions, tempRepo, testLayer, testWiring } from "./helpers.ts";
 
 const step = (id: string, number: number, status: RecordedPlan["stages"][number]["steps"][number]["status"]) => ({ id, number, label: `Step ${id}`, text: `The text of ${id}.`, status });
@@ -156,4 +157,31 @@ test("through program, a merge left unfinished halts with 1 and the halt record 
   const plan = path.join(probe.dir, "plan.json");
   if (fs.existsSync(plan)) assert.notDeepEqual(statusesAt(probe.dir)(), ["S1:pending", "S2:pending"]);
   assert.deepEqual(probe.planner.prompts, []);
+});
+
+// Issue #292: a parked run's branch merged with its plan gives a step that run did the record it reported; after a merge
+// that conflicted every step is implemented again, so no earlier record is given.
+const parkedEntry = (observed: string) => [{ step: "S1", tests: [{ test: "test/S1.test.ts", observed }], refactor: "r" }];
+const stagePart = (probe: { reviewer: { partPrompts: readonly string[] } }) => probe.reviewer.partPrompts.find((p) => p.startsWith("Interloq review part: stage-1."));
+
+test("issue #292: a merged parked run's record of a step it did is given to the stage part, naming that run's directory", async () => {
+  const repo = tempRepo();
+  parkedRun(repo, "abandoned");
+  writeEarlierExecution(repo, EARLIER_ROOT, 1, parkedEntry("PARKED-FAILURE"));
+  const { wiring, probe } = testWiring(repo, { steps: [{ output: revision(PLAN) }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], execScripts: [{ reports: [["S2", "started"], ["S2", "done"]] }] });
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(repo), wiring))), 0);
+  const part = stagePart(probe);
+  assert.ok(part !== undefined && part.includes(`The tests execution phase 1 of the earlier run recorded in ${prompts.runDir(EARLIER_ROOT)} reported as first failing for step S1`) && part.includes("PARKED-FAILURE"), part?.slice(-1200));
+});
+
+test("issue #292: after a merge that conflicted, a step this run did again is given no record of the parked run", async () => {
+  const repo = tempRepo();
+  parkedRun(repo, "abandoned");
+  otherItem(repo, "a.txt", "another item's change\n");
+  writeEarlierExecution(repo, EARLIER_ROOT, 1, parkedEntry("PARKED-FAILURE"));
+  const { wiring, probe } = testWiring(repo, { steps: [{ output: revision(PLAN) }], reviews: [{ issues: [] }, { issues: [] }], execs: [finished], execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }] });
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(repo), wiring))), 0);
+  const part = stagePart(probe);
+  assert.ok(part !== undefined && part.includes("No execution phase reported a test-first record for step S1."), part?.slice(-1200));
+  assert.ok(!part.includes("PARKED-FAILURE") && !part.includes(prompts.runDir(EARLIER_ROOT)));
 });

@@ -12,6 +12,7 @@ import type { Figure } from "./figure.ts";
 import type { RunMode } from "./runMode.ts";
 import type { Baseline, CheckpointPoint, RoundRecord, VerdictRecord } from "./records.ts";
 import type { EarlierPlan } from "./earlierPlan.ts";
+import type { PhaseTestFirst } from "./stepRecord.ts";
 import type { DecisionEvent } from "./reviewState.ts";
 import type { SuiteResult } from "./suite.ts";
 import type { SuiteRecord } from "./testCounts.ts";
@@ -376,6 +377,13 @@ export interface StoreShape {
   saveExecution(phase: number, outcome: ExecOutcome): Effect.Effect<void, StoreError>;
   /** Issue #267: the outcome of execution phase k as `execution-<k>/result.json` holds it; a missing or undecodable file is a StoreError. */
   loadExecution(phase: number): Effect.Effect<ExecOutcome, StoreError>;
+  /**
+   * Issue #292: the test-first entries of every `execution-<k>/result.json` of the earlier run whose records directory
+   * `root` names (`plan-review/<root>`), highest k first. A directory that does not exist gives none; a report that is
+   * missing or does not decode with ExecOutcome is skipped (one written before issue #228 decodes with no entries); any
+   * other read failure is a StoreError. It writes nothing.
+   */
+  earlierTestFirst(root: RunRoot): Effect.Effect<readonly PhaseTestFirst[], StoreError>;
   /**
    * Issues #267 and #269: the amendments of execution k's report by its code review (`execution-<k>/report-amendment.json`),
    * beside result.json, appended after those already there, so every batch of the review is kept in the order made.

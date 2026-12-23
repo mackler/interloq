@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
 import { describe, FileSystemError, GitError } from "./errors.ts";
 import { ExecOutcome, InPlaceCorrectionFile, ReportAmendmentFile, WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
+import type { PhaseTestFirst } from "./stepRecord.ts";
 import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
@@ -466,9 +467,11 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         return Result.isSuccess(decoded) ? decoded.success : null;
       });
     /** What an earlier run's records say of its plan reviews, its plan and its baseline (issue #180). */
+    /** Issue #292: an earlier run's records directory, which earlierRecords and earlierTestFirst read. */
+    const earlierDir = (earlier: RunRoot): string => path.join(project, RECORDS_DIR, earlier);
     const earlierRecords = (earlier: RunRoot): Effect.Effect<EarlierRunRecords, StoreError> =>
       Effect.gen(function* () {
-        const runDir = path.join(project, RECORDS_DIR, earlier);
+        const runDir = earlierDir(earlier);
         const conversation = path.join(runDir, pathOf({ kind: "conversation" }));
         const rounds: { phase: number; record: RoundRecord }[] = [];
         for (const name of yield* list(runDir)) {
@@ -547,7 +550,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           if (!(yield* exists(runsDir))) return { _tag: "NoEarlierPlan" } as const;
           // Read newest first and stop at the first that qualifies: the requirement names the most recent one (Q1).
           for (const earlier of implementationRootsOf(yield* list(runsDir), item, root)) {
-            const parked = yield* decodedOrNull(path.join(project, RECORDS_DIR, earlier, pathOf({ kind: "parked" })), ParkRecordSchema);
+            const parked = yield* decodedOrNull(path.join(earlierDir(earlier), pathOf({ kind: "parked" })), ParkRecordSchema);
             if (parked !== null && parked._tag !== "Nothing") {
               // Issue #185 (F1): the parked run's ending, read from its conversation.md where its parked.json predates
               // the field, and, for a halt or an abandonment whose parking completed, its own agreed plan.
@@ -659,6 +662,21 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       saveRound: (subject, record) => saveRecord({ kind: "round", subject, round: record.round }, { version: VERSION, ...record }),
       savePlanWrite: (phase, result) => saveRecord({ kind: "planWrite", phase }, result),
       saveExecution: (phase, outcome) => saveRecord({ kind: "execution", phase }, outcome),
+      earlierTestFirst: (root) =>
+        Effect.gen(function* () {
+          const dir = earlierDir(root);
+          if (!(yield* exists(dir))) return [];
+          const phases = (yield* list(dir)).flatMap((name) => {
+            const k = /^execution-(\d+)$/.exec(name)?.[1];
+            return k === undefined ? [] : [Number(k)];
+          });
+          const reports: PhaseTestFirst[] = [];
+          for (const phase of [...phases].sort((a, b) => b - a)) {
+            const outcome = yield* decodedOrNull(path.join(dir, pathOf({ kind: "execution", phase })), ExecOutcome);
+            if (outcome !== null) reports.push({ phase, testFirst: outcome.testFirst });
+          }
+          return reports;
+        }),
       loadExecution: (phase) => {
         const file = at({ kind: "execution", phase });
         return readText(file).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(file, ExecOutcome, text))));

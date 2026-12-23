@@ -46,7 +46,7 @@ test("the question subject's handlers receive the decoded list and write questio
 
 // Plan step 2.7: the work subject carries the work review's policies; the other subjects keep today's behaviour.
 test("the work subject: its id, file, prompts and policies", () => {
-  const work = workSubject("t", 2, true, workExecution, NO_STEP_CHECKS, null);
+  const work = workSubject("t", 2, true, workExecution, NO_STEP_CHECKS, null, null);
   assert.deepEqual(work.id, { work: 2 });
   assert.equal(work.heading, "Work review 2");
   assert.equal(work.fileLabel, "changes.diff");
@@ -71,5 +71,5 @@ test("the proceed choices name the clarification and implementation", () => {
 
 // Decision support, plan step 1.3: a subject carries the phase its loop records (a decision's is where it took place).
 test("every subject carries its phase", () => {
-  assert.deepEqual([questionSubject("t").phase, requirementsSubject().phase, planSubject(TEST_ROOT, 3, false, null, NO_STEP_CHECKS).phase, workSubject("t", 2, false, workExecution, NO_STEP_CHECKS, null).phase], [0, 0, 3, 2]);
+  assert.deepEqual([questionSubject("t").phase, requirementsSubject().phase, planSubject(TEST_ROOT, 3, false, null, NO_STEP_CHECKS).phase, workSubject("t", 2, false, workExecution, NO_STEP_CHECKS, null, null).phase], [0, 0, 3, 2]);
 });

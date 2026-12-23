@@ -8,6 +8,7 @@ import { termsValidation } from "./termsValidation.ts";
 export { requestedTermsValidation, termsValidation, withTermsEntry } from "./termsValidation.ts";
 import type { RunError } from "./errors.ts";
 import * as prompts from "./prompts.ts";
+import { type PhaseTestFirst, stepRecordOf } from "./stepRecord.ts";
 import type { ReviewThread } from "./reviewThread.ts";
 import { renderQuestions, renderTerms, subjectHeading } from "./render.ts";
 import type { ShownDocument } from "./reviewedDocument.ts";
@@ -433,7 +434,7 @@ export const stagePartsOf = (plan: S.RecordedPlan, recordOf: (step: string) => p
  * is written; null for code review 1 or where none is left. Each cycle is one Codex request over the whole work and one
  * per stage with a step recorded done in plan.json, in plan order (issue #282).
  */
-export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null): Subject<S.WorkResponse, PlanWrite> {
+export function workSubject(task: string, phase: number, withRequirements: boolean, execution: prompts.WorkExecution, checks: S.StepChecks, since: ReviewedTree | null, earlier: RunRoot | null): Subject<S.WorkResponse, PlanWrite> {
   const id = { work: phase };
   const promptOf = (part: prompts.ReviewPart, detail: prompts.StageDetail = "embedded") => (root: RunRoot, round: number, thread: ReviewThread) => prompts.workReviewPrompt(root, phase, round, withRequirements, thread, part, sinceOf(since), detail);
   /**
@@ -518,12 +519,15 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     reviewParts: Effect.gen(function* () {
       const plan = yield* (yield* Store).loadPlan();
       // Issue #281: each step's test-first record from the latest execution phase whose report has an entry for it.
-      const reports: (readonly S.StepTestFirst[] | null)[] = [];
-      for (let j = phase; j >= 1; j--) reports.push(yield* (yield* Store).loadExecution(j).pipe(Effect.map((outcome) => outcome.testFirst), Effect.orElseSucceed(() => null)));
-      const recordOf = (step: string): prompts.StepRecord | null => {
-        const at = reports.findIndex((entries) => entries !== null && entries.some((r) => r.step === step));
-        return at < 0 ? null : { phase: phase - at, testFirst: (reports[at] ?? []).filter((r) => r.step === step) };
-      };
+      const own: PhaseTestFirst[] = [];
+      for (let j = phase; j >= 1; j--) {
+        const report = yield* (yield* Store).loadExecution(j).pipe(Effect.map((outcome): PhaseTestFirst => ({ phase: j, testFirst: outcome.testFirst })), Effect.orElseSucceed(() => null));
+        if (report !== null) own.push(report);
+      }
+      // Issue #292: where this run took an earlier run's plan or merged its parked branch, that run's reports, read once per
+      // cycle; a failed read gives none, as this run's own reports are advisory.
+      const theirs = earlier === null ? null : { root: earlier, phases: yield* (yield* Store).earlierTestFirst(earlier).pipe(Effect.orElseSucceed(() => [])) };
+      const recordOf = (step: string): prompts.StepRecord | null => stepRecordOf(step, own, theirs);
       return Option.match(plan, { onNone: () => [prompts.WHOLE_PART], onSome: (p) => stagePartsOf(p, recordOf) }).map((part) => ({ part, prompt: promptOf(part), shortened: part._tag === "Stage" ? promptOf(part, "byReference") : null }));
     }),
     prepare: Effect.gen(function* () {

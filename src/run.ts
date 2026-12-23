@@ -396,6 +396,25 @@ export const planRevised = (cause: PlanningCause): boolean => {
       return true;
   }
 };
+/**
+ * Issue #292: the earlier run whose execution reports give the steps it did their test-first records: one whose plan this
+ * run took (issue #180), or whose parked branch merged without conflict (issue #185). After a conflicted merge every step
+ * is implemented again, so none.
+ */
+export const earlierRootOf = (cause: PlanningCause): RunRoot | null => {
+  switch (cause._tag) {
+    case "EarlierPlan":
+      return cause.merge === undefined || cause.merge === "merged" ? cause.root : null;
+    case "FirstPlan":
+    case "ParkedBranch":
+    case "ExecutionEnded":
+    case "SuiteFailed":
+    case "Uncommitted":
+    case "VerdictWithdrawn":
+    case "DisputesAnswered":
+      return null;
+  }
+};
 /** The prompt of planning phase k for its cause. */
 const planningPrompt = (root: RunRoot, task: string, withRequirements: boolean, k: number, cause: PlanningCause, checks: S.StepChecks): string => {
   switch (cause._tag) {
@@ -527,6 +546,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         }
       }
     });
+    const earlierRoot = earlierRootOf(firstCause);
     // The SDK does not report which model answered a Codex turn; the configured one is all that can be said. Issue #276:
     // a Claude Code reviewer is named with its configured model; a fallback is named when it first reviews.
     yield* ui.notify({ _tag: "ModelNamed", model: reviewerModel(config) });
@@ -994,7 +1014,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         yield* ui.say(workReviewBeganLine(label("work", k)));
         // Issue #252: the tree the latest earlier code review read, from which this review's change since is written.
         const since = yield* store.reviewedTreeBefore(k);
-        return yield* reviewLoop(workSubject(task, k, withRequirements, execution.work, checks, since));
+        return yield* reviewLoop(workSubject(task, k, withRequirements, execution.work, checks, since, earlierRoot));
       }).pipe(ownSession, inPhase({ kind: "work", n: k }));
       yield* ui.notify({ _tag: "PhaseEnded", phase: { kind: "work", n: k }, result: work.result });
       // The run is finished only when Claude Code reported finished and the work review converged, then, where the

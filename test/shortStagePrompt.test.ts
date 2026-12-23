@@ -13,7 +13,7 @@ import { workSubject } from "../src/subjects.ts";
 import { TEST_ROOT, workExecution } from "./helpers.ts";
 
 const stageOf = (steps: readonly [StageStep, ...StageStep[]]): ReviewPart => ({ _tag: "Stage", number: 2, title: "Stage two", steps });
-const recorded: StageStep = { id: "S3", label: "label three", text: "TEXT OF STEP THREE", record: { phase: 2, testFirst: [{ step: "S3", tests: [{ test: "t3", observed: "failed" }], refactor: "none" }] } };
+const recorded: StageStep = { id: "S3", label: "label three", text: "TEXT OF STEP THREE", record: { run: prompts.THIS_RUN, phase: 2, testFirst: [{ step: "S3", tests: [{ test: "t3", observed: "failed" }], refactor: "none" }] } };
 const unrecorded: StageStep = { id: "S4", label: "label four", text: "TEXT OF STEP FOUR", record: null };
 const STAGE = stageOf([recorded, unrecorded]);
 const prompt = (part: ReviewPart, detail?: prompts.StageDetail): string =>
@@ -41,7 +41,7 @@ test("the embedded request, the default, is unchanged; the whole part ignores th
 
 const stepsArb = (minText: number): fc.Arbitrary<readonly [StageStep, ...StageStep[]]> =>
   fc.array(fc.tuple(fc.uuid(), fc.string({ minLength: minText, maxLength: minText + 200 })), { minLength: 1, maxLength: 4 }).map((xs) =>
-    xs.map(([uuid, body], i) => ({ id: `S${i + 1}`, label: `label ${i + 1}`, text: `STEPTEXT-${uuid}-${body}`, record: i % 2 === 0 ? null : { phase: 1, testFirst: [] } })) as unknown as readonly [StageStep, ...StageStep[]],
+    xs.map(([uuid, body], i) => ({ id: `S${i + 1}`, label: `label ${i + 1}`, text: `STEPTEXT-${uuid}-${body}`, record: i % 2 === 0 ? null : { run: prompts.THIS_RUN, phase: 1, testFirst: [] } })) as unknown as readonly [StageStep, ...StageStep[]],
   );
 
 test("property: the by-reference request holds no step text, the embedded one every step text", () => {
@@ -72,7 +72,7 @@ test("property: with step texts of 2,000 characters or more, the by-reference re
 test("workSubject gives each stage part a shorter request and the whole part none", async () => {
   const plan: S.RecordedPlan = { stages: [{ number: 1, title: "one", steps: [{ id: "S1", number: 1, label: "l1", text: "t1", status: "done" }] }, { number: 2, title: "two", steps: [{ id: "S2", number: 1, label: "l2", text: "t2", status: "done" }] }] };
   const store = { loadPlan: () => Effect.succeed(Option.some(plan)), loadExecution: () => Effect.fail(new Error("none")) } as unknown as StoreShape;
-  const subject = workSubject("t", 1, false, workExecution, S.NO_STEP_CHECKS, null);
+  const subject = workSubject("t", 1, false, workExecution, S.NO_STEP_CHECKS, null, null);
   const parts = await Effect.runPromise((subject.reviewParts ?? Effect.succeed([])).pipe(Effect.provide(Layer.succeed(Store, store))) as unknown as Effect.Effect<readonly { part: ReviewPart; shortened: unknown }[]>);
   assert.deepEqual(parts.map((p) => [p.part._tag, p.shortened !== null]), [["Whole", false], ["Stage", true], ["Stage", true]]);
 });
@@ -83,8 +83,8 @@ test("the by-reference request names the test-first field as execution-<k>/resul
   const encoded = Schema.encodeSync(S.ExecOutcome)(outcome) as unknown as Record<string, unknown>;
   const key = Object.keys(encoded).find((k) => Array.isArray(encoded[k]) && (encoded[k] as unknown[]).some((e) => (e as { step?: unknown }).step === "S1"));
   assert.ok(key !== undefined);
-  const first: StageStep = { id: "S1", label: "label one", text: "TEXT ONE", record: { phase: 1, testFirst: [entry] } };
-  const second: StageStep = { id: "S2", label: "label two", text: "TEXT TWO", record: { phase: 3, testFirst: [] } };
+  const first: StageStep = { id: "S1", label: "label one", text: "TEXT ONE", record: { run: prompts.THIS_RUN, phase: 1, testFirst: [entry] } };
+  const second: StageStep = { id: "S2", label: "label two", text: "TEXT TWO", record: { run: prompts.THIS_RUN, phase: 3, testFirst: [] } };
   const short = prompt(stageOf([first, second, unrecorded]), "byReference");
   for (const st of [first, second]) {
     assert.ok(short.includes(`in ${key} of ${recordPath(TEST_ROOT, { kind: "execution", phase: st.record?.phase ?? 0 })}`), st.id);

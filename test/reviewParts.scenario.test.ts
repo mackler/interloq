@@ -18,7 +18,7 @@ const WHOLE: prompts.ReviewPart = { _tag: "Whole" };
 const step = (id: string): prompts.ReviewPart => ({ _tag: "Stage", number: Number(id.slice(1)), title: "t", steps: [{ id, label: `label ${id}`, text: `text ${id}`, record: null }] });
 const partPrompt = (part: prompts.ReviewPart): ReviewPartPrompt => ({ part, prompt: (_root, round, thread) => `${prompts.reviewPartLine(part)}\nreview round ${round} in a ${thread} thread`, shortened: null });
 const parts: readonly ReviewPartPrompt[] = [partPrompt(WHOLE), partPrompt(step("S1")), partPrompt(step("S2"))];
-const subject = { ...workSubject("task", 1, false, workExecution, NO_STEP_CHECKS, null), reviewParts: Effect.succeed(parts) };
+const subject = { ...workSubject("task", 1, false, workExecution, NO_STEP_CHECKS, null, null), reviewParts: Effect.succeed(parts) };
 
 const loop = async <R extends PlannerResponse, D>(options: TestOptions, loopSubject: Subject<R, D>) => {
   const { layer, probe } = testLayer(tempRepo(), { config: { maxIdleRounds: 9 }, ...options });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import type { StepRecord } from "../src/prompts.ts";
+import { type StepRecord, THIS_RUN } from "../src/prompts.ts";
 import type * as S from "../src/schema.ts";
 import { stagePartsOf } from "../src/subjects.ts";
 
@@ -20,7 +20,7 @@ const planArb: fc.Arbitrary<S.RecordedPlan> = fc
       })),
     };
   });
-const recordOf = (id: string): StepRecord | null => (id.endsWith("1") ? { phase: 1, testFirst: [] } : null);
+const recordOf = (id: string): StepRecord | null => (id.endsWith("1") ? { run: THIS_RUN, phase: 1, testFirst: [] } : null);
 
 test("issue #282 (property): the whole first, one part per stage with a step done in plan order, each done step once with its record", () => {
   fc.assert(

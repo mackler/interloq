@@ -4,13 +4,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Cause, Effect, Exit, Option, Result } from "effect";
-import type { RunRoot } from "../src/artifacts.ts";
 import * as prompts from "../src/prompts.ts";
-import type { Baseline } from "../src/records.ts";
 import { readRefinement } from "../src/refinement.ts";
-import { subjectHeading } from "../src/render.ts";
 import { implementationRun } from "../src/run.ts";
 import { NO_STEP_CHECKS, type RecordedPlan } from "../src/schema.ts";
+import { EARLIER_PLAN, earlierRun, revision, step } from "./earlierRunFixture.ts";
 import { EARLIER_ROOT, TEST_ROOT, fakeTrackerOf, finished, issue, respond, scriptedItem, type TestOptions, tempRepo, testLayer } from "./helpers.ts";
 
 // Issue #180 (S5): an implementation run starts, without asking, from the plan of the newest earlier implementation run
@@ -18,29 +16,7 @@ import { EARLIER_ROOT, TEST_ROOT, fakeTrackerOf, finished, issue, respond, scrip
 // written as the run's plan.json, the earlier baseline is adopted, Claude Code revises the plan and Codex reviews the
 // revision before the execution (Q1 to Q5). Without such a run, or where its baseline is gone, the run plans as before.
 
-const step = (id: string, number: number, status: RecordedPlan["stages"][number]["steps"][number]["status"]) => ({ id, number, label: `Step ${id}`, text: `The text of ${id}.`, status });
-const EARLIER_PLAN: RecordedPlan = { stages: [{ number: 1, title: "Plan", steps: [step("S1", 1, "done"), step("S2", 2, "started"), step("S3", 3, "pending")] }] };
 const LATER_PLAN: RecordedPlan = { stages: [{ number: 1, title: "Plan", steps: [step("S1", 1, "done"), step("S9", 2, "pending")] }] };
-const revision = (plan: RecordedPlan) => ({ questions_for_user: [], plan: { stages: plan.stages.map((s) => ({ ...s, steps: s.steps.map(({ status: _, ...rest }) => rest) })) } });
-const treeOf = (repo: string): string => execFileSync("git", ["-C", repo, "write-tree"], { encoding: "utf8" }).trim();
-
-type Earlier = { agreed?: boolean; plan?: RecordedPlan; tree?: string; secondPhase?: boolean };
-/** An earlier run of item 1 as its records leave it: a planning round without a response and, where it agreed, the block its loop writes. */
-const earlierRun = (repo: string, root: RunRoot, options: Earlier): Baseline => {
-  const dir = path.join(repo, "plan-review", root);
-  const round = (phase: number, n: number) => {
-    fs.mkdirSync(path.join(dir, `planning-${phase}`), { recursive: true });
-    fs.writeFileSync(path.join(dir, `planning-${phase}`, `round-${n}.json`), JSON.stringify({ version: 2, kind: "no_response", subject: `planning-${phase}`, phase, round: n, reconstructed: false, review: { issues: [] } }));
-  };
-  round(1, 1);
-  if (options.secondPhase) round(2, 1);
-  const agreedBlock = (options.agreed ?? true) ? prompts.reviewConvergedMarkdown(subjectHeading({ plan: 1 }), 1, prompts.PLAN_FILE_LABEL) : "";
-  fs.writeFileSync(path.join(dir, "conversation.md"), `# Conversation record\n\n${agreedBlock}`);
-  fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify({ version: 2, plan: options.plan ?? EARLIER_PLAN }));
-  const baseline: Baseline = { version: 2, tree: options.tree ?? treeOf(repo), uncommitted: [], start_commit: null, time: "2025-12-31T00:00:00.000Z" };
-  fs.writeFileSync(path.join(dir, "baseline.json"), JSON.stringify(baseline));
-  return baseline;
-};
 
 const implement = async (repo: string, options: TestOptions) => {
   const tracker = fakeTrackerOf([scriptedItem]);
