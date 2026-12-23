@@ -925,7 +925,7 @@ test("in-place records read back by their cycle; successive amendments append to
   const repo = tempRepo();
   const store = await storeOf(repo);
   await run(store.init("task"));
-  const record = (round: number): S.InPlaceCorrectionFile => ({ version: 2, phase: 1, round, corrections: [{ id: `W1-R1-${round}`, round: 1, outcome: { kind: "check", command: "npm test", passed: true, result: "ok" } }] });
+  const record = (round: number): S.InPlaceCorrectionFile => ({ version: 2, phase: 1, round, corrections: [{ id: `W1-R1-${round}`, round: 1, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] });
   const mark = await run(store.journalMark);
   await run(store.saveInPlaceCorrection(1, record(2)));
   await run(store.saveInPlaceCorrection(1, record(4)));

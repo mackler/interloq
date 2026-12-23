@@ -75,7 +75,6 @@
             "enum": [
               "work",
               "records",
-              "check",
               "trivial"
             ]
           }

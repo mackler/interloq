@@ -218,7 +218,7 @@ const withdrawalNamesMinor = (commands: readonly ReviewCommand[], end: Transitio
   const withdrawnAt = commands.findIndex((c) => c.kind === "Say" && c.text.includes("W1-R1-1") && c.text.includes("withdrawn"));
   assert.ok(withdrawnAt >= 0 && withdrawnAt < sayAt, "the withdrawal line said before it");
 };
-for (const scope of ["records", "check", "trivial"] as const)
+for (const scope of ["records", "trivial"] as const)
   test(`(t) ${scope}: a later minor-only cycle that withdraws the last pending correction names its minor issues`, () => {
     const one = cycle(begin(), reviewOf(["W1-R1-1", scope, "differs", "minor"]), answer(["W1-R1-1", "accepted", scope]));
     assert.equal(reviewerRound(one), 2);

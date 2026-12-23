@@ -111,10 +111,10 @@ test("(c) after a first records batch the next cycle calls the whole-work reques
 });
 
 test("(d) a mixed batch: CorrectInPlace, the next cycle calls every part, names the exempt id as made without review and not as exempt", () => {
-  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "check", "differs"]));
+  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "trivial", "differs"]));
   assert.equal(counted(t), 1);
-  t = run(t, answer(["A", "accepted", "records"], ["B", "accepted", "check"]), observed, reviewOf());
-  const issues = [entry("A", 1, "records", true), entry("B", 1, "check", false)];
+  t = run(t, answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed, reviewOf());
+  const issues = [entry("A", 1, "records", true), entry("B", 1, "trivial", false)];
   assert.deepEqual(last(t), { kind: "CorrectInPlace", round: 2, issues });
   assert.ok(said(t).includes(prompts.correctingInPlaceLine("Work review 1", 2, issues)));
   assert.deepEqual(batches(t).map((b) => [b.reviewed, b.withoutReview]), [[["B"], ["A"]]]);
@@ -185,19 +185,19 @@ test("(i) in a closing round, a rejection or an acceptance as work sends the rev
 });
 
 test("(j) a mixed batch, then a work correction: the loop leaves with revise and still names the correction made without review as made", () => {
-  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "check", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "check"]), observed, reviewOf());
+  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "trivial", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed, reviewOf());
   t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }, { id: "B", made: true }] });
   t = run(t, reviewOf(["C", "work", "differs"]), answer(["C", "accepted", "work"]), observed, reviewOf());
   assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
   assert.deepEqual(exemptOf(t.state.collected).map((m) => m.id).sort(), ["A", "B"]);
 });
 
-test("(k) an id made without review and accepted again as check is work over its history: it is pending work and never named as made without review", () => {
+test("(k) an id made without review and accepted again as trivial is work over its history: it is pending work and never named as made without review", () => {
   // The plan's case (k) assumed such an id could be made again in a reviewed batch; agreedOver makes it work, so it is planned.
-  let u = run(begin(), reviewOf(["A", "records", "none"], ["B", "check", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "check"]), observed, reviewOf());
+  let u = run(begin(), reviewOf(["A", "records", "none"], ["B", "trivial", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed, reviewOf());
   u = batched(u, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }, { id: "B", made: true }] });
   assert.deepEqual(call(u).withoutReview, ["A"]);
-  u = run(u, reviewOf(["A", "check", "differs"]), answer(["A", "accepted", "check"]), observed);
+  u = run(u, reviewOf(["A", "trivial", "differs"]), answer(["A", "accepted", "trivial"]), observed);
   assert.deepEqual(call(u).withoutReview, []);
   assert.ok(!call(u).exempt.some((m) => m.id === "A"), JSON.stringify(call(u).exempt));
   assert.ok(u.state.collected.some((c) => c.id === "A" && c.made === null && c.scope === "work" && !c.withoutReview));
@@ -205,7 +205,7 @@ test("(k) an id made without review and accepted again as check is work over its
 });
 
 test("(l) a correction made without review reported not made in a mixed batch becomes pending work, and the loop does not converge", () => {
-  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "check", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "check"]), observed, reviewOf());
+  let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "trivial", "differs"]), answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed, reviewOf());
   t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: false }, { id: "B", made: true }] });
   assert.deepEqual(t.state.collected.find((c) => c.id === "A"), entry("A", 1, "work", false));
   assert.equal(call(t).round, 3);
@@ -242,7 +242,7 @@ test("(n) a closing round ends where every accepted correction is made without r
 
 // The property: generated cycles of code-review issues against a reference model of counting, collection and batches.
 type GenIssue = Readonly<{ scope: S.CorrectionScope; effect: Effect; minor: boolean; accept: boolean; agree: boolean }>;
-const genIssue = fc.record({ scope: fc.constantFrom<S.CorrectionScope>("records", "records", "check", "trivial", "work"), effect: fc.constantFrom<Effect>("none", "differs"), minor: fc.boolean(), accept: fc.boolean(), agree: fc.boolean() });
+const genIssue = fc.record({ scope: fc.constantFrom<S.CorrectionScope>("records", "records", "trivial", "work"), effect: fc.constantFrom<Effect>("none", "differs"), minor: fc.boolean(), accept: fc.boolean(), agree: fc.boolean() });
 const genMade = fc.array(fc.boolean(), { minLength: 12, maxLength: 12 });
 const genCycle = fc.record({ issues: fc.array(genIssue, { maxLength: 3 }), made: genMade });
 type GenCycle = Readonly<{ issues: readonly GenIssue[]; made: readonly boolean[] }>;

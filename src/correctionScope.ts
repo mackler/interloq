@@ -63,7 +63,6 @@ export const inPlaceProblems = (issues: readonly CollectedIssue[], corrections: 
 const outcomeTexts = (outcome: InPlaceOutcome): readonly string[] => {
   switch (outcome.kind) {
     case "records": return [outcome.text];
-    case "check": return [outcome.command, outcome.result];
     case "trivial": return [outcome.change, outcome.commit];
     case "notMade": return [outcome.reason];
   }

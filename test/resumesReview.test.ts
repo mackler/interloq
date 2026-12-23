@@ -73,7 +73,7 @@ const build = (kind: Kind, p: Payload): ReviewCommand => {
     case "ApplyDecisions": return { kind };
     case "Amend": return { kind, round: p.round };
     case "AmendRecords": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "records", made: null, withoutReview: false })) };
-    case "CorrectInPlace": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "check", made: null, withoutReview: false })) };
+    case "CorrectInPlace": return { kind, round: p.round, issues: ids.map((id) => ({ id, round: p.round, scope: "trivial", made: null, withoutReview: false })) };
     case "ObserveFile": return { kind, stage: "response" };
     case "Halt": return { kind, error: new RoundLimitStop({ heading: p.text }) };
     case "Finish": return { kind, result: "revise" };

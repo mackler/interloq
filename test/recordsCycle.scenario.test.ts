@@ -1,5 +1,5 @@
 // Issue #273: a records-only objection Codex states changes nothing in the work is amended in place and reviewed by no
-// further cycle; a batch beside a check is reviewed by the next cycle with the check alone. Each scenario runs through
+// further cycle; a batch beside a trivial edit is reviewed by the next cycle with the trivial edit alone. Each scenario runs through
 // `program` over the scripted wiring, its exit code asserted.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -52,16 +52,16 @@ test("(2) Q1 alone: cycle 1's only issue is records with no effect on the work: 
   assert.ok(!conversation().includes("raised none in cycle 1"), conversation().slice(-3000));
 });
 
-test("(3a) a mixed batch: a records correction with no effect beside a check is made in place, and a next cycle follows", async () => {
+test("(3a) a mixed batch: a records correction with no effect beside a trivial edit is made in place, and a next cycle follows", async () => {
   const X = "W1-R1-1-1", Y = "W1-R1-1-2";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
-      response(disposition(X, "records"), disposition(Y, "check")),
-      { output: { corrections: [{ id: X, outcome: { kind: "records", text: "listed" } }, { id: Y, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } },
+      response(disposition(X, "records"), disposition(Y, "trivial")),
+      { output: { corrections: [{ id: X, outcome: { kind: "records", text: "listed" } }, { id: Y, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] } },
     ],
     reviews: reviews(5),
-    partReviews: { "stage-1": [{ issues: [scoped(X, "records", "none"), scoped(Y, "check")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(X, "records", "none"), scoped(Y, "trivial")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.ok(exists(probe.dir, "work-review-1/in-place-2.json"));
@@ -106,16 +106,16 @@ test("(1) the iou-notes run replayed: the inventory raised again in cycle 3 with
   assert.ok(conversation().includes("no correction needs review, so no further cycle is to follow"));
 });
 
-test("(3b) the mixed batch's next cycle calls every part, and its note names the check and not the correction made without review", async () => {
+test("(3b) the mixed batch's next cycle calls every part, and its note names the trivial edit and not the correction made without review", async () => {
   const X = "W1-R1-1-1", Y = "W1-R1-1-2";
   const { probe, code } = runProgram({
     steps: [
       { output: noQuestions, plan: "v1" },
-      response(disposition(X, "records"), disposition(Y, "check")),
-      { output: { corrections: [{ id: X, outcome: { kind: "records", text: "listed" } }, { id: Y, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } },
+      response(disposition(X, "records"), disposition(Y, "trivial")),
+      { output: { corrections: [{ id: X, outcome: { kind: "records", text: "listed" } }, { id: Y, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] } },
     ],
     reviews: reviews(5),
-    partReviews: { "stage-1": [{ issues: [scoped(X, "records", "none"), scoped(Y, "check")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(X, "records", "none"), scoped(Y, "trivial")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   const cycle3 = [codeReviewPrompts(probe)[2]!, probe.reviewer.partPrompts[2]!];

@@ -27,7 +27,7 @@ const WorkEffect = Schema.Union([Schema.Struct({ kind: Schema.Literal("none") })
 const EffectIssue = Schema.Struct({ ...Issue.fields, work_effect: WorkEffect });
 const EffectDisposition = Schema.Struct({ ...Disposition.fields, work_effect: WorkEffect });
 // Issue #267: the code review's issues and dispositions state where an accepted correction lands.
-const CorrectionScope = Schema.Literals(["work", "records", "check", "trivial"]);
+const CorrectionScope = Schema.Literals(["work", "records", "trivial"]);
 const WorkIssue = Schema.Struct({ ...EffectIssue.fields, correction_scope: CorrectionScope });
 const WorkDisposition = Schema.Struct({ ...EffectDisposition.fields, correction_scope: CorrectionScope });
 const SelfCorrection = Schema.Struct({ id: Str, new_action: Schema.Literals(["accepted", "rejected", "plan_error"]), explanation: Str, concern: Str, remedy: Str, resolution: Resolution });
@@ -109,7 +109,6 @@ export const protoSchemas: Record<string, Schema.Top> = {
       id: Str,
       outcome: Schema.Union([
         Schema.Struct({ kind: Schema.Literal("records"), text: Str }),
-        Schema.Struct({ kind: Schema.Literal("check"), command: Str, passed: Schema.Boolean, result: Str }),
         Schema.Struct({ kind: Schema.Literal("trivial"), change: Str, commit: Str }),
         Schema.Struct({ kind: Schema.Literal("notMade"), reason: Str }),
       ]),

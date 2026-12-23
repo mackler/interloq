@@ -15,7 +15,7 @@ const context = { review: { issues: [] }, log: [], records: { changes: "", requi
 const respondText = prompts.workRespondPrompt(TEST_ROOT, 1, 1, context, workExecution, "t");
 
 test("both rules name the field and every kind as the schema has them, that both agents must state it, and the default where in doubt", () => {
-  assert.deepEqual([...SCOPES], ["work", "records", "check", "trivial"]);
+  assert.deepEqual([...SCOPES], ["work", "records", "trivial"]);
   for (const rule of [prompts.correctionScopeReviewRule, prompts.CORRECTION_SCOPE_RESPONSE_RULE]) {
     assert.ok(rule.includes(S.CORRECTION_SCOPE_FIELD), rule);
     for (const scope of SCOPES) assert.ok(rule.includes(`"${scope}"`), `${scope}: ${rule}`);
@@ -69,4 +69,24 @@ test("the work response defers to the without-review rule on which in-place corr
   assert.ok(!respondText.includes("and reviewed in its next cycle"));
   assert.ok(respondText.includes("the next cycle reviews each of them except those the rule above makes without a further review"));
   assert.ok(respondText.includes(prompts.WITHOUT_REVIEW_SENTENCE));
+});
+
+// Issue #293: the code review judges no step's checks, so no scope rule or in-place prompt offers a correction of kind check.
+test("no scope rule, work response or in-place prompt offers a check to run as a correction", () => {
+  const collected = [{ id: "W1-R1-1", round: 1, scope: "trivial", made: null, withoutReview: false }] as const;
+  const outcome = { status: "finished", summary: "s", remaining: "", question: "", missing: "", checks: [], testFirst: [] } as unknown as S.ExecOutcome;
+  const record = { version: 2, phase: 1, round: 1, corrections: [{ id: "W1-R1-1", round: 1, outcome: { kind: "trivial", change: "c", commit: "abc" } }] } as unknown as S.InPlaceCorrectionFile;
+  const texts = [
+    prompts.correctionScopeReviewRule,
+    prompts.CORRECTION_SCOPE_RESPONSE_RULE,
+    respondText,
+    prompts.inPlaceCorrectionPrompt(TEST_ROOT, 1, 1, collected as never, [], outcome, S.NO_STEP_CHECKS),
+    prompts.IN_PLACE_RULE,
+    prompts.inPlaceReviewText(record, TEST_ROOT),
+  ];
+  for (const text of texts) {
+    assert.ok(!text.includes('"check"'), text);
+    assert.ok(!text.includes("was not run or its result was not reported"), text);
+  }
+  for (const rule of [prompts.correctionScopeReviewRule, prompts.CORRECTION_SCOPE_RESPONSE_RULE]) assert.match(rule, /one of three kinds/);
 });

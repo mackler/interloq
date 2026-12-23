@@ -75,14 +75,14 @@ test("(d) a second batch's in-place call refused on the code review's continued 
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"]] }, {}],
     steps: [
       { output: noQuestions, plan: "v1" },
-      response(disposition(A, "records"), disposition(D, "check")),
-      { output: { corrections: [{ id: A, outcome: { kind: "records", text: "t" } }, { id: D, outcome: { kind: "check", command: "npm run test:unit", passed: true, result: "ok" } }] } },
+      response(disposition(A, "records"), disposition(D, "trivial")),
+      { output: { corrections: [{ id: A, outcome: { kind: "records", text: "t" } }, { id: D, outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }] } },
       response(disposition(B, "trivial")),
       { sessionTooLong: TOO_LONG },
       { output: { corrections: [{ id: B, outcome: { kind: "trivial", change: "c", commit: "abc" } }] } },
     ],
     reviews: [empty(), empty(), empty(), empty(), empty(), empty()],
-    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(D, "check")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), empty()] },
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(D, "trivial")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-2000));
   const refused = probe.planner.prompts.at(-2)!;

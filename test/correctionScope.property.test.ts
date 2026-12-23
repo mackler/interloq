@@ -30,7 +30,7 @@ test("inPlaceProblems is empty exactly where each id is named once with its agre
     fc.property(fc.uniqueArray(fc.constantFrom("A", "B", "C"), { minLength: 1 }).chain((ids) => fc.tuple(fc.constant(ids), fc.array(kind, { minLength: ids.length, maxLength: ids.length }), fc.array(fc.record({ id: fc.constantFrom("A", "B", "C", "D"), kind: outcomeKind, text }), { maxLength: 5 }))), ([ids, kinds, replies]) => {
       const issues: CollectedIssue[] = ids.map((id, k) => ({ id: id as IssueId, round: 1, scope: kinds[k]!, made: null, withoutReview: false }));
       const outcome = (r: { kind: string; text: string }): S.InPlaceOutcome =>
-        r.kind === "records" ? { kind: "records", text: r.text } : r.kind === "check" ? { kind: "check", command: r.text, passed: true, result: r.text } : r.kind === "trivial" ? { kind: "trivial", change: r.text, commit: r.text } : { kind: "notMade", reason: r.text };
+        r.kind === "records" ? { kind: "records", text: r.text } : r.kind === "trivial" ? { kind: "trivial", change: r.text, commit: r.text } : { kind: "notMade", reason: r.text };
       const corrections = replies.map((r) => ({ id: r.id, outcome: outcome(r) }));
       const sound = ids.every((id) => corrections.filter((c) => c.id === id).length === 1)
         && corrections.every((c) => (ids as readonly string[]).includes(c.id))

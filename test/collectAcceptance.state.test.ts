@@ -148,9 +148,9 @@ const withQuestion = (e: TestEvent): TestEvent => {
 };
 const corrected = (...outcomes: readonly (readonly [string, boolean])[]): TestEvent => ({ kind: "CorrectedInPlace", outcomes: outcomes.map(([id, made]) => ({ id, made })) });
 
-test("issue #269 (1): check and trivial corrections, then a review with no counted issue, are made in place with the line", () => {
-  const t = run(begin(), scopedReview(["A", "check"], ["B", "trivial"], ["C", "records"]), scopedAnswer([["A", "accepted", "check"], ["B", "accepted", "trivial"], ["C", "accepted", "records"]]), observed, reviewOf());
-  const issues = [scoped("A", 1, "check"), scoped("B", 1, "trivial"), scoped("C", 1, "records")];
+test("issue #269 (1): trivial and records corrections, then a review with no counted issue, are made in place with the line", () => {
+  const t = run(begin(), scopedReview(["A", "trivial"], ["B", "trivial"], ["C", "records"]), scopedAnswer([["A", "accepted", "trivial"], ["B", "accepted", "trivial"], ["C", "accepted", "records"]]), observed, reviewOf());
+  const issues = [scoped("A", 1, "trivial"), scoped("B", 1, "trivial"), scoped("C", 1, "records")];
   assert.deepEqual(last(t), { kind: "CorrectInPlace", round: 2, issues });
   assert.ok(said(t).includes(prompts.correctingInPlaceLine("Work review 1", 2, issues)));
   const next = batched(t, corrected(["A", true], ["B", true], ["C", true]));
@@ -163,30 +163,30 @@ test("issue #269 (1): check and trivial corrections, then a review with no count
 });
 
 test("issue #269 (2): a correction reported not made becomes work, and the next end leaves for planning naming both", () => {
-  const t = run(begin(), scopedReview(["A", "check"], ["B", "trivial"]), scopedAnswer([["A", "accepted", "check"], ["B", "accepted", "trivial"]]), observed, reviewOf());
+  const t = run(begin(), scopedReview(["A", "trivial"], ["B", "trivial"]), scopedAnswer([["A", "accepted", "trivial"], ["B", "accepted", "trivial"]]), observed, reviewOf());
   const next = batched(t, corrected(["A", true], ["B", false]));
   assert.equal(last(next).kind, "CallReviewer");
   const ended = advance(next.state, reviewOf());
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-  assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 3, [scoped("B", 1, "work")], [scoped("A", 1, "check", 2)], 3)));
+  assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 3, [scoped("B", 1, "work")], [scoped("A", 1, "trivial", 2)], 3)));
 });
 
 test("issue #269 (3): a correction made in cycle 2 and a work correction accepted in cycle 3 leave together, the line naming both", () => {
-  const t = run(begin(), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  const t = run(begin(), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   const next = batched(t, corrected(["A", true]));
   const ended = run(next, scopedReview(["B", "work"]), scopedAnswer([["B", "accepted", "work"]]), observed, reviewOf());
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
-  const line = prompts.collectedLeaveLine("Work review 1", 4, [scoped("B", 3, "work")], [scoped("A", 1, "check", 2)], 4);
+  const line = prompts.collectedLeaveLine("Work review 1", 4, [scoped("B", 3, "work")], [scoped("A", 1, "trivial", 2)], 4);
   assert.ok(said(ended).includes(line), said(ended));
   assert.ok(line.includes("A") && line.includes("B"));
 });
 
 test("issue #269 (4): differing kinds of one id are work; a correction re-accepted after it was made is pending again", () => {
-  const differing = run(begin(), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed);
+  const differing = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed);
   assert.deepEqual(differing.state.collected, [scoped("A", 1, "work")]);
-  const t = run(begin(), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
-  const again = run(batched(t, corrected(["A", true])), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
-  assert.deepEqual(last(again), { kind: "CorrectInPlace", round: 4, issues: [scoped("A", 3, "check")] });
+  const t = run(begin(), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+  const again = run(batched(t, corrected(["A", true])), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+  assert.deepEqual(last(again), { kind: "CorrectInPlace", round: 4, issues: [scoped("A", 3, "trivial")] });
 });
 
 test("issue #269 (5): CorrectedInPlace outside a batch changes nothing", () => {
@@ -625,11 +625,11 @@ test("S11 (2): records, amended, then trivial: the next review with no counted i
   assert.ok(said(again).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 3, "work")], [scoped("A", 1, "records", 2)], 4)), said(again));
 });
 
-test("S11 (3): check, made, then check again is made again; then trivial instead leaves with revise", () => {
-  const t = run(begin(), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
-  const same = run(batched(t, corrected(["A", true])), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
-  assert.deepEqual(last(same), { kind: "CorrectInPlace", round: 4, issues: [scoped("A", 3, "check")] });
-  const other = run(batched(t, corrected(["A", true])), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+test("S11 (3): trivial, made, then trivial again is made again; then records instead leaves with revise", () => {
+  const t = run(begin(), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+  const same = run(batched(t, corrected(["A", true])), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+  assert.deepEqual(last(same), { kind: "CorrectInPlace", round: 4, issues: [scoped("A", 3, "trivial")] });
+  const other = run(batched(t, corrected(["A", true])), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
   assert.deepEqual(last(other), { kind: "Finish", result: "revise" });
 });
 
@@ -710,16 +710,16 @@ const settle = (t0: Transition): Transition => {
 };
 /** `run` with every boundary and observation between the events settled. */
 const runSettled = (first: Transition, ...events: TestEvent[]): Transition => settle(events.reduce((t, e) => settle(advanceState(t.state, completeAll(t.state, e))), first));
-/** Cycle 1 accepts A check and B with `bKind`; cycle 2 withdraws A beside a rejected Z; cycle 3 has no counted issue. */
-const withdrawnA = (bKind: "records" | "check"): Transition =>
-  runSettled(begin({}, 20), scopedReview(["A", "check"], ["B", bKind]), scopedAnswer([["A", "accepted", "check"], ["B", "accepted", bKind]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
+/** Cycle 1 accepts A with `aKind` and B with `bKind`; cycle 2 withdraws A beside a rejected Z; cycle 3 has no counted issue. */
+const withdrawnA = (bKind: "records" | "trivial", aKind: "records" | "trivial" = "trivial"): Transition =>
+  runSettled(begin({}, 20), scopedReview(["A", aKind], ["B", bKind]), scopedAnswer([["A", "accepted", aKind], ["B", "accepted", bKind]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
 
-for (const bKind of ["records", "check"] as const) {
-  test(`S19 (${bKind === "records" ? 1 : 2}): A check, withdrawn, B made through ${bKind === "records" ? "AmendRecords" : "CorrectInPlace"}, A accepted again trivial: revise naming A`, () => {
-    const t = withdrawnA(bKind);
+for (const bKind of ["records", "trivial"] as const) {
+  test(`S19 (${bKind === "records" ? 1 : 2}): A records, withdrawn, B made through ${bKind === "records" ? "AmendRecords" : "CorrectInPlace"}, A accepted again trivial: revise naming A`, () => {
+    const t = withdrawnA(bKind, "records");
     const batch = last(t);
     assert.deepEqual(batch, { kind: bKind === "records" ? "AmendRecords" : "CorrectInPlace", round: 3, issues: [scoped("B", 1, bKind)] });
-    assert.ok(said(t).includes(prompts.correctionsWithdrawnLine("Work review 1", [scoped("A", 1, "check")])), said(t));
+    assert.ok(said(t).includes(prompts.correctionsWithdrawnLine("Work review 1", [scoped("A", 1, "records")])), said(t));
     const line = bKind === "records" ? prompts.recordsAmendedLine("Work review 1", 3, [scoped("B", 1, bKind)]) : prompts.correctingInPlaceLine("Work review 1", 3, [scoped("B", 1, bKind)]);
     assert.ok(said(t).includes(line));
     const cycle4 = settle(batched(t, bKind === "records" ? amended : corrected(["B", true])));
@@ -731,23 +731,23 @@ for (const bKind of ["records", "check"] as const) {
   });
 }
 
-test("S19 (3): A withdrawn and accepted again with the same kind check is made in place", () => {
+test("S19 (3): A withdrawn and accepted again with the same kind trivial is made in place", () => {
   const cycle4 = settle(batched(withdrawnA("records"), amended));
-  const ended = runSettled(cycle4, scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
-  assert.deepEqual(last(ended), { kind: "CorrectInPlace", round: 5, issues: [scoped("A", 4, "check")] });
+  const ended = runSettled(cycle4, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+  assert.deepEqual(last(ended), { kind: "CorrectInPlace", round: 5, issues: [scoped("A", 4, "trivial")] });
 });
 
-test("S19 (4): A check reported not made, then accepted again check: revise naming A, never made in place", () => {
-  const t = run(begin({}, 20), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+test("S19 (4): A trivial reported not made, then accepted again trivial: revise naming A, never made in place", () => {
+  const t = run(begin({}, 20), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   const cycle3 = batched(t, corrected(["A", false]));
-  const ended = runSettled(cycle3, scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+  const ended = runSettled(cycle3, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   assert.ok(!ended.commands.some((c) => c.kind === "CorrectInPlace"));
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
   assert.ok(said(ended).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 1, "work")], [])), said(ended));
 });
 
-test("S19 (5): A check reported not made, then withdrawn: revise naming A", () => {
-  const t = run(begin({}, 20), scopedReview(["A", "check"]), scopedAnswer([["A", "accepted", "check"]]), observed, reviewOf());
+test("S19 (5): A trivial reported not made, then withdrawn: revise naming A", () => {
+  const t = run(begin({}, 20), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   const cycle3 = batched(t, corrected(["A", false]));
   const ended = runSettled(cycle3, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
   assert.deepEqual(last(ended), { kind: "Finish", result: "revise" });
@@ -765,7 +765,7 @@ test("S19 (property): over one id's acceptances, withdrawals and batches beside 
     { arbitrary: fc.boolean().map((m) => ({ kind: "empty" as const, aMade: m })), weight: 2 },
   );
   fc.assert(
-    fc.property(fc.constantFrom<"records" | "check">("records", "check"), fc.array(step, { minLength: 1, maxLength: 10 }), (bKind, steps) => {
+    fc.property(fc.constantFrom<"records" | "trivial">("records", "trivial"), fc.array(step, { minLength: 1, maxLength: 10 }), (bKind, steps) => {
       const history: S.CorrectionScope[] = [];
       // A withdrawn stays pending until the loop's end drops it, where nothing pending is work.
       let aPending = false;
@@ -817,7 +817,7 @@ test("S19 (property): over one id's acceptances, withdrawals and batches beside 
         assert.equal(last(t).kind, "CallReviewer", JSON.stringify(last(t)));
       }
     }),
-    { numRuns: 300, examples: [["records", [{ kind: "acceptA", scope: "check" }, { kind: "acceptB" }, { kind: "withdrawA" }, { kind: "empty", aMade: true }, { kind: "acceptA", scope: "trivial" }, { kind: "empty", aMade: true }]]] },
+    { numRuns: 300, examples: [["records", [{ kind: "acceptA", scope: "records" }, { kind: "acceptB" }, { kind: "withdrawA" }, { kind: "empty", aMade: true }, { kind: "acceptA", scope: "trivial" }, { kind: "empty", aMade: true }]]] },
   );
 });
 

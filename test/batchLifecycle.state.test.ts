@@ -59,7 +59,7 @@ const made = (t: Transition) => notified(t).flatMap((e) => (e._tag === "Correcti
 const CLAIMS = ["were made", "was made", "reviewed by", "reviews them", "reviews it"];
 
 test("W2-R2-1 (a) CorrectionsBatched, with outcomeFollows, precedes CorrectInPlace, and nothing says the corrections were made before the batch event", () => {
-  const t = run(begin(), reviewOf(["A", "check", "differs"]), answer(["A", "accepted", "check"]), observed, reviewOf());
+  const t = run(begin(), reviewOf(["A", "trivial", "differs"]), answer(["A", "accepted", "trivial"]), observed, reviewOf());
   assert.equal(last(t).kind, "CorrectInPlace");
   const kinds = t.commands.map((c) => (c.kind === "Notify" ? c.event._tag : c.kind));
   assert.ok(kinds.indexOf("CorrectionsBatched") < kinds.indexOf("CorrectInPlace"), kinds.join());
@@ -69,7 +69,7 @@ test("W2-R2-1 (a) CorrectionsBatched, with outcomeFollows, precedes CorrectInPla
 });
 
 test("W2-R2-1 (b) a correction reported not made: CorrectionsMade names it in notMade, and the recorded line names it as left for planning", () => {
-  let t = run(begin(), reviewOf(["A", "check", "differs"], ["B", "check", "differs"]), answer(["A", "accepted", "check"], ["B", "accepted", "check"]), observed, reviewOf());
+  let t = run(begin(), reviewOf(["A", "trivial", "differs"], ["B", "trivial", "differs"]), answer(["A", "accepted", "trivial"], ["B", "accepted", "trivial"]), observed, reviewOf());
   t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }, { id: "B", made: false }] });
   assert.deepEqual(made(t), [{ _tag: "CorrectionsMade", subject: { work: 1 }, round: 2, made: ["A"], notMade: ["B"] }]);
   const line = prompts.batchMadeLine("Work review 1", { round: 2, made: ["A"], notMade: ["B"] });
@@ -79,7 +79,7 @@ test("W2-R2-1 (b) a correction reported not made: CorrectionsMade names it in no
 });
 
 test("W2-R2-1 (c) the round limit right after a batch: the loop leaves with revise and no review, and names the correction made in place and not reviewed", () => {
-  let t = run(begin({ maxRounds: 2 }), reviewOf(["A", "check", "differs"]), answer(["A", "accepted", "check"]), observed, reviewOf());
+  let t = run(begin({ maxRounds: 2 }), reviewOf(["A", "trivial", "differs"]), answer(["A", "accepted", "trivial"]), observed, reviewOf());
   assert.equal(last(t).kind, "CorrectInPlace");
   t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }] });
   assert.deepEqual(last(t), { kind: "Finish", result: "revise" });
@@ -91,7 +91,7 @@ test("W2-R2-1 (c) the round limit right after a batch: the loop leaves with revi
 test("W2-R2-1 (d) a boundary answer read right after a batch that leaves for planning names the correction made in place and not reviewed", () => {
   // Cycle 1 rejects a work issue, so the idle limit of 1 opens its question beside the review.
   let t = drained(run(begin({ maxIdleRounds: 1 }), reviewOf(["Z", "work", "differs"]), answer(["Z", "rejected", "work"]), observed));
-  t = drained(run(t, reviewOf(["A", "check", "differs"]), answer(["A", "accepted", "check"]), observed));
+  t = drained(run(t, reviewOf(["A", "trivial", "differs"]), answer(["A", "accepted", "trivial"]), observed));
   t = drained(run(t, reviewOf()));
   assert.equal(last(t).kind, "CorrectInPlace", JSON.stringify(last(t)));
   const held = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }] });
@@ -103,7 +103,7 @@ test("W2-R2-1 (d) a boundary answer read right after a batch that leaves for pla
 });
 
 test("W2-R2-1 (e) where the batch call halts, nothing written after the scheduled line claims the corrections made or reviewed", () => {
-  for (const scope of ["records", "check"] as const) {
+  for (const scope of ["records", "trivial"] as const) {
     const t = run(begin(), reviewOf(["A", scope, "differs"]), answer(["A", "accepted", scope]), observed, reviewOf());
     assert.ok(["AmendRecords", "CorrectInPlace"].includes(last(t).kind), last(t).kind);
     assert.deepEqual(made(t), []);
@@ -122,7 +122,7 @@ test("W2-R2-1 (f) a dispute's answer for Codex's position read right after a bat
   // Cycle 1 accepts A and B (check); cycle 2 rejects Z and withdraws B's correction, a disputed self-correction opened
   // beside the review; cycle 3 raises nothing, so the boundary is read and A is made in place with the dispute still open.
   const response = answerWith([["Z", "rejected", "work"]], [withdraw("B")]);
-  let t = run(begin(), reviewOf(["A", "check", "differs"], ["B", "check", "differs"]), answer(["A", "accepted", "check"], ["B", "accepted", "check"]), observed, reviewOf(["Z", "work", "differs"]), response);
+  let t = run(begin(), reviewOf(["A", "trivial", "differs"], ["B", "trivial", "differs"]), answer(["A", "accepted", "trivial"], ["B", "accepted", "trivial"]), observed, reviewOf(["Z", "work", "differs"]), response);
   t = run(drained(settle(t, response)), reviewOf());
   const key = t.state.beside.find((b) => b.question.kind === "dispute")?.key;
   assert.ok(key !== undefined, JSON.stringify(t.commands.map((c) => c.kind)));

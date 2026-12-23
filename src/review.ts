@@ -87,7 +87,7 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    */
   amendRecords: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<void, RunError, Services>) | null;
   /**
-   * Issue #269: at the end of a collecting review whose pending corrections are all records, checks or trivial edits and
+   * Issue #269: at the end of a collecting review whose pending corrections are all records or trivial edits and
    * not all records, the call that makes them in place in the review's own session, with the cycle the batch is made
    * at; each correction made or not made. Null for every subject but the work.
    */

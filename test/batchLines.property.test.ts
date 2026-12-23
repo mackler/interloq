@@ -106,7 +106,7 @@ test("the rail line's texts", () => {
 
 // Issue #273, W1-R1-1-2 and W1-R5-1: the leave line's ending clause and made clause follow each correction's flag.
 test("the leave line says raised none exactly where no correction of its cycle was made without review, and calls a made correction reviewed only where a later cycle reviewed it", () => {
-  const entry = fc.record({ n: fc.integer({ min: 1, max: 99 }), round: fc.integer({ min: 1, max: 5 }), withoutReview: fc.boolean(), scope: fc.constantFrom<CollectedIssue["scope"]>("records", "check", "trivial", "work") });
+  const entry = fc.record({ n: fc.integer({ min: 1, max: 99 }), round: fc.integer({ min: 1, max: 5 }), withoutReview: fc.boolean(), scope: fc.constantFrom<CollectedIssue["scope"]>("records", "trivial", "work") });
   fc.assert(
     fc.property(fc.uniqueArray(entry, { minLength: 1, maxLength: 5, selector: (i) => i.n }), fc.uniqueArray(entry, { maxLength: 5, selector: (i) => i.n }), fc.integer({ min: 1, max: 6 }), fc.integer({ min: 0, max: 7 }), (rawIssues, rawMade, round, reviewedThrough) => {
       const issues = rawIssues.map((i): CollectedIssue => ({ id: `W1-R${i.round}-${i.n}` as IssueId, round: i.round, scope: i.scope, made: null, withoutReview: i.withoutReview }));

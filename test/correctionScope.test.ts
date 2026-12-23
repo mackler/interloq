@@ -47,12 +47,12 @@ test("amendableAfter ignores a rejected self-correction in a round that also rev
   assert.deepEqual(amendableAfter([A], log, 1), { amend: [A], withdrawn: [] });
 });
 
-// Issue #269: the code review's correction_scope has four kinds.
-import { Exit, Schema } from "effect";
+// Issue #269: the code review's correction_scope kinds (three since issue #293 removed check).
+import { Exit, Result, Schema } from "effect";
 import * as Sch from "../src/schema.ts";
 import { issue } from "./helpers.ts";
 
-for (const scope of ["check", "trivial"] as const) {
+for (const scope of ["records", "trivial"] as const) {
   test(`a code review's issue and disposition stating ${scope} decode`, () => {
     const decodedIssue = Schema.decodeUnknownExit(Sch.WorkIssue)({ ...issue("A"), [Sch.CORRECTION_SCOPE_FIELD]: scope });
     assert.ok(Exit.isSuccess(decodedIssue), String(decodedIssue));
@@ -63,16 +63,15 @@ for (const scope of ["check", "trivial"] as const) {
 }
 
 // Issue #269: agreedScope for every kind, and the problems of an in-place reply.
-test("both agents stating check on an accepted issue agree on check; differing kinds or a rejection are work", () => {
-  assert.equal(agreedScope(issueWith("check"), dispositionWith("accepted", "check")), "check");
+test("both agents stating trivial on an accepted issue agree on trivial; differing kinds or a rejection are work", () => {
   assert.equal(agreedScope(issueWith("trivial"), dispositionWith("partially_accepted", "trivial")), "trivial");
-  assert.equal(agreedScope(issueWith("trivial"), dispositionWith("accepted", "check")), "work");
+  assert.equal(agreedScope(issueWith("trivial"), dispositionWith("accepted", "records")), "work");
   assert.equal(agreedScope(issueWith("records"), dispositionWith("rejected", "records")), "work");
 });
 
 test("inPlaceProblems reports each kind, by kind and then by id", () => {
   const issues: CollectedIssue[] = [
-    { id: "A" as IssueId, round: 1, scope: "check", made: null, withoutReview: false },
+    { id: "A" as IssueId, round: 1, scope: "records", made: null, withoutReview: false },
     { id: "B" as IssueId, round: 1, scope: "trivial", made: null, withoutReview: false },
     { id: "C" as IssueId, round: 1, scope: "records", made: null, withoutReview: false },
     { id: "D" as IssueId, round: 1, scope: "records", made: null, withoutReview: false },
@@ -85,8 +84,8 @@ test("inPlaceProblems reports each kind, by kind and then by id", () => {
     { id: "E", outcome: { kind: "records", text: "t" } },
   ]);
   assert.deepEqual(got, [{ kind: "missing", id: "D" }, { kind: "unknown", id: "E" }, { kind: "duplicate", id: "C" }, { kind: "wrongKind", id: "A" }, { kind: "blank", id: "B" }]);
-  assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: false, result: "" } }]), [{ kind: "blank", id: "A" }]);
-  assert.deepEqual(inPlaceProblems(issues.slice(0, 1), [{ id: "A", outcome: { kind: "check", command: "npm test", passed: true, result: "ok" } }]), []);
+  assert.deepEqual(inPlaceProblems(issues.slice(1, 2), [{ id: "B", outcome: { kind: "trivial", change: "a typo", commit: " " } }]), [{ kind: "blank", id: "B" }]);
+  assert.deepEqual(inPlaceProblems(issues.slice(1, 2), [{ id: "B", outcome: { kind: "trivial", change: "a typo", commit: "abc1234" } }]), []);
 });
 
 // Issue #269, S34: an answer for Codex's position taken after the loop ends a made correction's exemption.
@@ -122,14 +121,22 @@ test("a records issue with an effect on the work counts until the report was cor
   assert.equal(uncountedRecords(stated("records", DIFFERS), true), true);
   assert.equal(uncountedRecords(stated("records", null), true), true);
 });
-test("check, trivial, work and an unstated scope always count", () => {
-  for (const scope of ["check", "trivial", "work", null] as const) {
+test("trivial, work and an unstated scope always count", () => {
+  for (const scope of ["trivial", "work", null] as const) {
     assert.equal(uncountedRecords(stated(scope, NONE), false), false);
     assert.equal(uncountedRecords(stated(scope, NONE), true), false);
   }
 });
 test("uncountedIds names the review's uncounted issues", () => {
-  const review = { issues: [stated("records", NONE, "A"), stated("records", DIFFERS, "B"), stated("check", NONE, "C"), stated(null, NONE, "D")] };
+  const review = { issues: [stated("records", NONE, "A"), stated("records", DIFFERS, "B"), stated("trivial", NONE, "C"), stated(null, NONE, "D")] };
   assert.deepEqual([...uncountedIds(review, false)], ["A"]);
   assert.deepEqual([...uncountedIds(review, true)].sort(), ["A", "B"]);
+});
+
+// Issue #293: the kind check is no longer a correction scope or an in-place outcome.
+test("a correction scope or an in-place outcome of kind check does not decode", () => {
+  const decode = (schema: Schema.Top, value: unknown) => Schema.decodeUnknownResult(schema as unknown as Schema.Decoder<unknown>)(value);
+  assert.ok(Result.isFailure(decode(Sch.CorrectionScope, "check")));
+  assert.ok(Result.isFailure(decode(Sch.InPlaceOutcome, { kind: "check", command: "c", passed: true, result: "r" })));
+  assert.ok(Result.isSuccess(decode(Sch.CorrectionScope, "trivial")));
 });

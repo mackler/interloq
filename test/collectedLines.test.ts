@@ -53,11 +53,12 @@ test("the withdrawn line names each id and its cycle, and that Interloq did not 
 
 // Issue #269: the lines of corrections made in place, and the leave line's clause naming those already made.
 test("the in-place lines and the leave line's made clause, as the plan words them (role names)", () => {
-  const check: CollectedIssue = { ...one, scope: "check" };
+  const check: CollectedIssue = { ...one, scope: "trivial" };
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 2, [check]),
-    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections are records, checks to run or trivial edits, and raised none in cycle 2; Interloq asks the implementer to make them in this review's session, and cycle 3 is to review them.",
+    "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections are records or trivial edits, and raised none in cycle 2; Interloq asks the implementer to make them in this review's session, and cycle 3 is to review them.",
   );
+  assert.ok(!prompts.correctingInPlaceLine("Work review 1", 2, [check]).includes("checks to run"));
   assert.equal(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...check, made: 2 }]), "Work review 1 made 1 correction in place (W1-R1-S1-1, cycle 1) and raised none in cycle 3; Interloq goes on without a new plan.");
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [one], []), prompts.collectedLeaveLine("Work review 1", 2, [one]));
   const leave = prompts.collectedLeaveLine("Work review 1", 4, [{ ...one, id: "W1-R3-1" as IssueId, round: 3 }], [{ ...check, made: 2 }]);
@@ -68,7 +69,7 @@ test("the in-place lines (property) name every id with its cycle and the ending 
   const issue = fc.record({ n: fc.integer({ min: 1, max: 9 }), round: fc.integer({ min: 1, max: 6 }) });
   fc.assert(
     fc.property(fc.uniqueArray(issue, { minLength: 1, maxLength: 6, selector: (i) => i.n }), fc.integer({ min: 1, max: 9 }), (raw, ending) => {
-      const issues = raw.map((i): CollectedIssue => ({ id: `W1-R${i.round}-${i.n}` as IssueId, round: i.round, scope: "check", made: null, withoutReview: false }));
+      const issues = raw.map((i): CollectedIssue => ({ id: `W1-R${i.round}-${i.n}` as IssueId, round: i.round, scope: "trivial", made: null, withoutReview: false }));
       const made = issues.map((i) => ({ ...i, made: ending - 1 }));
       for (const line of [prompts.correctingInPlaceLine("Work review 1", ending, issues), prompts.madeInPlaceConvergedLine("Work review 1", ending, made), prompts.collectedLeaveLine("Work review 1", ending, [one], made)]) {
         for (const i of issues) assert.match(line, new RegExp(`${i.id}[^;)]*cycle ${i.round}\\b`), line);
@@ -95,14 +96,14 @@ test("the batch lines in their three cases, the all-reviewed case unchanged (rol
     prompts.recordsAmendedLine("Work review 1", 3, [reviewed]),
     "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 3; Interloq asks the implementer to amend the report, and cycle 4 is to review it.",
   );
-  const check: CollectedIssue = { ...one, id: "W1-R2-1" as IssueId, round: 2, scope: "check" };
+  const check: CollectedIssue = { ...one, id: "W1-R2-1" as IssueId, round: 2, scope: "trivial" };
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 3, [check, exempt]),
-    "Work review 1 accepted 2 issues (W1-R2-1, cycle 2; W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; cycle 4 is to review W1-R2-1, and W1-R3-1 is to be made without review.",
+    "Work review 1 accepted 2 issues (W1-R2-1, cycle 2; W1-R3-1, cycle 3) whose corrections are records or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; cycle 4 is to review W1-R2-1, and W1-R3-1 is to be made without review.",
   );
   assert.equal(
     prompts.correctingInPlaceLine("Work review 1", 3, [exempt]),
-    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections are records, checks to run or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; no correction needs review, so no further cycle is to follow.",
+    "Work review 1 accepted 1 issue (W1-R3-1, cycle 3) whose corrections are records or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; no correction needs review, so no further cycle is to follow.",
   );
   assert.equal(
     prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...exempt, made: 3 }]),
@@ -122,7 +123,7 @@ test("the leave line names a closing round and splits the made corrections by wh
   assert.ok(a.includes("raised no counted issue in cycle 2"), a);
   assert.ok(!a.includes("raised none in cycle 2"), a);
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [work]), "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) and raised none in cycle 2; Interloq returns to planning to carry it out.");
-  const reviewedMade: CollectedIssue = { id: "W1-R1-2" as IssueId, round: 1, scope: "check", made: 1, withoutReview: false };
+  const reviewedMade: CollectedIssue = { id: "W1-R1-2" as IssueId, round: 1, scope: "trivial", made: 1, withoutReview: false };
   const unreviewedMade: CollectedIssue = { id: "W1-R1-3" as IssueId, round: 1, scope: "records", made: 1, withoutReview: true };
   // (b) every made correction made without review.
   const b = prompts.collectedLeaveLine("Work review 1", 3, [work], [unreviewedMade]);

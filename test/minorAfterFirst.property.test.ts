@@ -170,11 +170,11 @@ test("(property) a later minor-only cycle's disputes are not investigated, and t
 });
 
 /**
- * W2-R2-1, W2-R2-2-1 (property): cycle 1's corrections, each records, check or trivial and accepted with that scope, are
+ * W2-R2-1, W2-R2-2-1 (property): cycle 1's corrections, each records or trivial and accepted with that scope, are
  * all withdrawn by rejected self-corrections in a later cycle of fresh minor issues rejected: the review converges, makes
  * nothing, and names the cycle's minor issues after the withdrawal line.
  */
-const IN_PLACE_SCOPES = ["records", "check", "trivial"] as const;
+const IN_PLACE_SCOPES = ["records", "trivial"] as const;
 test("(property) a later minor-only cycle that withdraws every pending correction names its minor issues", () => {
   fc.assert(
     fc.property(

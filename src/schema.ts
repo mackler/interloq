@@ -105,12 +105,11 @@ export const EffectDisposition = Schema.Struct({ ...Disposition.fields, [WORK_EF
 export const CORRECTION_SCOPE_FIELD = "correction_scope";
 /**
  * What carrying out an accepted correction of the code review changes (issues #267 and #269): `records`, only the
- * execution's report; `check`, a check command a step names, or its selection rule selects, was not run or its result
- * was not reported, so carrying it out runs the command and records the result, and nothing in the project changes;
- * `trivial`, an edit in the project of a line or a few, mechanical, that needs no test written first; `work`, everything
- * else. A kind other than `work` stands only where both agents state it (agreedScope of src/correctionScope.ts).
+ * execution's report; `trivial`, an edit in the project of a line or a few, mechanical, that needs no test written first; `work`, everything
+ * else. A kind other than `work` stands only where both agents state it (agreedScope of src/correctionScope.ts). Issue
+ * #293 removed `check`, a step's check not run or not reported, since the code review judges no step's checks (#281).
  */
-export const CorrectionScope = Schema.Literals(["work", "records", "check", "trivial"]);
+export const CorrectionScope = Schema.Literals(["work", "records", "trivial"]);
 export type CorrectionScope = typeof CorrectionScope.Type;
 /** An issue of the code review (issue #267): the effect issue with Codex's statement of where its correction lands. */
 export const WorkIssue = Schema.Struct({ ...EffectIssue.fields, [CORRECTION_SCOPE_FIELD]: CorrectionScope });
@@ -130,13 +129,12 @@ export const ReportAmendmentFile = Schema.Struct({ version: Schema.Literal(2), p
 export type ReportAmendmentFile = typeof ReportAmendmentFile.Type;
 /**
  * Issue #269: what Claude Code did with one correction of a code review made in place: the report's text (`records`), a
- * check command run with whether it passed and what it reported (`check`), a trivial edit with its commit (`trivial`), or
- * `notMade`, a correction not what its kind said or that could not be carried out. Plain strings and booleans, as
+ * trivial edit with its commit (`trivial`), or `notMade`, a correction not what its kind said or that could not be
+ * carried out (issue #293 removed `check`). Plain strings and booleans, as
  * Codex's strict mode wants; inPlaceValidation of src/subjects.ts refuses a blank field.
  */
 export const InPlaceOutcome = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("records"), text: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("check"), command: Schema.String, passed: Schema.Boolean, result: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("trivial"), change: Schema.String, commit: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("notMade"), reason: Schema.String }),
 ]);

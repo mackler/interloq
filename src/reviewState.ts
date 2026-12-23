@@ -165,7 +165,7 @@ export type BesideQuestion =
 export type Beside = Readonly<{ key: BesideKey; question: BesideQuestion }>;
 /**
  * Issue #243: an end of the loop held until the boundary is drained; `final`, the commands said only when it ends.
- * Issues #267 and #269: or a collecting loop's end at cycle `round` whose pending corrections are all records, checks or
+ * Issues #267 and #269: or a collecting loop's end at cycle `round` whose pending corrections are all records or
  * trivial edits, whose batch is decided only after the answers are read (correctOrFinish), so a pending batch can only
  * be a converged end.
  */
