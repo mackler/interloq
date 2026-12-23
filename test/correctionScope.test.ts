@@ -139,4 +139,10 @@ test("a correction scope or an in-place outcome of kind check does not decode", 
   assert.ok(Result.isFailure(decode(Sch.CorrectionScope, "check")));
   assert.ok(Result.isFailure(decode(Sch.InPlaceOutcome, { kind: "check", command: "c", passed: true, result: "r" })));
   assert.ok(Result.isSuccess(decode(Sch.CorrectionScope, "trivial")));
+  const workIssue = (scope: string) => ({ ...issue("A"), [Sch.WORK_EFFECT_FIELD]: { kind: "none" }, [Sch.CORRECTION_SCOPE_FIELD]: scope });
+  assert.ok(Result.isFailure(decode(Sch.WorkIssue, workIssue("check"))));
+  assert.ok(Result.isSuccess(decode(Sch.WorkIssue, workIssue("trivial"))));
+  const workDisposition = (scope: string) => ({ id: "A", action: "accepted", rationale: "r", duplicate_of: "", reverses: "", concern: "c", remedy: "m", resolution: null, task_dispute: false, [Sch.WORK_EFFECT_FIELD]: { kind: "none" }, [Sch.CORRECTION_SCOPE_FIELD]: scope });
+  assert.ok(Result.isFailure(decode(Sch.WorkDisposition, workDisposition("check"))));
+  assert.ok(Result.isSuccess(decode(Sch.WorkDisposition, workDisposition("trivial"))));
 });

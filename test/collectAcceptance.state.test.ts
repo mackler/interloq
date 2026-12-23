@@ -139,7 +139,7 @@ test("issue #267 (1), issue #269: a correction both agents state records amends 
   assert.ok(!said(ended).includes(prompts.reviewConvergedMarkdown("Work review 1", 3, "changes.diff", prompts.passNoun({ work: 1 }))));
 });
 
-// Issue #269: checks and trivial edits are made in place too, and reviewed in the next cycle; a work correction leaves with all.
+// Issue #269: records and trivial edits are made in place too, and reviewed in the next cycle; a work correction leaves with all.
 const scoped = (id: string, round: number, scope: S.CorrectionScope, made: number | null = null) => ({ id: id as IssueId, round, scope, made, withoutReview: false });
 /** S33: a response event carrying one question of Claude Code's own for the developer. */
 const withQuestion = (e: TestEvent): TestEvent => {

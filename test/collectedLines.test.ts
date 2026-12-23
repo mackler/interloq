@@ -53,15 +53,15 @@ test("the withdrawn line names each id and its cycle, and that Interloq did not 
 
 // Issue #269: the lines of corrections made in place, and the leave line's clause naming those already made.
 test("the in-place lines and the leave line's made clause, as the plan words them (role names)", () => {
-  const check: CollectedIssue = { ...one, scope: "trivial" };
+  const trivialIssue: CollectedIssue = { ...one, scope: "trivial" };
   assert.equal(
-    prompts.correctingInPlaceLine("Work review 1", 2, [check]),
+    prompts.correctingInPlaceLine("Work review 1", 2, [trivialIssue]),
     "Work review 1 accepted 1 issue (W1-R1-S1-1, cycle 1) whose corrections are records or trivial edits, and raised none in cycle 2; Interloq asks the implementer to make them in this review's session, and cycle 3 is to review them.",
   );
-  assert.ok(!prompts.correctingInPlaceLine("Work review 1", 2, [check]).includes("checks to run"));
-  assert.equal(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...check, made: 2 }]), "Work review 1 made 1 correction in place (W1-R1-S1-1, cycle 1) and raised none in cycle 3; Interloq goes on without a new plan.");
+  assert.ok(!prompts.correctingInPlaceLine("Work review 1", 2, [trivialIssue]).includes("checks to run"));
+  assert.equal(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...trivialIssue, made: 2 }]), "Work review 1 made 1 correction in place (W1-R1-S1-1, cycle 1) and raised none in cycle 3; Interloq goes on without a new plan.");
   assert.equal(prompts.collectedLeaveLine("Work review 1", 2, [one], []), prompts.collectedLeaveLine("Work review 1", 2, [one]));
-  const leave = prompts.collectedLeaveLine("Work review 1", 4, [{ ...one, id: "W1-R3-1" as IssueId, round: 3 }], [{ ...check, made: 2 }]);
+  const leave = prompts.collectedLeaveLine("Work review 1", 4, [{ ...one, id: "W1-R3-1" as IssueId, round: 3 }], [{ ...trivialIssue, made: 2 }]);
   assert.ok(leave.includes("W1-R3-1, cycle 3") && leave.includes("W1-R1-S1-1") && leave.includes("made in place"), leave);
 });
 
@@ -96,9 +96,9 @@ test("the batch lines in their three cases, the all-reviewed case unchanged (rol
     prompts.recordsAmendedLine("Work review 1", 3, [reviewed]),
     "Work review 1 accepted 1 issue (W1-R1-1, cycle 1) whose corrections change only the execution's report, and raised none in cycle 3; Interloq asks the implementer to amend the report, and cycle 4 is to review it.",
   );
-  const check: CollectedIssue = { ...one, id: "W1-R2-1" as IssueId, round: 2, scope: "trivial" };
+  const trivialIssue: CollectedIssue = { ...one, id: "W1-R2-1" as IssueId, round: 2, scope: "trivial" };
   assert.equal(
-    prompts.correctingInPlaceLine("Work review 1", 3, [check, exempt]),
+    prompts.correctingInPlaceLine("Work review 1", 3, [trivialIssue, exempt]),
     "Work review 1 accepted 2 issues (W1-R2-1, cycle 2; W1-R3-1, cycle 3) whose corrections are records or trivial edits, and raised no counted issue in cycle 3; Interloq asks the implementer to make them in this review's session; cycle 4 is to review W1-R2-1, and W1-R3-1 is to be made without review.",
   );
   assert.equal(
