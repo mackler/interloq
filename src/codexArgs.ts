@@ -40,11 +40,13 @@ export const codexArgs = ({ options: o, threadId, outputSchemaFile }: CodexArgsI
     ...(o.additionalDirectories ?? []).flatMap((dir) => ["--add-dir", dir]),
     ...given(o.skipGitRepoCheck, () => ["--skip-git-repo-check"]),
     ...given(outputSchemaFile, (file) => ["--output-schema", file]),
-    ...given(o.modelReasoningEffort, (effort) => config(`model_reasoning_effort="${effort}"`)),
     ...(o.networkAccessEnabled === undefined ? [] : config(`sandbox_workspace_write.network_access=${o.networkAccessEnabled}`)),
     ...webSearch,
     ...given(o.approvalPolicy, (policy) => config(`approval_policy="${policy}"`)),
-    ...given(threadId, (id) => ["resume", id]),
+    // The SDK puts the effort after the approval policy, as `--effort` where the CLI's help names it and as a setting
+    // otherwise; Interloq sends no effort to Codex, and the setting form is what the seam's recording executable gets.
+    ...given(o.modelReasoningEffort, (effort) => config(`model_reasoning_effort="${effort}"`)),
+    ...given(threadId, (id) => ["resume", "--", id]),
   ];
 };
 

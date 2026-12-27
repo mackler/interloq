@@ -23,10 +23,10 @@ test("codexArgs: a first turn with the options startPhase passes, with and witho
   ]);
 });
 
-test("codexArgs: a resumed turn ends with resume and the thread's id", () => {
+test("codexArgs: a resumed turn ends with resume, --, and the thread's id", () => {
   assert.deepEqual(codexArgs({ options: START, threadId: "th-1", outputSchemaFile: "/s.json" }), [
     "exec", "--experimental-json", "--sandbox", "danger-full-access", "--cd", "/proj",
-    "--output-schema", "/s.json", "--config", 'approval_policy="never"', "resume", "th-1",
+    "--output-schema", "/s.json", "--config", 'approval_policy="never"', "resume", "--", "th-1",
   ]);
 });
 
@@ -60,7 +60,7 @@ test("property: codexArgs begins with exec --experimental-json, resumes iff a th
       const args = codexArgs({ options: o, threadId, outputSchemaFile: null });
       assert.deepEqual(args.slice(0, 2), ["exec", "--experimental-json"]);
       const at = args.indexOf("resume");
-      assert.equal(threadId !== null, at >= 0 && args[at + 1] === threadId);
+      assert.equal(threadId !== null, at >= 0 && args[at + 1] === "--" && args[at + 2] === threadId);
       if (o.model) assert.ok(args.includes("--model") && args.includes(o.model));
       if (o.sandboxMode) assert.ok(args.includes("--sandbox"));
       if (o.workingDirectory) assert.equal(args[args.indexOf("--cd") + 1], o.workingDirectory);

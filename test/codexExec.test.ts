@@ -135,7 +135,7 @@ test("a successful turn: the events in order, the thread's id, the usage's defau
 
   await consume((await thread.runStreamed("again")).events);
   const resumed = JSON.parse(fs.readFileSync(record, "utf8"));
-  assert.deepEqual(resumed.argv.slice(-2), ["resume", "th-1"]);
+  assert.deepEqual(resumed.argv.slice(-3), ["resume", "--", "th-1"]);
 });
 
 test("a nonzero exit with no write error rejects with the Codex CLI exit text, and the schema file is removed", async () => {

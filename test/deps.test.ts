@@ -38,6 +38,15 @@ test("the installed effect version is the pinned one", () => {
   }
 });
 
+// The two agents' SDKs, pinned exactly because the facts of CLAUDE.md were established on those versions.
+for (const name of ["@anthropic-ai/claude-agent-sdk", "@openai/codex-sdk"] as const) {
+  test(`${name} is a dependency pinned to an exact version and the installed version matches`, () => {
+    const pinned = dependencies()[name];
+    assert.match(pinned ?? "(absent)", /^\d+\.\d+\.\d+$/, `${name} is not pinned to an exact version`);
+    assert.equal(readJson(`node_modules/${name}/package.json`)?.version, pinned, `installed ${name} differs from the pinned version`);
+  });
+}
+
 // The devDependencies, each pinned exactly: fast-check (property tests) and those the developer instructed for the web GUI.
 const PINNED_DEV = ["fast-check", "svelte", "vite", "@sveltejs/vite-plugin-svelte", "vitest", "@playwright/test", "marked", "dompurify", "m3-svelte", "vite-plugin-functions-mixins", "jsdom", "svelte-check"] as const;
 
