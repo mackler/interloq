@@ -1255,6 +1255,12 @@ export const REPORT_INVENTORY_SENTENCE = "A step that requires the execution's r
 export const REPORT_INVENTORY_RULE = `No step requires the execution's report to hold an exhaustive inventory. ${REPORT_INVENTORY_SENTENCE}`;
 /** Issue #273: the plan review's criterion, built from REPORT_INVENTORY_SENTENCE. */
 export const REPORT_INVENTORY_REVIEW_CRITERION = `Raise an issue for a remaining step that requires the execution's report to hold an exhaustive inventory, naming as its remedy a check a reviewer can repeat in one command with its expected result. ${REPORT_INVENTORY_SENTENCE}`;
+/** Issue #298: why no step asks the execution's report to record facts as evidence of its work. */
+export const REPORT_FACTS_SENTENCE = "A step does not ask the execution's report to record facts as evidence of its work, beyond the checks and the test-first record the report already carries (for example, that a command has a given option, or which reference files were read): what a step must establish is established by the project's files, its tests or its named checks, and a fact left to the report has no natural end, since each review can find one the report does not state while nothing in the work would differ.";
+/** Issue #298: the plan writer's rule, built from REPORT_FACTS_SENTENCE. */
+export const REPORT_FACTS_RULE = `No step asks the execution's report to record facts as evidence of its work. ${REPORT_FACTS_SENTENCE}`;
+/** Issue #298: the plan review's criterion, built from REPORT_FACTS_SENTENCE. */
+export const REPORT_FACTS_REVIEW_CRITERION = `Raise an issue for a remaining step that asks the execution's report to record facts as evidence of its work, naming as its remedy the project's file, test or named check that establishes them. ${REPORT_FACTS_SENTENCE}`;
 export const TEST_FIRST_RULE =
   `Every code step's text states, in this order, the types it settles where they apply, each test that specifies its change with the failure expected of each, and its refactor, and the step is carried out in that order. ${TYPES_FIRST_SENTENCE} ${TESTS_FIRST_SENTENCE} ${LEAST_CODE_SENTENCE} ${REFACTOR_SENTENCE} ${END_TO_END_SENTENCE} ${CODE_STEP_SENTENCE} ${TYPE_CHECKER_SENTENCE}`;
 /** The plan review's criterion, the counterpart of TEST_FIRST_RULE, judged in the writer's own words. */
@@ -1319,6 +1325,7 @@ ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${planIdRule(root)}${extra === null ? "" : `\n${extra}`}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
@@ -1334,6 +1341,7 @@ ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${planIdRule(root)}
 ${phase === null ? "" : `${keepCorrectionsApplyRule(root, pathOf({ kind: "log", subject: { plan: phase } }))}\n`}Do not modify any file.
 Return an empty questions_for_user array.`;
@@ -1364,8 +1372,10 @@ ${COMMIT_STEP_REVIEW_CRITERION}
 The plan writer was given this rule on how a code step is developed:
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${TEST_FIRST_REVIEW_CRITERION}
 ${REPORT_INVENTORY_REVIEW_CRITERION}
+${REPORT_FACTS_REVIEW_CRITERION}
 The plan writer was given this rule on its questions to the user:
 ${PLAN_QUESTIONS_RULE}
 ${PLAN_QUESTIONS_REVIEW_CRITERION}
@@ -1625,10 +1635,16 @@ export const STEP_CHECKS_NOT_JUDGED = `This review does not judge whether a step
 export const STEP_CHECKS_REVIEW_CLAUSE = `Raise no issue whose only content is that such a check was not run or its result not reported. Where you raise one anyway, state its ${WORK_EFFECT_FIELD} as { "kind": "none" }, since nothing in the work would differ.`;
 /** Issue #293: Claude Code's clause on a step's checks, after STEP_CHECKS_NOT_JUDGED. */
 export const STEP_CHECKS_RESPONSE_CLAUSE = `Where Codex raises such an issue anyway, answer it no_change_needed and state your ${WORK_EFFECT_FIELD} as { "kind": "none" }, since nothing in the work would differ.`;
+/** Issue #298: the sentence every part of the code review states, that it does not judge whether the execution's report records a fact a step asked it to record. */
+export const REPORT_FACTS_NOT_JUDGED = "This review does not judge whether the execution's report records a fact a step asked it to record: what a step must establish is established by the project's files, its tests or its named checks, which the review reads in the change itself.";
+/** Issue #298: Codex's clause on a fact a step asked the report to record, after REPORT_FACTS_NOT_JUDGED. */
+export const REPORT_FACTS_REVIEW_CLAUSE = `Raise no issue whose only content is that the execution's report lacks a fact a step asked it to record. Where you raise one anyway, state its ${WORK_EFFECT_FIELD} as { "kind": "none" }, since nothing in the work would differ.`;
+/** Issue #298: Claude Code's clause on a fact a step asked the report to record, after REPORT_FACTS_NOT_JUDGED. */
+export const REPORT_FACTS_RESPONSE_CLAUSE = `Where Codex raises anyway an issue whose only content is that the execution's report lacks a fact a step asked it to record, answer it no_change_needed and state your ${WORK_EFFECT_FIELD} as { "kind": "none" }, since nothing in the work would differ.`;
 /** Issues #267 and #269: Codex's rule on stating what carrying out each issue's correction changes, in the code review. */
-export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: what carrying out its correction would change, one of three kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${STEP_CHECKS_NOT_JUDGED} ${STEP_CHECKS_REVIEW_CLAUSE} ${CORRECTION_SCOPE_CONSEQUENCES}`;
+export const correctionScopeReviewRule = `Every issue has ${CORRECTION_SCOPE_FIELD}: what carrying out its correction would change, one of three kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${STEP_CHECKS_NOT_JUDGED} ${STEP_CHECKS_REVIEW_CLAUSE} ${REPORT_FACTS_NOT_JUDGED} ${REPORT_FACTS_REVIEW_CLAUSE} ${CORRECTION_SCOPE_CONSEQUENCES}`;
 /** Issues #267 and #269: Claude Code's rule on stating what carrying out each correction it accepts changes, in the code review's response. */
-export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: what carrying out the correction you accept would change, one of three kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${STEP_CHECKS_NOT_JUDGED} ${STEP_CHECKS_RESPONSE_CLAUSE} It is ignored on a disposition that does not accept the issue. ${CORRECTION_SCOPE_CONSEQUENCES}`;
+export const CORRECTION_SCOPE_RESPONSE_RULE = `Every disposition has ${CORRECTION_SCOPE_FIELD}: what carrying out the correction you accept would change, one of three kinds. ${CORRECTION_SCOPE_DEFINITIONS} ${STEP_CHECKS_NOT_JUDGED} ${STEP_CHECKS_RESPONSE_CLAUSE} ${REPORT_FACTS_NOT_JUDGED} ${REPORT_FACTS_RESPONSE_CLAUSE} It is ignored on a disposition that does not accept the issue. ${CORRECTION_SCOPE_CONSEQUENCES}`;
 /** Issue #183: Claude Code's rule on stating a disposition's effect on the work, in the plan's and the work's responses. */
 export const WORK_EFFECT_RESPONSE_RULE = `Every disposition has ${WORK_EFFECT_FIELD}. On a disposition that does not accept the issue in full, state what would differ in the work (for the plan, in the work the plan would produce) if Codex's position were adopted, naming the code, tests, files committed or delivered behavior, as { "kind": "differs", "difference": … }, or give { "kind": "none" } where nothing would differ. On an accepted disposition it is ignored. A disagreement on which both you and Codex state that nothing in the work would differ is not put to the user, and your disposition stands; where either of you names a difference, the user decides, and his options name that difference. State a difference only where one exists: a stated difference stops the run to ask the user.`;
 
@@ -1644,6 +1660,7 @@ ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${planIdRule(root)}
 Do not modify any file.`;
 }
@@ -2710,6 +2727,7 @@ ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${planIdRule(root)}
 If no change to the plan is required, return it as it is. Do not modify any file. Do not implement anything.
 ${questions}
@@ -5339,6 +5357,7 @@ ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
+${REPORT_FACTS_RULE}
 ${planIdRule(root)}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
