@@ -82,11 +82,16 @@ test("no scope rule, work response or in-place prompt offers a check to run as a
     respondText,
     prompts.inPlaceCorrectionPrompt(TEST_ROOT, 1, 1, collected as never, [], outcome, S.NO_STEP_CHECKS),
     prompts.IN_PLACE_RULE,
-    prompts.inPlaceReviewText(record, TEST_ROOT),
+    prompts.batchReviewPrompt(TEST_ROOT, 1, 2, record, ""),
   ];
   for (const text of texts) {
     assert.ok(!text.includes('"check"'), text);
     assert.ok(!text.includes("was not run or its result was not reported"), text);
   }
   for (const rule of [prompts.correctionScopeReviewRule, prompts.CORRECTION_SCOPE_RESPONSE_RULE]) assert.match(rule, /one of three kinds/);
+});
+
+test("issue #300: the without-review sentence names a records-only batch made without review and the batch reviewed alone", () => {
+  assert.match(prompts.WITHOUT_REVIEW_SENTENCE, /a batch whose corrections are all "records" corrections/);
+  assert.match(prompts.WITHOUT_REVIEW_SENTENCE, /one request over the batch alone/);
 });

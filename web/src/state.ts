@@ -860,12 +860,15 @@ type BatchEvent =
   | Readonly<{ kind: "made"; outcome: BatchOutcome }>
   | Readonly<{ kind: "reviewed"; round: number }>
   | Readonly<{ kind: "closed" }>;
-/** W2-R2-1: a scheduled batch with its outcome: pending review where it made a correction the next cycle is to review. */
+/**
+ * W2-R2-1: a scheduled batch with its outcome: pending review where a correction it made, or (issue #300) one it reported
+ * not made, is among those the next cycle's batch request is to review.
+ */
 const madeBatch = (b: Extract<BatchShown, { _tag: "Scheduled" }>, outcome: BatchOutcome): BatchShown => ({
   _tag: "Made",
   batch: b.batch,
   outcome,
-  review: !outcome.made.some((id) => b.batch.reviewed.includes(id)) ? "none" : b.ended ? "notReviewed" : "pending",
+  review: ![...outcome.made, ...outcome.notMade].some((id) => b.batch.reviewed.includes(id)) ? "none" : b.ended ? "notReviewed" : "pending",
 });
 /** W2-R2-1: a loop's batches after one event, the one place their state changes; a batch claims only what the events established. */
 const batchesAfter = (batches: readonly BatchShown[], e: BatchEvent): readonly BatchShown[] => {

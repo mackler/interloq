@@ -476,6 +476,14 @@ export interface StoreShape {
   codeReviewRecords(): Effect.Effect<readonly CodeReviewRecord[], StoreError>;
   /** Issue #252: the latest code review before `phase` whose recorded tree git still has; null where none. */
   reviewedTreeBefore(phase: number): Effect.Effect<ReviewedTree | null, StoreError>;
+  /**
+   * Issue #300: writes work-review-<phase>/in-place-<round>.diff, the change from the tree recorded in
+   * work-review-<phase>/tree.json (the tree the previous cycle reviewed) to the current tree; "" where there is no
+   * baseline or no tree.json. Called after a batch and before changeRecord rewrites tree.json.
+   */
+  batchChangeRecord(phase: number, round: number): Effect.Effect<void, StoreError>;
+  /** Issue #300: the text of work-review-<phase>/in-place-<round>.diff, "" where it does not exist. */
+  readBatchChange(phase: number, round: number): Effect.Effect<string, StoreError>;
   /** The text of work-review-<phase>/changes.diff, for the prompt of a read-only work response ("" when it does not exist). */
   readChangeRecord(phase: number): Effect.Effect<string, StoreError>;
   /** The text of user-decisions.md, for the prompt of a read-only work response (issue #122; "" when it does not exist). */

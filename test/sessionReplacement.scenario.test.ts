@@ -82,7 +82,8 @@ test("(d) a second batch's in-place call refused on the code review's continued 
       { output: { corrections: [{ id: B, outcome: { kind: "trivial", change: "c", commit: "abc" } }] } },
     ],
     reviews: [empty(), empty(), empty(), empty(), empty(), empty()],
-    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(D, "trivial")] }, empty(), { issues: [scoped(B, "trivial")] }, empty(), empty()] },
+    // Issue #300: cycle 3, after the first batch, is the batch request alone, which raises B.
+    partReviews: { "stage-1": [{ issues: [scoped(A, "records"), scoped(D, "trivial")] }, empty(), empty(), empty()], batch: [{ issues: [scoped(B, "trivial")] }] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-2000));
   const refused = probe.planner.prompts.at(-2)!;

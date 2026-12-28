@@ -93,17 +93,22 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    */
   correctInPlace: ((round: number, issues: readonly CollectedIssue[]) => Effect.Effect<readonly Readonly<{ id: string; made: boolean }>[], RunError, Services>) | null;
   /**
-   * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: the batch
-   * of corrections made in place at the previous cycle's end; null where there is none, and for every subject but the work.
-   * Issue #273: `withoutReview` names the corrections made without review at the previous cycle's end, which the note
-   * leaves out.
+   * Issue #269: a note appended to every part's review prompt of a cycle, read once per cycle before its turns: since
+   * issue #300, the corrections made in place and not pending again (S13); null where there is none, and for every
+   * subject but the work.
    */
-  reviewNote: ((round: number, exempt: readonly MadeInPlace[], withoutReview: readonly string[]) => Effect.Effect<string | null, RunError, Services>) | null;
+  reviewNote: ((round: number, exempt: readonly MadeInPlace[]) => Effect.Effect<string | null, RunError, Services>) | null;
   /**
-   * Issue #269, S12: the rewrite of the subject's change record after a batch of corrections made in place, so the record
-   * saved and shown, and the next cycle's observation, include the batch; null for every subject but the work.
+   * Issue #300: the batch request of cycle `round`, which reviews alone the batch made at the end of cycle `round - 1`,
+   * its corrections less those `withoutReview` names (issue #273's, made without review); null for every subject but the work.
    */
-  refreshAfterBatch: Effect.Effect<void, RunError, Services> | null;
+  batchPart: ((round: number, withoutReview: readonly string[]) => Effect.Effect<ReviewPartPrompt, RunError, Services>) | null;
+  /**
+   * Issue #269, S12: the rewrite of the subject's change record after the batch made at the end of cycle `round`, so the
+   * record saved and shown, and the next cycle's observation, include the batch; issue #300: the batch's own change is
+   * recorded first. Null for every subject but the work.
+   */
+  refreshAfterBatch: ((round: number) => Effect.Effect<void, RunError, Services>) | null;
   /** After the response of a round, an amendment that requires the user (the requirements); null otherwise. */
   amend: ((review: Review, response: R, round: number) => Effect.Effect<void, RunError, Services>) | null;
   /** Text of the "p" choice at the round limit; null: no such choice (the work review, Q13). */
@@ -634,10 +639,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     });
 
     /** Issue #269, S12: after a batch, the subject's change record rewritten and shown, so every exit after it sees the batch. */
-    const afterBatchRecord = Effect.gen(function* () {
-      if (subject.refreshAfterBatch !== null) yield* subject.refreshAfterBatch;
-      yield* publishDocument;
-    });
+    const afterBatchRecord = (round: number) =>
+      Effect.gen(function* () {
+        if (subject.refreshAfterBatch !== null) yield* subject.refreshAfterBatch(round);
+        yield* publishDocument;
+      });
 
     // Codex runs without a sandbox, so the project and the reviewed file are compared after every turn,
     // including a repair turn. A refinement run compares the reviewed file alone (the developer's instruction of
@@ -999,15 +1005,22 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             return { kind: "BoundaryReached", answers };
           }
           case "CallReviewer": {
-            // Issue #273: after a batch of records corrections alone, the whole-work request alone.
-            const called = command.parts === "whole" ? parts.filter((p) => p.part._tag === "Whole") : parts;
+            // Issue #300: after a batch made in place, the batch request alone, in a session of its own.
+            const called: readonly PartThread[] =
+              command.parts === "batch"
+                ? yield* Effect.gen(function* () {
+                    if (subject.batchPart === null) return yield* Effect.die(new Error(`${subject.heading} has no batch request`));
+                    const p = yield* subject.batchPart(command.round, command.withoutReview);
+                    return [{ part: p.part, prompt: p.prompt, shortened: p.shortened, key: prompts.reviewPartKey(p.part), session: yield* Ref.make(yield* newSession), inputs: yield* Ref.make<readonly (number | null)[]>([]) }];
+                  })
+                : parts;
             const threads: ReviewThread[] = [];
-            for (const part of called) threads.push(yield* roundThread(part, command.round));
+            for (const part of called) threads.push(command.parts === "batch" ? "new" : yield* roundThread(part, command.round));
             // Before the turn's guard takes its snapshot, so that it is not counted as a change during the turn.
             if (subject.prepare !== null) yield* subject.prepare;
             yield* publishDocument;
             // Issue #269: one note for every turn of the cycle, its repair turns (S14, withCycleNote) and a new thread's prompt included.
-            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round, command.exempt, command.withoutReview);
+            const note = subject.reviewNote === null ? null : yield* subject.reviewNote(command.round, command.exempt);
             // Issue #252: every part at once, each in its own thread with its own guard and transport retry; a failure of
             // one interrupts the others.
             const replies = yield* Effect.forEach(
@@ -1117,13 +1130,13 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             // Issue #267: only a collecting subject collects, and only the work subject collects and amends its records.
             if (subject.amendRecords === null) return yield* Effect.die(new Error(`${subject.heading} cannot amend the run's records`));
             yield* subject.amendRecords(command.round, command.issues);
-            yield* afterBatchRecord;
+            yield* afterBatchRecord(command.round);
             return { kind: "RecordsAmended" };
           case "CorrectInPlace": {
             // Issue #269: only the work subject makes its corrections in place.
             if (subject.correctInPlace === null) return yield* Effect.die(new Error(`${subject.heading} cannot make corrections in place`));
             const outcomes = yield* subject.correctInPlace(command.round, command.issues);
-            yield* afterBatchRecord;
+            yield* afterBatchRecord(command.round);
             return { kind: "CorrectedInPlace", outcomes };
           }
           case "ObserveFile":

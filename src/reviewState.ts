@@ -57,7 +57,7 @@ export type ReviewCommand =
   | Readonly<{ kind: "AwaitBoundary" }>
   /** Issue #208: `unexplained`, the previous response's unexplained change the review is told of, or null. */
   | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null; /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[];
-    /** Issue #273: the parts of the code review called, every part or the whole-work request alone after a batch of records corrections alone. */
+    /** Issue #300: the parts of the code review called, every part or, after a batch made in place, the batch request alone. */
     parts: ReviewParts;
     /** Issue #273: the corrections made without review at the end of the previous cycle, which the next cycle's note leaves out. */
     withoutReview: readonly string[] }>
@@ -305,8 +305,8 @@ export type RoundInProgress = Readonly<{
 /** Issue #287: how a round ends the review at its response: the repetitions it named and its minor issues set apart. */
 type CycleEnd = Readonly<{ repetitions: readonly Repetition[]; minor: prompts.SetApartMinor }>;
 
-/** Issue #273: which parts of a code review a cycle calls. */
-export type ReviewParts = "all" | "whole";
+/** Issue #273: which parts of a code review a cycle calls; issue #300: every part, or the batch request alone after a batch. */
+export type ReviewParts = "all" | "batch";
 
 /** Issue #252: what a round with a correction due does. */
 export type OnAcceptance = "continue" | "leave" | "collect";
@@ -702,9 +702,14 @@ const correctOrFinish = (s0: ReviewState, n: number, before: readonly ReviewComm
   }
   // Issue #273 (Q3): the batch, divided into the corrections the next cycle reviews and those made without review.
   // W2-R2-1: the batch as scheduled; its outcome follows its call (afterBatch).
+  // Issue #300: a batch of records corrections alone changes no file of the project and is made without review.
+  if (left.every((c) => c.scope === "records")) {
+    const without = left.map((c) => ({ ...c, withoutReview: true }));
+    const marked: ReviewState = { ...s, collected: s.collected.map((c) => (c.made === null && left.some((l) => l.id === c.id && l.round === c.round) ? { ...c, withoutReview: true } : c)) };
+    const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, without), outcomeFollows: true });
+    return { state: { ...marked, step: { name: "amendingRecords", round: n, issues: without } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, without, s.current.repetitions, s.current.minorEnding)), batch, { kind: "AmendRecords", round: n, issues: without }] };
+  }
   const batch = notify({ _tag: "CorrectionsBatched", subject: s.setup.subject, ...prompts.batchOf(n, left), outcomeFollows: true });
-  if (left.every((c) => c.scope === "records"))
-    return { state: { ...s, step: { name: "amendingRecords", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.recordsAmendedLine(s.setup.heading, n, left, s.current.repetitions, s.current.minorEnding)), batch, { kind: "AmendRecords", round: n, issues: left }] };
   return { state: { ...s, step: { name: "correctingInPlace", round: n, issues: left } }, commands: [...before, ...withdrawnLines, ...recorded(prompts.correctingInPlaceLine(s.setup.heading, n, left, s.current.repetitions, s.current.minorEnding)), batch, { kind: "CorrectInPlace", round: n, issues: left }] };
 };
 
@@ -727,13 +732,16 @@ const afterBatch = (s: ReviewState, round: number, issues: readonly CollectedIss
   const collected = s.collected.map((c) => (c.made !== null || !inBatch.has(c.id) ? c : madeIds.has(c.id) ? { ...c, made: round } : { ...c, scope: "work" as const, withoutReview: false }));
   // S19: a correction reported not made is work in its id's history, whatever later acceptances or withdrawals follow.
   const notMade = issues.filter((c) => !madeIds.has(c.id)).map((c): IdKind => ({ id: c.id, scope: "work" }));
-  // Issue #273: a records correction made corrects the report (Q2); the cycle after a batch of records alone calls the whole-work request alone.
+  // Issue #273: a records correction made corrects the report (Q2). Issue #300: the next cycle reviews the batch alone.
   const reportCorrected = s.reportCorrected || issues.some((c) => c.scope === "records" && madeIds.has(c.id));
-  const nextParts = issues.every((c) => c.scope === "records") ? "whole" : "all";
-  const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" }, reportCorrected, nextParts };
+  const next: ReviewState = { ...s, collected, kinds: [...s.kinds, ...notMade], step: { name: "awaitingReview" }, reportCorrected, nextParts: "batch" };
   // W2-R2-1: the batch's outcome, said once the call returned: what was made and what was left for planning.
   const outcome: prompts.BatchOutcome = { round, made: issues.filter((c) => madeIds.has(c.id)).map((c) => c.id), notMade: issues.filter((c) => !madeIds.has(c.id)).map((c) => c.id) };
-  const outcomeLines = [notify({ _tag: "CorrectionsMade", subject: s.setup.subject, ...outcome }), ...recorded(prompts.batchMadeLine(s.setup.heading, outcome))];
+  const outcomeLines = [
+    notify({ _tag: "CorrectionsMade", subject: s.setup.subject, ...outcome }),
+    ...recorded(prompts.batchMadeLine(s.setup.heading, outcome)),
+    ...recorded(prompts.batchNextLine(s.setup.heading, outcome, prompts.batchOf(round, issues).reviewed)),
+  ];
   // Issue #273: a batch made wholly without review ends the review, once the answers open beside it are read.
   if (notMade.length === 0 && issues.every((c) => c.withoutReview))
     return ending(next, "converged", outcomeLines, [...recorded(prompts.madeInPlaceConvergedLine(s.setup.heading, round, madeOf(collected), [], s.current.minorEnding)), checkpoint(next, "reviewed"), ...finished(next, "converged")]);
@@ -756,11 +764,12 @@ export const resumesReview = (command: ReviewCommand): boolean => {
     case "Amend":
     case "ObserveFile":
     case "AskDecision":
-    // Issue #269: a batch made in place is reviewed in the next cycle.
-    case "AmendRecords":
+    // Issue #269: a batch with a trivial edit is reviewed in the next cycle, by the batch request alone (issue #300).
     case "CorrectInPlace":
       return true;
-    // The loop's last acts, and the commands that only write, say, notify, checkpoint, or open, close or read questions.
+    // The loop's last acts, and the commands that only write, say, notify, checkpoint, or open, close or read questions;
+    // issue #300: a batch of records alone, made without review, after which the loop ends.
+    case "AmendRecords":
     case "Finish":
     case "Halt":
     case "Say":

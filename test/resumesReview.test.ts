@@ -36,7 +36,8 @@ const RESUMES = {
   CallCorrective: true,
   ApplyDecisions: true,
   Amend: true,
-  AmendRecords: true,
+  // Issue #300: a batch of records alone is made without review and ends the loop.
+  AmendRecords: false,
   CorrectInPlace: true,
   ObserveFile: true,
   Halt: false,
@@ -83,10 +84,10 @@ const payload: fc.Arbitrary<Payload> = fc.record({ round: fc.integer({ min: 1, m
 const isKind = (key: string): key is Kind => Object.hasOwn(RESUMES, key);
 const kinds = Object.keys(RESUMES).filter(isKind);
 
-test("resumesReview: a finish and a halt end the loop; a review, a response, an application of decisions and a batch made in place (issue #269) resume it", () => {
+test("resumesReview: a finish, a halt and a batch of records alone (issue #300) end the loop; a review, a response, an application of decisions and a batch with a trivial edit (issue #269) resume it", () => {
   const p: Payload = { round: 3, attempt: 1, text: "t", ids: ["W1-R1-S1-1"] };
-  for (const kind of ["Finish", "Halt"] as const) assert.equal(resumesReview(build(kind, p)), false, kind);
-  for (const kind of ["CallReviewer", "CallPlanner", "ApplyDecisions", "AmendRecords", "CorrectInPlace"] as const) assert.equal(resumesReview(build(kind, p)), true, kind);
+  for (const kind of ["Finish", "Halt", "AmendRecords"] as const) assert.equal(resumesReview(build(kind, p)), false, kind);
+  for (const kind of ["CallReviewer", "CallPlanner", "ApplyDecisions", "CorrectInPlace"] as const) assert.equal(resumesReview(build(kind, p)), true, kind);
 });
 
 test("resumesReview (property): its value is the reference table's for the command's kind, whatever its payload", () => {

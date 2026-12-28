@@ -1607,3 +1607,67 @@ test("issue #265: two fibers appending to conversation.md at once while a guard'
   const text = conversationOf(repo);
   for (const line of ["the review loop's line", "the context call's line", "an aggregate line"]) assert.ok(text.includes(line), text);
 });
+
+// Issue #300: the change a batch made in place, from the tree the previous cycle reviewed to the tree after the batch.
+const recordedTree = (repo: string, phase = 1): string => JSON.parse(fs.readFileSync(recordFile(repo, `work-review-${phase}/tree.json`), "utf8")).tree;
+test("issue #300: batchChangeRecord holds the diff from tree.json's tree to the tree after the batch, and nothing before tree.json", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  write(repo, "before.txt", "reviewed already\n");
+  git(repo, "add", "before.txt");
+  commit(repo, "before");
+  await run(store.changeRecord(1, null));
+  const from = recordedTree(repo);
+  write(repo, "a.txt", "x\ntrivial edit\n");
+  commit(repo, "the batch");
+  await run(store.batchChangeRecord(1, 2));
+  const text = await run(store.readBatchChange(1, 2));
+  // The other side: the tree after the batch, built by git itself over the same state.
+  const index = path.join(repo, ".git", "seam-index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  execFileSync("git", ["-C", repo, "add", "-A", "--", ".", ":(exclude)plan-review"], { env });
+  const to = execFileSync("git", ["-C", repo, "write-tree"], { env, encoding: "utf8" }).trim();
+  fs.rmSync(index, { force: true });
+  assert.equal(text, git(repo, "diff", "--no-color", "--no-ext-diff", from, to));
+  assert.match(text, /a\.txt/);
+  assert.match(text, /\+trivial edit/);
+  assert.doesNotMatch(text, /before\.txt/);
+  assert.equal(fs.readFileSync(recordFile(repo, "work-review-1/in-place-2.diff"), "utf8"), text);
+});
+
+test("issue #300: with nothing changed since tree.json the batch's change is empty", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  write(repo, "a.txt", "x\nfirst\n");
+  await run(store.changeRecord(1, null));
+  await run(store.batchChangeRecord(1, 2));
+  assert.equal(await run(store.readBatchChange(1, 2)), "");
+});
+
+test("issue #300: with no baseline the batch's change is empty, and a round never written reads empty", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.batchChangeRecord(1, 2));
+  assert.equal(await run(store.readBatchChange(1, 2)), "");
+  assert.equal(await run(store.readBatchChange(1, 5)), "");
+});
+
+test("issue #300: batchChangeRecord is journaled, so the records guard around it reports nothing", async () => {
+  const repo = tempRepo();
+  const store = await storeOf(repo);
+  await run(store.init("task"));
+  await run(store.writeBaseline());
+  await run(store.changeRecord(1, null));
+  write(repo, "a.txt", "x\nedit\n");
+  const before = await run(store.recordsSnapshot());
+  const mark = await run(store.journalMark);
+  await run(store.batchChangeRecord(1, 2));
+  const after = await run(store.recordsSnapshot());
+  assert.ok(compareRecords(before, after).length > 0, "the diff file is a guarded record");
+  assert.deepEqual(compareJournaled(before, await run(store.ownWritesSince(mark)), after), []);
+});

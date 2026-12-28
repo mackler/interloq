@@ -1,5 +1,6 @@
 // Issue #273: a records-only objection Codex states changes nothing in the work is amended in place and reviewed by no
-// further cycle; a batch beside a trivial edit is reviewed by the next cycle with the trivial edit alone. Each scenario runs through
+// further cycle; a batch beside a trivial edit is reviewed by the next cycle with the trivial edit alone, since issue #300
+// by the batch request alone. Each scenario runs through
 // `program` over the scripted wiring, its exit code asserted.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -65,13 +66,14 @@ test("(3a) a mixed batch: a records correction with no effect beside a trivial e
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
   assert.ok(exists(probe.dir, "work-review-1/in-place-2.json"));
-  assert.equal(codeReviewPrompts(probe).length, 3, "cycle 3 reviews the batch");
-  assert.ok(read(probe.dir, "conversation.md").includes(`cycle 3 is to review ${Y}, and ${X} is to be made without review`));
+  assert.equal(codeReviewPrompts(probe).length, 2, "cycle 3 reviews the batch with the batch request alone");
+  assert.ok(probe.reviewer.partPrompts.at(-1)!.startsWith("Interloq review part: batch."));
+  assert.ok(read(probe.dir, "conversation.md").includes(`cycle 3 is to review ${Y} alone, in one request, and ${X} is to be made without review`));
 });
 
 // Issue #273, S4: the run of adammackler/iou-notes item #147 replayed: W2-R1-S11-1 accepted as records in cycle 1 and
-// amended at cycle 2's end; cycle 3, after a batch of records alone, is reviewed by the whole-work request alone, raises
-// it again stating that nothing in the work would differ, and its amendment ends the review with no fourth cycle.
+// amended at cycle 2's end. Since issue #300 a batch of records alone is made without review, so the review ends there,
+// with no third cycle to raise it again.
 const twoStages = {
   stages: [
     { number: 1, title: "the work", steps: [{ id: "S1", number: 1, label: "First", text: "Write test/first.test.ts." }, { id: "S2", number: 2, label: "Second", text: "Write test/second.test.ts." }] },
@@ -79,34 +81,30 @@ const twoStages = {
   ],
 };
 
-test("(1) the iou-notes run replayed: the inventory raised again in cycle 3 with no effect on the work is amended without review; no cycle 4", async () => {
+test("(1) the iou-notes run replayed: the inventory amended at cycle 2's end is made without review; no cycle 3", async () => {
   const A = "W1-R1-1-1";
   const { probe, code } = runProgram({
     steps: [
       { output: { ...noQuestions, plan: twoStages } },
       response(disposition(A, "records")),
       { output: { amendments: [{ id: A, text: "the ae_ functions listed" }] } },
-      response(disposition(A, "records")),
-      { output: { amendments: [{ id: A, text: "every helper listed one by one" }] } },
     ],
-    reviews: [empty(), empty(), empty(), { issues: [scoped(A, "records", "none")] }, empty()],
+    reviews: [empty(), empty(), empty(), empty()],
     partReviews: { "stage-1": [{ issues: [scoped(A, "records")] }, empty(), empty()], "stage-2": [empty(), empty(), empty()] },
     execScripts: [{ reports: [["S1", "started"], ["S1", "done"], ["S2", "started"], ["S2", "done"], ["S3", "started"], ["S3", "done"], ["S4", "started"], ["S4", "done"]] }, {}],
   });
   const conversation = () => read(probe.dir, "conversation.md");
   assert.equal(await code, 0, conversation().slice(-3000));
-  assert.ok(exists(probe.dir, "work-review-1/review-3.json"));
-  assert.ok(!exists(probe.dir, "work-review-1/review-4.json"), "no cycle 4");
+  assert.ok(exists(probe.dir, "work-review-1/review-2.json"));
+  assert.ok(!exists(probe.dir, "work-review-1/review-3.json"), "no cycle 3");
   assert.ok(!exists(probe.dir, "planning-2"));
-  assert.equal(probe.reviewer.partPrompts.filter((p) => p.includes("work-review-1/changes.diff")).length, 4, "the two stage parts in cycles 1 and 2 alone");
-  assert.equal(codeReviewPrompts(probe).length, 3, "one whole-work request in each of three cycles");
-  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments.map((a: { round: number }) => a.round), [1, 3]);
-  assert.ok(conversation().includes("raised no counted issue in cycle 3"), conversation().slice(-3000));
-  assert.ok(!conversation().includes("raised none in cycle 3"), conversation().slice(-3000));
+  assert.equal(probe.reviewer.partPrompts.length, 4, "the two stage parts in cycles 1 and 2 alone");
+  assert.equal(codeReviewPrompts(probe).length, 2, "one whole-work request in each of two cycles");
+  assert.deepEqual(JSON.parse(read(probe.dir, "execution-1/report-amendment.json")).amendments.map((a: { round: number }) => a.round), [1]);
   assert.ok(conversation().includes("no correction needs review, so no further cycle is to follow"));
 });
 
-test("(3b) the mixed batch's next cycle calls every part, and its note names the trivial edit and not the correction made without review", async () => {
+test("(3b) the mixed batch's next cycle is the batch request alone, which names the trivial edit and not the correction made without review", async () => {
   const X = "W1-R1-1-1", Y = "W1-R1-1-2";
   const { probe, code } = runProgram({
     steps: [
@@ -118,8 +116,10 @@ test("(3b) the mixed batch's next cycle calls every part, and its note names the
     partReviews: { "stage-1": [{ issues: [scoped(X, "records", "none"), scoped(Y, "trivial")] }, empty(), empty()] },
   });
   assert.equal(await code, 0, read(probe.dir, "conversation.md").slice(-3000));
-  const cycle3 = [codeReviewPrompts(probe)[2]!, probe.reviewer.partPrompts[2]!];
-  assert.equal(probe.reviewer.partPrompts.length, 3, "the stage part in every cycle");
+  assert.equal(codeReviewPrompts(probe).length, 2, "no whole-work request after the batch");
+  const cycle3 = [probe.reviewer.partPrompts[2]!];
+  assert.equal(probe.reviewer.partPrompts.length, 3, "the stage part in cycles 1 and 2, then the batch request");
+  assert.ok(cycle3[0]!.startsWith("Interloq review part: batch."));
   for (const prompt of cycle3) {
     assert.ok(prompt.includes(`- ${Y} (first accepted in cycle 1)`), prompt.slice(-2000));
     assert.ok(prompt.includes(`${Y} (made at the end of cycle 2)`), prompt.slice(-2000));

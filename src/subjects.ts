@@ -18,7 +18,7 @@ import { ASK } from "./retry.ts";
 import * as S from "./schema.ts";
 import type { DecisionAnalysis, DecisionApplied, DecisionResponse, Plan, PlannerResponse, PlanResponse, PlanWrite, PlanWriteResult, QuestionList, QuestionListResponse, QuestionsFile, RecordedPlan, TermsEntry, TermsResponse, TermsWrite } from "./schema.ts";
 import { FindingsInvalid, InPlaceCorrectionInvalid, QuestionInvalid, RecordsAmendmentInvalid, SkipConditionInvalid } from "./errors.ts";
-import { amendmentProblems, type CollectedIssue, inPlaceProblems, type MadeInPlace } from "./correctionScope.ts";
+import { amendmentProblems, type CollectedIssue, inPlaceProblems } from "./correctionScope.ts";
 import { findingsProblems, clarificationFindingsOf } from "./requirementsFindings.ts";
 import { skipConditionProblems } from "./premises.ts";
 import type { QuestionProblem, QuestionProblems } from "./prompts.ts";
@@ -80,6 +80,7 @@ const questionListLoop = (task: string, id: prompts.QuestionListSubject, reviewP
   amendRecords: null,
   correctInPlace: null,
   reviewNote: null,
+  batchPart: null,
   refreshAfterBatch: null,
   proceed: prompts.PROCEED_TO_CLARIFICATION,
   onAcceptance: "continue",
@@ -148,6 +149,7 @@ export function updateSubject(): Subject<S.UpdateResponse, S.UpdateWrite> {
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     proceed: prompts.PROCEED_WITHOUT_UPDATE,
     onAcceptance: "continue",
@@ -195,6 +197,7 @@ export function termsSubject(questions: QuestionsFile["questions"]): Subject<Ter
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     proceed: prompts.PROCEED_TO_CLARIFICATION_WITH_TERMS,
     onAcceptance: "continue",
@@ -281,6 +284,7 @@ export function requirementsSubject(): Subject<S.RequirementsResponse, S.Require
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     amend: (_review, response, round) =>
       Effect.gen(function* () {
@@ -329,6 +333,7 @@ export function planSubject(root: RunRoot, phase: number, withRequirements: bool
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     proceed: prompts.PROCEED_TO_IMPLEMENTATION,
     onAcceptance: "continue",
@@ -397,6 +402,7 @@ export function decisionSubject(k: number, phase: number, format: string, valida
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     proceed: prompts.PROCEED_TO_CHOICE,
     onAcceptance: "continue",
@@ -450,15 +456,20 @@ export function workSubject(task: string, phase: number, withRequirements: boole
     Effect.gen(function* () {
       yield* (yield* Store).saveInPlaceCorrection(phase, { version: 2, phase, round, corrections });
     });
-  /** Issue #269: the note of a cycle: the previous cycle's batch in full, then the exemption; null where neither exists. */
-  // Issue #273: the corrections made without review are in neither the batch text nor the exemption.
-  const cycleNote = (round: number, exempt: readonly MadeInPlace[], withoutReview: readonly string[]) =>
+  /**
+   * Issue #300: the batch request of cycle `round`: the batch made at the end of the previous cycle, less issue #273's
+   * corrections made without review, and its change to the project (S1).
+   */
+  const batchPart = (round: number, withoutReview: readonly string[]) =>
     Effect.gen(function* () {
       const store = yield* Store;
       const loaded = yield* store.loadInPlaceCorrection(phase, round - 1);
-      const reviewed = Option.isSome(loaded) ? { ...loaded.value, corrections: loaded.value.corrections.filter((c) => !withoutReview.includes(c.id)) } : null;
-      const parts = [...(reviewed !== null && reviewed.corrections.length > 0 ? [prompts.inPlaceReviewText(reviewed, store.root)] : []), ...(exempt.length > 0 ? [prompts.madeInPlaceExemption(exempt)] : [])];
-      return parts.length === 0 ? null : parts.join("\n");
+      const empty: S.InPlaceCorrectionFile = { version: 2, phase, round: round - 1, corrections: [] };
+      const whole = Option.getOrElse(loaded, () => empty);
+      const record: S.InPlaceCorrectionFile = { ...whole, corrections: whole.corrections.filter((c) => !withoutReview.includes(c.id)) };
+      const diff = yield* store.readBatchChange(phase, round - 1);
+      const part: prompts.ReviewPart = { _tag: "Batch", round: round - 1 };
+      return { part, prompt: (root: RunRoot) => prompts.batchReviewPrompt(root, phase, round, record, diff), shortened: null };
     });
   return {
     id,
@@ -486,12 +497,17 @@ export function workSubject(task: string, phase: number, withRequirements: boole
         return corrections.map((c) => ({ id: c.id, made: c.outcome.kind !== "notMade" }));
       }),
     // Issue #269, S12: the change record rewritten after a batch, as the next cycle's prepare would write it.
-    refreshAfterBatch: Effect.gen(function* () {
-      yield* (yield* Store).changeRecord(phase, since);
-    }),
-    // Issue #269: every part of a cycle is told of the batch made at the previous cycle's end, where one was made, and
-    // (S13) of the corrections made in place and not pending again, which it may raise again under their ids.
-    reviewNote: (round, exempt, withoutReview) => cycleNote(round, exempt, withoutReview),
+    // Issue #300: the batch's own change first, from the tree.json the previous cycle wrote, which changeRecord then rewrites.
+    refreshAfterBatch: (round) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.batchChangeRecord(phase, round);
+        yield* store.changeRecord(phase, since);
+      }),
+    // Issue #269 (S13): every request of a cycle is told of the corrections made in place and not pending again, which it
+    // may raise again under their ids; since issue #300 the batch itself is reviewed by the batch request alone.
+    reviewNote: (_round, exempt) => Effect.succeed(exempt.length > 0 ? prompts.madeInPlaceExemption(exempt) : null),
+    batchPart,
     // Issue #267: one read-only call in this code review's own session writes the amendment. Since issue #269 the batch is
     // recorded in work-review-<k>/in-place-<n>.json, appended to execution-<k>/report-amendment.json, and reviewed by Codex
     // in the next cycle.
@@ -571,6 +587,7 @@ export function verdictSubject(n: number, phase: number, phaseRecord: VerdictRec
     amendRecords: null,
     correctInPlace: null,
     reviewNote: null,
+    batchPart: null,
     refreshAfterBatch: null,
     proceed: null,
     onAcceptance: "leave",

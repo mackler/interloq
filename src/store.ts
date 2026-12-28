@@ -440,13 +440,15 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
     const baselineFile = at({ kind: "baseline" });
     const parkedFile = at({ kind: "parked" });
     const readBaseline = () => readText(baselineFile).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(baselineFile, Baseline, text))));
+    /** The diff between two trees, as every change record writes it. */
+    const diffTrees = (from: string, to: string): Effect.Effect<string, StoreError> => git(["diff", "--no-color", "--no-ext-diff", from, to]);
     /** The diff from the baseline tree to the current one, with that tree; null before the baseline was written. */
     const diffWithTree = (): Effect.Effect<Readonly<{ text: string; tree: string }> | null, StoreError> =>
       Effect.gen(function* () {
         if (!(yield* exists(baselineFile))) return null;
         const baseline = yield* readBaseline();
         const tree = yield* workingTree();
-        return { text: yield* git(["diff", "--no-color", "--no-ext-diff", baseline.tree, tree]), tree };
+        return { text: yield* diffTrees(baseline.tree, tree), tree };
       });
     /** The text of the diff from the baseline tree to the current one; null before init wrote the baseline. */
     const diffText = (): Effect.Effect<string | null, StoreError> => diffWithTree().pipe(Effect.map((d) => (d === null ? null : d.text)));
@@ -838,7 +840,18 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           if (diff === null) return;
           // Issue #252: the tree this review read, and the change since the latest earlier review's, from one snapshot.
           yield* writeJson(at({ kind: "reviewedTree", phase }), { version: VERSION, tree: diff.tree });
-          if (since !== null) yield* writeDiff(at({ kind: "changesSince", phase }), yield* git(["diff", "--no-color", "--no-ext-diff", since.tree, diff.tree]));
+          if (since !== null) yield* writeDiff(at({ kind: "changesSince", phase }), yield* diffTrees(since.tree, diff.tree));
+        }),
+      batchChangeRecord: (phase, round) =>
+        Effect.gen(function* () {
+          const file = at({ kind: "batchChange", phase, round });
+          const recorded = (yield* exists(baselineFile)) ? yield* decodedOrNull(at({ kind: "reviewedTree", phase }), ReviewedTreeFile) : null;
+          yield* writeDiff(file, recorded === null ? "" : yield* diffTrees(recorded.tree, yield* workingTree()));
+        }),
+      readBatchChange: (phase, round) =>
+        Effect.gen(function* () {
+          const file = at({ kind: "batchChange", phase, round });
+          return (yield* exists(file)) ? yield* readText(file) : "";
         }),
       codeReviewRecords: () =>
         Effect.gen(function* () {

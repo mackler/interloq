@@ -29,6 +29,11 @@ export type Artifact =
   | Readonly<{ kind: "reportAmendment"; phase: number }>
   /** Issue #269: work-review-<k>/in-place-<n>.json, the batch of corrections code review k made in place at the end of cycle n. */
   | Readonly<{ kind: "inPlaceCorrection"; phase: number; round: number }>
+  /**
+   * Issue #300: work-review-<k>/in-place-<n>.diff, the change the batch made at the end of cycle n made to the project,
+   * from the tree the previous cycle reviewed to the tree after the batch; the batch request is given it.
+   */
+  | Readonly<{ kind: "batchChange"; phase: number; round: number }>
   /** The tree of the project at the start of the run (Q7), and the change record a work review reads. */
   | Readonly<{ kind: "baseline" }>
   | Readonly<{ kind: "changes"; phase: number }>
@@ -218,6 +223,8 @@ export const pathOf = (artifact: Artifact): string => {
       return `execution-${artifact.phase}/report-amendment.json`;
     case "inPlaceCorrection":
       return `${subjectDir({ work: artifact.phase })}/in-place-${artifact.round}.json`;
+    case "batchChange":
+      return `${subjectDir({ work: artifact.phase })}/in-place-${artifact.round}.diff`;
     case "baseline":
       return "baseline.json";
     case "changes":

@@ -118,25 +118,25 @@ const scopedAnswer = (pairs: readonly (readonly [string, Action, S.CorrectionSco
   response: respond([], { self_corrections: selfCorrections, dispositions: pairs.map(([id, action, scope]) => ({ id, action, rationale: "r", duplicate_of: "", reverses: "", [S.CORRECTION_SCOPE_FIELD]: scope }) as never) }),
 });
 const amended: TestEvent = { kind: "RecordsAmended" };
-const records = (id: string, round: number) => ({ id: id as IssueId, round, scope: "records" as const, made: null, withoutReview: false });
+// Issue #300: a batch of records corrections alone is made without review, so each correction it carries is so marked.
+const records = (id: string, round: number) => ({ id: id as IssueId, round, scope: "records" as const, made: null, withoutReview: true });
 /** Issue #269, S12: a batch event, then the observation that follows it where the loop asks for one. */
 const batched = (t: Transition, e: TestEvent): Transition => {
   const next = advance(t.state, e);
   return last(next).kind === "ObserveFile" ? advance(next.state, observed) : next;
 };
 
-test("issue #267 (1), issue #269: a correction both agents state records amends the report, and the next cycle reviews it before the loop converges", () => {
+test("issue #267 (1), issue #300: a correction both agents state records amends the report, made without review, and the loop converges", () => {
   const before = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "partially_accepted", "records"]]), observed, reviewOf());
   assert.deepEqual(last(before), { kind: "AmendRecords", round: 2, issues: [records("A", 1)] });
   assert.ok(said(before).includes(prompts.recordsAmendedLine("Work review 1", 2, [records("A", 1)])));
   assert.ok(!said(before).includes(prompts.collectedLeaveLine("Work review 1", 2, [records("A", 1)])));
-  const t = batched(before, amended);
-  assert.equal(last(t).kind, "CallReviewer");
-  assert.deepEqual(t.state.collected, [{ ...records("A", 1), made: 2 }]);
-  const ended = advance(t.state, reviewOf());
+  const ended = batched(before, amended);
+  assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));
+  assert.deepEqual(ended.state.collected, [{ ...records("A", 1), made: 2 }]);
   assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
-  assert.ok(said(ended).includes(prompts.madeInPlaceConvergedLine("Work review 1", 3, [{ ...records("A", 1), made: 2 }])));
-  assert.ok(!said(ended).includes(prompts.reviewConvergedMarkdown("Work review 1", 3, "changes.diff", prompts.passNoun({ work: 1 }))));
+  assert.ok(said(ended).includes(prompts.madeInPlaceConvergedLine("Work review 1", 2, [{ ...records("A", 1), made: 2 }])));
+  assert.ok(!said(ended).includes(prompts.reviewConvergedMarkdown("Work review 1", 2, "changes.diff", prompts.passNoun({ work: 1 }))));
 });
 
 // Issue #269: records and trivial edits are made in place too, and reviewed in the next cycle; a work correction leaves with all.
@@ -247,10 +247,9 @@ test("issue #267 (property): revise iff a work acceptance or a self-correction o
       else if (first.size === 0) assert.deepEqual(ended, { kind: "Finish", result: "converged" });
       else {
         assert.deepEqual(ended, { kind: "AmendRecords", round: end.state.round, issues: [...first].map(([id, round]) => records(id, round)) });
-        // Issue #269: the next cycle reviews the amendment, and a review with no counted issue then converges.
+        // Issue #300: the amendment is made without review and the loop converges.
         const reviewed = batched(end, amended);
-        assert.equal(last(reviewed).kind, "CallReviewer");
-        assert.deepEqual(last(advance(reviewed.state, reviewOf())), { kind: "Finish", result: "converged" });
+        assert.deepEqual(last(reviewed), { kind: "Finish", result: "converged" });
       }
     }),
     { numRuns: 300 },
@@ -302,10 +301,9 @@ test("issue #267 S9 (3): an authority-resolution question open at the end: Amend
   const [key] = disputeKeys(t);
   const none = advance(t.state, { kind: "BoundaryReached", answers: [] });
   assert.deepEqual(last(none), { kind: "AmendRecords", round: 2, issues: [records("A", 1)] });
-  const reviewed = drained(batched(none, amended));
-  assert.equal(last(reviewed).kind, "CallReviewer");
-  // W5-R5-S3-1: the follow-up review of the amendment raises nothing, the unanswered question's boundary is read, and the loop converges.
-  const ended = drained(advance(reviewed.state, reviewOf()));
+  // Issue #300: the amendment is made without review; the unanswered question's boundary is read, and the loop converges.
+  const ended = drained(batched(none, amended));
+  assert.ok(!ended.commands.some((c) => c.kind === "CallReviewer"));
   assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
   assert.deepEqual(last(advance(t.state, { kind: "BoundaryReached", answers: [{ key: key!, text: prompts.RESOLUTION_POSITION }] })), { kind: "Finish", result: "revise" });
 });
@@ -316,9 +314,8 @@ test("issue #267 S9 (4): two records ids, one withdrawn: AmendRecords carries th
   assert.deepEqual(last(boundary), { kind: "AmendRecords", round: 3, issues: [records("B", 1)] });
   assert.ok(said(boundary).includes(prompts.recordsAmendedLine("Work review 1", 3, [records("B", 1)])));
   assert.ok(said(boundary).includes(prompts.correctionsWithdrawnLine("Work review 1", [records("A", 1)])));
-  const ended = drained(batched(boundary, amended));
-  assert.equal(last(ended).kind, "CallReviewer");
-  assert.deepEqual(last(drained(advance(ended.state, reviewOf()))), { kind: "Finish", result: "converged" });
+  // Issue #300: made without review, the loop converges.
+  assert.deepEqual(last(drained(batched(boundary, amended))), { kind: "Finish", result: "converged" });
 });
 
 test("issue #267 S9 (property): driving every transition, the loop revises, amends exactly the corrections not withdrawn, or converges, as a reference model predicts", () => {
@@ -375,10 +372,8 @@ test("issue #267 S9 (property): driving every transition, the loop revises, amen
               assert.deepEqual(c.issues, amendIds());
               amendedWith = c.issues;
               t = batched(t, amended);
-              // Issue #269: the next cycle reviews the amendment; it raises nothing, so the loop ends at its boundary.
-              assert.equal(last(t).kind === "AwaitBoundary" ? last(advance(t.state, { kind: "BoundaryReached", answers: [] })).kind : last(t).kind, "CallReviewer");
-              if (last(t).kind === "AwaitBoundary") t = advance(t.state, { kind: "BoundaryReached", answers: [] });
-              t = advance(t.state, reviewOf());
+              // Issue #300: the amendment is made without review; the loop ends, at its boundary where a question is open.
+              assert.ok(!t.commands.some((x) => x.kind === "CallReviewer"), "a records-only batch is reviewed");
               break;
             case "Finish": {
               assert.ok(c.result === "revise" || c.result === "converged", JSON.stringify(c));
@@ -528,6 +523,8 @@ test("issue #269 (property): leave with all where a pending correction is work; 
           return null;
         }
         const allRecords = pending().every((e) => e.scope === "records");
+        // Issue #300: a batch of records corrections alone is made without review.
+        if (allRecords) entries = entries.map((e) => (e.made === null ? { ...e, withoutReview: true } : e));
         assert.deepEqual(end, { kind: allRecords ? "AmendRecords" : "CorrectInPlace", round: n, issues: pending() });
         // S23 (W2-R1-S15-1): the batch's line names exactly the pending corrections at this review.
         const batchLine = allRecords ? prompts.recordsAmendedLine("Work review 1", n, pending()) : prompts.correctingInPlaceLine("Work review 1", n, pending());
@@ -600,9 +597,11 @@ test("issue #269 (property): leave with all where a pending correction is work; 
 
 // W4-R2-3-1 (work review 4 of the run of 20 Dec 2026): the sequence the property's earlier model failed on: records,
 // amended, then records again, uncounted since the report was corrected, so amended without review and converged.
-test("W4-R2-3-1: records, amended, then records again: amended without review, then converged", () => {
-  const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
-  const again = run(batched(t, amended), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
+// Issue #300: a batch of records alone ends the review, so A is made in a batch beside a trivial edit B.
+const mixedFirst = (): Transition =>
+  batched(run(begin({}, 20), scopedReview(["A", "records"], ["B", "trivial"]), scopedAnswer([["A", "accepted", "records"], ["B", "accepted", "trivial"]]), observed, reviewOf()), corrected(["A", true], ["B", true]));
+test("W4-R2-3-1: records, made beside a trivial edit, then records again: amended without review, then converged", () => {
+  const again = run(mixedFirst(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
   assert.deepEqual(last(again), { kind: "AmendRecords", round: 3, issues: [{ ...records("A", 3), withoutReview: true }] });
   assert.deepEqual(last(batched(again, amended)), { kind: "Finish", result: "converged" });
 });
@@ -612,17 +611,15 @@ test("W4-R2-3-1: records, amended, then records again: amended without review, t
 
 // Issue #273 (Q2): once the report was corrected, the records issue raised again is uncounted, so cycle 3 is a closing
 // round whose amendment is made without review; before issue #273 cycle 4 amended it and cycle 5 reviewed it.
-test("S11 (1): records, amended, then records again: amended again, without review", () => {
-  const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
-  const again = run(batched(t, amended), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
+test("S11 (1): records, made beside a trivial edit, then records again: amended again, without review", () => {
+  const again = run(mixedFirst(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed);
   assert.deepEqual(last(again), { kind: "AmendRecords", round: 3, issues: [{ ...records("A", 3), withoutReview: true }] });
 });
 
-test("S11 (2): records, amended, then trivial: the next review with no counted issue leaves with revise naming the id", () => {
-  const t = run(begin(), scopedReview(["A", "records"]), scopedAnswer([["A", "accepted", "records"]]), observed, reviewOf());
-  const again = run(batched(t, amended), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
+test("S11 (2): records, made beside a trivial edit, then trivial: the next review with no counted issue leaves with revise naming the id", () => {
+  const again = run(mixedFirst(), scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   assert.deepEqual(last(again), { kind: "Finish", result: "revise" });
-  assert.ok(said(again).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 3, "work")], [scoped("A", 1, "records", 2)], 4)), said(again));
+  assert.ok(said(again).includes(prompts.collectedLeaveLine("Work review 1", 4, [scoped("A", 3, "work")], [scoped("A", 1, "records", 2), scoped("B", 1, "trivial", 2)], 4)), said(again));
 });
 
 test("S11 (3): trivial, made, then trivial again is made again; then records instead leaves with revise", () => {
@@ -640,7 +637,7 @@ test("S11 (property): over one id's acceptances interleaved with batches, the lo
       const seen: S.CorrectionScope[] = [];
       // Issue #273 (Q2): once the report was corrected, a records issue does not count, so its cycle is a closing round
       // whose amendment is made without review and ends the review.
-      let reportCorrected = false;
+      const reportCorrected = false;
       for (const kind of kinds) {
         const uncounted = kind === "records" && reportCorrected;
         t = run(t, scopedReview(["A", kind]), scopedAnswer([["A", "accepted", kind]]), observed, ...(uncounted ? [] : [reviewOf()]));
@@ -654,9 +651,9 @@ test("S11 (property): over one id's acceptances interleaved with batches, the lo
           return assert.deepEqual(last(batched(t, amended)), { kind: "Finish", result: "converged" });
         }
         if (kind === "records") {
+          // Issue #300: a batch of records alone is made without review and ends the review.
           assert.equal(c.kind, "AmendRecords");
-          t = batched(t, amended);
-          reportCorrected = true;
+          return assert.deepEqual(last(batched(t, amended)), { kind: "Finish", result: "converged" });
         } else {
           assert.deepEqual(c, { kind: "CorrectInPlace", round: n, issues: [scoped("A", n - 1, kind)] });
           t = batched(t, corrected(["A", true]));
@@ -715,14 +712,18 @@ const withdrawnA = (bKind: "records" | "trivial", aKind: "records" | "trivial" =
   runSettled(begin({}, 20), scopedReview(["A", aKind], ["B", bKind]), scopedAnswer([["A", "accepted", aKind], ["B", "accepted", bKind]]), observed, scopedReview(["Z", "records"]), scopedAnswer([["Z", "rejected", "records"]], [withdraw("A")]), investigated([["Z", "rejected", "records"]], [withdraw("A")]), observed, reviewOf());
 
 for (const bKind of ["records", "trivial"] as const) {
-  test(`S19 (${bKind === "records" ? 1 : 2}): A records, withdrawn, B made through ${bKind === "records" ? "AmendRecords" : "CorrectInPlace"}, A accepted again trivial: revise naming A`, () => {
+  test(`S19 (${bKind === "records" ? 1 : 2}): A records, withdrawn, B made through ${bKind === "records" ? "AmendRecords, which ends the review" : "CorrectInPlace, A accepted again trivial: revise naming A"}`, () => {
     const t = withdrawnA(bKind, "records");
     const batch = last(t);
-    assert.deepEqual(batch, { kind: bKind === "records" ? "AmendRecords" : "CorrectInPlace", round: 3, issues: [scoped("B", 1, bKind)] });
+    // Issue #300: a batch of records alone is made without review.
+    const b = { ...scoped("B", 1, bKind), withoutReview: bKind === "records" };
+    assert.deepEqual(batch, { kind: bKind === "records" ? "AmendRecords" : "CorrectInPlace", round: 3, issues: [b] });
     assert.ok(said(t).includes(prompts.correctionsWithdrawnLine("Work review 1", [scoped("A", 1, "records")])), said(t));
-    const line = bKind === "records" ? prompts.recordsAmendedLine("Work review 1", 3, [scoped("B", 1, bKind)]) : prompts.correctingInPlaceLine("Work review 1", 3, [scoped("B", 1, bKind)]);
+    const line = bKind === "records" ? prompts.recordsAmendedLine("Work review 1", 3, [b]) : prompts.correctingInPlaceLine("Work review 1", 3, [b]);
     assert.ok(said(t).includes(line));
-    const cycle4 = settle(batched(t, bKind === "records" ? amended : corrected(["B", true])));
+    // Issue #300: a batch of records alone is made without review, and the review ends converged with A withdrawn.
+    if (bKind === "records") return assert.deepEqual(last(settle(batched(t, amended))), { kind: "Finish", result: "converged" });
+    const cycle4 = settle(batched(t, corrected(["B", true])));
     assert.equal(last(cycle4).kind, "CallReviewer");
     const ended = runSettled(cycle4, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
     assert.ok(!ended.commands.some((c) => c.kind === "CorrectInPlace"), JSON.stringify(last(ended)));
@@ -732,7 +733,7 @@ for (const bKind of ["records", "trivial"] as const) {
 }
 
 test("S19 (3): A withdrawn and accepted again with the same kind trivial is made in place", () => {
-  const cycle4 = settle(batched(withdrawnA("records"), amended));
+  const cycle4 = settle(batched(withdrawnA("trivial"), corrected(["B", true])));
   const ended = runSettled(cycle4, scopedReview(["A", "trivial"]), scopedAnswer([["A", "accepted", "trivial"]]), observed, reviewOf());
   assert.deepEqual(last(ended), { kind: "CorrectInPlace", round: 5, issues: [scoped("A", 4, "trivial")] });
 });
@@ -806,9 +807,11 @@ test("S19 (property): over one id's acceptances, withdrawals and batches beside 
           assert.ok(end.kind === "AmendRecords" || end.kind === "CorrectInPlace", JSON.stringify(end));
           const ids = (end as Extract<ReviewCommand, { kind: "CorrectInPlace" }>).issues.map((i) => i.id as string);
           assert.deepEqual([...ids].sort(), [...(aPending ? ["A"] : []), ...(bPending ? ["B"] : [])].sort());
-          const aMade = end.kind === "AmendRecords" || st.aMade;
+          // Issue #300: a batch of records alone is made without review and ends the review converged.
+          if (end.kind === "AmendRecords") return assert.deepEqual(last(settle(batched(t, amended))), { kind: "Finish", result: "converged" });
+          const aMade = st.aMade;
           const outcomes = ids.map((id) => [id, id === "A" ? aMade : true] as const);
-          t = settle(batched(t, end.kind === "AmendRecords" ? amended : corrected(...outcomes)));
+          t = settle(batched(t, corrected(...outcomes)));
           if ((end as Extract<ReviewCommand, { kind: "CorrectInPlace" }>).issues.some((i) => i.scope === "records" && (i.id !== "A" || aMade))) reportCorrected = true;
           if (aPending && !aMade) history.push("work");
           aPending = aPending && !aMade;
@@ -843,7 +846,8 @@ const madeInPlace = (t: Transition, id: string, hash: string, batchHash: string,
 };
 const identicalLine = (round: number, seen: string): string => prompts.identicalContentLine("changes.diff", round, seen).trim();
 
-for (const event of ["CorrectedInPlace", "RecordsAmended"] as const) {
+// Issue #300: a batch of records alone ends the review, so only a batch made by CorrectedInPlace is followed by a cycle.
+for (const event of ["CorrectedInPlace"] as const) {
   test(`S21 (1), ${event}: response h0, response h1, batch h0, response h0: the line is kept, naming the response observation of h0`, () => {
     const t1 = rejecting(startAt("hs"), "Z1", "h0");
     const t3 = madeInPlace(t1, "A", "h1", "h0", event);
@@ -880,8 +884,6 @@ test("S21 (property): the identical-content lines equal a model that keeps every
       const lines: string[] = [];
       let t = startAt(start);
       let fresh = 0;
-      // Issue #273 (Q2): after a records batch an accepted records issue is made without review; this property skips it.
-      let reportCorrected = false;
       const respond = (hash: string): void => {
         const round = t.state.round;
         const prior = kept.find((o) => o.hash === hash);
@@ -896,8 +898,8 @@ test("S21 (property): the identical-content lines equal a model that keeps every
           t = advance(t.state, seenAt(c.hash));
           lines.push(...identicalLines(t));
         } else {
-          if (c.scope === "records" && reportCorrected) continue;
-          if (c.scope === "records") reportCorrected = true;
+          // Issue #300: a batch of records alone ends the review; this property follows the cycles after a batch.
+          if (c.scope === "records") continue;
           const id = `A${++fresh}`;
           t = run(t, scopedReview([id, c.scope]), scopedAnswer([[id, "accepted", c.scope]]));
           respond(c.hash);
@@ -905,7 +907,7 @@ test("S21 (property): the identical-content lines equal a model that keeps every
           lines.push(...identicalLines(t));
           t = advance(t.state, reviewOf());
           assert.ok(last(t).kind === "AmendRecords" || last(t).kind === "CorrectInPlace", JSON.stringify(last(t)));
-          t = advance(t.state, c.scope === "records" ? amended : corrected([id, true]));
+          t = advance(t.state, corrected([id, true]));
           t = advance(t.state, seenAt(c.batchHash));
           lines.push(...identicalLines(t));
         }
@@ -982,7 +984,8 @@ const madeThenDisputed = (scope: "trivial" | "records", raised: "same" | "duplic
 const exemptOf = (s: ReviewState) => exemptOfState(s.collected);
 const disputeKey = (s: ReviewState): string => s.beside.find((b) => b.question.kind === "dispute")!.key;
 
-for (const scope of ["trivial", "records"] as const) {
+// Issue #300: a batch of records alone ends the review, so a correction made by AmendRecords is never raised again.
+for (const scope of ["trivial"] as const) {
   test(`S27: ordinary boundary, ${scope === "trivial" ? "CorrectInPlace" : "AmendRecords"}: the answer for Codex's position reopens A as pending work`, () => {
     const t = madeThenDisputed(scope, "same");
     assert.equal(last(t).kind, "AwaitBoundary");
@@ -1053,9 +1056,10 @@ test("S27: reopenedByDecision against its invariants", () => {
 // Issue #269, S33 (W4-R2-1): a collecting code review that leaves on a decision collects that round's accepted
 // corrections first, so a correction made in place and accepted again is pending and planned, not named as made.
 const countOf = (t: Transition, kind: ReviewCommand["kind"]): number => t.commands.filter((c) => c.kind === kind).length;
-for (const scope of ["records", "trivial"] as const) {
-  const batch: TestEvent = scope === "records" ? amended : corrected(["A", true]);
-  test(`S33: ${scope === "records" ? "AmendRecords" : "CorrectInPlace"}: A made, accepted again by a response that asks a question answered non-empty, is pending`, () => {
+// Issue #300: as for S27, a batch of records alone ends the review.
+for (const scope of ["trivial"] as const) {
+  const batch: TestEvent = corrected(["A", true]);
+  test(`S33: CorrectInPlace (${scope}): A made, accepted again by a response that asks a question answered non-empty, is pending`, () => {
     let t = run(begin(), scopedReview(["A", scope]), scopedAnswer([["A", "accepted", scope]]), observed, reviewOf());
     t = batched(t, batch);
     assert.deepEqual(exemptOfState(t.state.collected), [{ id: "A", round: 2 }]);
@@ -1072,9 +1076,9 @@ for (const scope of ["records", "trivial"] as const) {
 }
 
 // S33 (W5-R1-S33-1): the self-correction follows a made batch, so B is new in cycle 3 after A was made in cycle 2.
-for (const scope of ["records", "trivial"] as const) {
-  const batch: TestEvent = scope === "records" ? amended : corrected(["A", true]);
-  test(`S33: ${scope === "records" ? "AmendRecords" : "CorrectInPlace"}: an effective accepted self-correction of a later response that asks a question answered non-empty is pending`, () => {
+for (const scope of ["trivial"] as const) {
+  const batch: TestEvent = corrected(["A", true]);
+  test(`S33: CorrectInPlace (${scope}): an effective accepted self-correction of a later response that asks a question answered non-empty is pending`, () => {
     let t = run(begin(), scopedReview(["A", scope]), scopedAnswer([["A", "accepted", scope]]), observed, reviewOf());
     t = batched(t, batch);
     assert.deepEqual(exemptOfState(t.state.collected), [{ id: "A", round: 2 }]);

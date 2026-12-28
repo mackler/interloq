@@ -482,7 +482,12 @@ describe("the cycles of a review loop in the timeline", () => {
   });
   test("W2-R2-1: a made batch whose loop ends with no later review is not reviewed; one with nothing to review needs none", () => {
     expect(shownBatches([...events, scheduled, madeEvent(["A"], ["B"]), loopEnd])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["A"], notMade: ["B"] }, review: "notReviewed" }]);
-    expect(shownBatches([...events, scheduled, madeEvent(["B"], ["A"])])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["B"], notMade: ["A"] }, review: "none" }]);
+    // Issue #300: a reviewed correction reported not made is still reviewed by the batch request, so its review is pending.
+    expect(shownBatches([...events, scheduled, madeEvent(["B"], ["A"])])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["B"], notMade: ["A"] }, review: "pending" }]);
+    expect(shownBatches([...events, scheduled, madeEvent(["B"], ["A"]), reviewOf3])).toEqual([{ _tag: "Made", batch, outcome: { round: 2, made: ["B"], notMade: ["A"] }, review: "reviewed" }]);
+    const unreviewed = { round: 2, reviewed: [], withoutReview: ["B"] };
+    const scheduledUnreviewed = notified({ _tag: "CorrectionsBatched", subject: plan, ...unreviewed, outcomeFollows: true });
+    expect(shownBatches([...events, scheduledUnreviewed, madeEvent(["B"])])).toEqual([{ _tag: "Made", batch: unreviewed, outcome: { round: 2, made: ["B"], notMade: [] }, review: "none" }]);
   });
   test("W2-R2-1: the run's end with no LoopFinished settles a scheduled batch as not completed and a pending one as not reviewed", () => {
     const ended = endedEvent(INTERRUPTED) as RunEvent;
@@ -506,7 +511,7 @@ describe("the cycles of a review loop in the timeline", () => {
         const madeAt = steps.indexOf("made");
         const closedAt = Math.min(...(["loopEnd", "ended"] as const).map((k) => (steps.indexOf(k) < 0 ? Infinity : steps.indexOf(k))));
         const reviewedAfterMade = madeAt >= 0 && madeAt < closedAt && steps.slice(madeAt + 1).some((k, i) => k === "review" && madeAt + 1 + i < closedAt);
-        expect(line.includes("reviewed by cycle")).toBe(reviewedAfterMade);
+        expect(line.includes("reviewed alone by cycle")).toBe(reviewedAfterMade);
         if (closedAt !== Infinity) {
           expect(line.startsWith("Making corrections")).toBe(false);
           expect(line.includes("is to review")).toBe(false);

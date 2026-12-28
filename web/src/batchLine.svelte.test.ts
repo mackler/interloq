@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "vitest";
 import TimelineRail from "./components/TimelineRail.svelte";
 import { batchRailLine, type BatchShown } from "../../src/prompts.ts";
 import { railView } from "./rail.ts";
-import { emptyRun, type RoundGroup, type TimelineEntry } from "./state.ts";
+import { emptyRun, foldEvent, type RoundGroup, type TimelineEntry } from "./state.ts";
 
 let mounted: ReturnType<typeof mount>[] = [];
 afterEach(() => {
@@ -80,4 +80,31 @@ test("the line wraps within the rail's column", () => {
   const style = getComputedStyle(root.querySelector("[data-batch]")!);
   expect(style.overflowWrap).toBe("anywhere");
   expect(style.minWidth).toBe("0px");
+});
+
+// Issue #300: the rail, fed by the page's reducer, says the next cycle reviews the batch alone, or that it is made without review.
+const PLAN = { work: 1 } as const;
+const stamped = (event: import("../../src/uiEvents.ts").UiEvent) => ({ time: "2026-12-28T00:00:00.000Z", event: { _tag: "Notified", event } as const });
+const foldedGroup = (batch: { round: number; reviewed: string[]; withoutReview: string[] }, made: string[], notMade: string[]): RoundGroup => {
+  const events = [
+    stamped({ _tag: "PhaseBegan", phase: { kind: "work", n: 1 } }),
+    stamped({ _tag: "RoundBegan", subject: PLAN, round: 1, limit: 9 }),
+    stamped({ _tag: "RoundBegan", subject: PLAN, round: 2, limit: 9 }),
+    stamped({ _tag: "CorrectionsBatched", subject: PLAN, ...batch, outcomeFollows: true }),
+    stamped({ _tag: "CorrectionsMade", subject: PLAN, round: 2, made, notMade }),
+  ];
+  const run = events.reduce(foldEvent, emptyRun(1));
+  return run.timeline.find((e) => e.phase.kind === "work")!.groups[0]!;
+};
+test("issue #300: a made trivial batch's line says the next cycle reviews the batch alone", () => {
+  const root = show(foldedGroup({ round: 2, reviewed: ["A"], withoutReview: [] }, ["A"], []));
+  expect(root.querySelector("[data-batch]")?.textContent).toContain("cycle 3 is to review the batch alone");
+});
+test("issue #300: a batch whose trivial corrections were all reported not made is still reviewed alone by the next cycle", () => {
+  const root = show(foldedGroup({ round: 2, reviewed: ["A"], withoutReview: [] }, [], ["A"]));
+  expect(root.querySelector("[data-batch]")?.textContent).toContain("cycle 3 is to review the batch alone");
+});
+test("issue #300: a records-only batch's line says it was made without review", () => {
+  const root = show(foldedGroup({ round: 2, reviewed: [], withoutReview: ["A"] }, ["A"], []));
+  expect(root.querySelector("[data-batch]")?.textContent).toContain("made without review");
 });

@@ -123,21 +123,23 @@ export type StageStep = Readonly<{ id: string; label: string; text: string; reco
  */
 export type ReviewPart =
   | Readonly<{ _tag: "Whole" }>
-  | Readonly<{ _tag: "Stage"; number: number; title: string; steps: readonly [StageStep, ...StageStep[]] }>;
+  | Readonly<{ _tag: "Stage"; number: number; title: string; steps: readonly [StageStep, ...StageStep[]] }>
+  /** Issue #300: the batch made in place at the end of cycle `round`, reviewed alone by the next cycle's one request. */
+  | Readonly<{ _tag: "Batch"; round: number }>;
 export const WHOLE_PART: ReviewPart = { _tag: "Whole" };
 /** Issue #252: the earlier code review whose last-read tree work-review-<k>/since-previous.diff starts from, or none. */
 export type SinceReview = Readonly<{ review: number }> | null;
 /** The first line of a part's review prompt, by which the scripted reviewer routes a request to its part. */
 export const REVIEW_PART_MARKER = "Interloq review part:";
 /** A part's key, used in file names and to route a part's requests: `whole`, or `stage-` and the stage's number (issue #282). */
-export const reviewPartKey = (part: ReviewPart): string => (part._tag === "Whole" ? "whole" : `stage-${part.number}`);
+export const reviewPartKey = (part: ReviewPart): string => (part._tag === "Stage" ? `stage-${part.number}` : part._tag === "Whole" ? "whole" : "batch");
 export const reviewPartLine = (part: ReviewPart): string => `${REVIEW_PART_MARKER} ${reviewPartKey(part)}.`;
 /**
  * The form of a part's new issue ids: `<prefix>-R<round>-` for the whole work (the code review's form before issue #252)
  * and `<prefix>-R<round>-<stage number>-` for a stage (issue #282), which cannot equal a generated self-correction id
  * (`<prefix>-S<round>-<k>`).
  */
-export const idForm = (prefix: string, round: number, part: ReviewPart): string => (part._tag === "Whole" ? `${prefix}-R${round}-` : `${prefix}-R${round}-${part.number}-`);
+export const idForm = (prefix: string, round: number, part: ReviewPart): string => (part._tag === "Stage" ? `${prefix}-R${round}-${part.number}-` : `${prefix}-R${round}-`);
 
 /**
  * The opening of a later round's prompt in a new Codex thread (issue #165, requirements Q1): the thread has not seen the
@@ -155,7 +157,8 @@ const byThread = (round: number, thread: ReviewThread, logFile: string, root: Ru
   round === 1 ? first() : thread === "continued" ? later() : `${newThreadSentence(root, logFile, round)}\n${first()}`;
 
 /** The part a line about a code review's thread names after its heading, or nothing for a loop of one thread. */
-const partSuffix = (part: ReviewPart | null): string => (part === null ? "" : ` (${part._tag === "Whole" ? "the whole work" : `stage ${part.number}`})`);
+const partSuffix = (part: ReviewPart | null): string =>
+  part === null ? "" : ` (${part._tag === "Stage" ? `stage ${part.number}` : part._tag === "Whole" ? "the whole work" : "the batch made in place"})`;
 /**
  * The line said on the page and written to conversation.md when a review loop's next round starts a new session of the
  * reviewer (Codex's thread or a Claude Code reviewer's session) after a turn passed `reviewTurnInputLimit` (issue #165,
@@ -1492,22 +1495,19 @@ export type BatchShown =
 /** W2-R2-1: a count of corrections, "1 correction" or "n corrections". */
 const corrections = (n: number): string => `${n} correction${n === 1 ? "" : "s"}`;
 /** W2-R2-1: the ids a batch made that the next cycle is to review, and those made without review. */
-const madeSplit = (shown: Extract<BatchShown, { _tag: "Made" }>): Readonly<{ toReview: number; without: number }> => ({
-  toReview: shown.outcome.made.filter((id) => shown.batch.reviewed.includes(id)).length,
-  without: shown.outcome.made.filter((id) => !shown.batch.reviewed.includes(id)).length,
-});
-/** W2-R2-1: the review clause of a made batch, by its state. */
+const madeWithout = (shown: Extract<BatchShown, { _tag: "Made" }>): number => shown.outcome.made.filter((id) => !shown.batch.reviewed.includes(id)).length;
+/** W2-R2-1: the review clause of a made batch, by its state; issue #300: the next cycle reviews the batch alone. */
 const reviewClause = (shown: Extract<BatchShown, { _tag: "Made" }>): string => {
-  const { toReview, without } = madeSplit(shown);
+  const without = madeWithout(shown);
   const next = shown.batch.round + 1;
   const withoutText = without === 0 ? "" : `, ${without} made without review`;
   switch (shown.review) {
     case "pending":
-      return without === 0 ? `; cycle ${next} is to review ${toReview === 1 ? "it" : "them"}` : `; cycle ${next} is to review ${toReview}${withoutText}`;
+      return `; cycle ${next} is to review the batch alone${withoutText}`;
     case "reviewed":
-      return without === 0 ? `; reviewed by cycle ${next}` : `; ${toReview} reviewed by cycle ${next}${withoutText}`;
+      return `; the batch reviewed alone by cycle ${next}${withoutText}`;
     case "notReviewed":
-      return without === 0 ? `; not reviewed, since the review ended before cycle ${next}` : `; ${toReview} not reviewed, since the review ended before cycle ${next}${withoutText}`;
+      return `; not reviewed, since the review ended before cycle ${next}${withoutText}`;
     case "none":
       return "; made without review";
   }
@@ -1526,7 +1526,8 @@ export const batchRailLine = (shown: BatchShown): string => {
     case "Made": {
       const { made, notMade } = shown.outcome;
       const left = `${notMade.length} ${notMade.length === 1 ? "was" : "were"} left for planning`;
-      if (made.length === 0) return `No correction could be made in place after cycle ${round}; ${left}.`;
+      // Issue #300: a batch whose trivial corrections were all reported not made is still reviewed by the next cycle.
+      if (made.length === 0) return `No correction could be made in place after cycle ${round}; ${left}${shown.review === "none" ? "" : reviewClause(shown)}.`;
       const notMadeText = notMade.length === 0 ? "" : `, ${notMade.length} could not be made and ${notMade.length === 1 ? "was" : "were"} left for planning`;
       return `${corrections(made.length)} made in place after cycle ${round}${notMadeText}${reviewClause(shown)}.`;
     }
@@ -1538,15 +1539,23 @@ const idList = (ids: readonly string[]): string => (ids.length === 0 ? "none" : 
 export const batchMadeLine = (heading: string, outcome: BatchOutcome): string =>
   `${heading} made in place after cycle ${outcome.round}: ${idList(outcome.made)}.${outcome.notMade.length === 0 ? "" : ` Not made, left for planning: ${idList(outcome.notMade)}.`}`;
 /**
+ * Issue #300: written after batchMadeLine: whether the next cycle reviews this batch alone, in one request (where some
+ * correction made or not made is among those to be reviewed), or no further cycle reviews it.
+ */
+export const batchNextLine = (heading: string, outcome: BatchOutcome, reviewed: readonly string[]): string =>
+  [...outcome.made, ...outcome.notMade].some((id) => reviewed.includes(id))
+    ? `${heading}: cycle ${outcome.round + 1} is to review this batch alone, in one request.`
+    : `${heading}: the batch is made without review; no further cycle reviews it.`;
+/**
  * Issue #273: what follows a batch, in its three cases: every correction to be reviewed by the next cycle, none (no
  * further cycle), or the ids of each. W2-R2-1: as scheduled, before the batch's call.
  */
 const batchClause = (batch: BatchCase, pronoun: "it" | "them"): string =>
   batch.withoutReview.length === 0
-    ? `, and cycle ${batch.round + 1} is to review ${pronoun}.`
+    ? `, and cycle ${batch.round + 1} is to review ${pronoun} alone, in one request.`
     : batch.reviewed.length === 0
       ? "; no correction needs review, so no further cycle is to follow."
-      : `; cycle ${batch.round + 1} is to review ${idList(batch.reviewed)}, and ${idList(batch.withoutReview)} ${batch.withoutReview.length === 1 ? "is" : "are"} to be made without review.`;
+      : `; cycle ${batch.round + 1} is to review ${idList(batch.reviewed)} alone, in one request, and ${idList(batch.withoutReview)} ${batch.withoutReview.length === 1 ? "is" : "are"} to be made without review.`;
 /**
  * Issue #287: the minor issues a code review's cycle after its first raised and set apart from its count: those its
  * response accepted in full or in part (collected) and the rest.
@@ -1603,7 +1612,7 @@ const CORRECTION_SCOPE_MEANINGS: Readonly<Record<CorrectionScope, string>> = {
 };
 const CORRECTION_SCOPE_DEFINITIONS = CorrectionScope.literals.map((kind) => `"${kind}": ${CORRECTION_SCOPE_MEANINGS[kind]}.`).join(" ");
 /** Issue #273: which records corrections are made without a further review. */
-export const WITHOUT_REVIEW_SENTENCE = `A "records" correction on which Codex states that nothing in the work would differ, and every "records" correction once the execution's report has been corrected in this code review, does not count toward the review's agreement and is made in place without a further review; only the review's other corrections made in place are reviewed in the next cycle.`;
+export const WITHOUT_REVIEW_SENTENCE = `A "records" correction on which Codex states that nothing in the work would differ, and every "records" correction once the execution's report has been corrected in this code review, does not count toward the review's agreement and is made in place without a further review, and so is a batch whose corrections are all "records" corrections; the review's other corrections made in place are reviewed in the next cycle by one request over the batch alone.`;
 const CORRECTION_SCOPE_CONSEQUENCES = `Where in doubt, give "work"; a non-trivial test or documentation change is "work". A kind other than "work" applies only where both you and the other agent state it; otherwise the correction is "work". A review whose accepted corrections are all "records" or "trivial" has them made in place in this review's session, with no new plan. ${WITHOUT_REVIEW_SENTENCE} Any accepted "work" correction returns the run to planning with all of the review's accepted corrections. The severity of an issue decides none of this.`;
 /**
  * Issue #293: the code review judges no step's checks (issue #281), since the final commands run every check a step
@@ -2457,7 +2466,7 @@ ${logRules(root, log, prefix, round, part)}`;
   const opening = `Review the work done in the project since the run began. ${runDir(root)}/${changes} is the diff of the project against its state at the start of the run (new files in full, committed changes included); read it and the project itself. Do not modify any file.
 Review the work against the plan in ${runDir(root)}/plan.json. ${planStatuses(root)} Steps with status 'done' are implemented; review their work against the plan. Missing work of a step with another status is not an issue.
 ${requirements}`;
-  if (part._tag === "Whole") {
+  if (part._tag !== "Stage") {
     return `${opening}Each stage with a step with status 'done' is reviewed by a request of its own. This request reviews every change that no completed step accounts for, and the defects that span steps.
 Raise an issue for work that does not implement a completed step, contradicts the plan or the requirements, or introduces a defect.
 Put the file path, with a line number where it helps, in the location field.
@@ -5960,11 +5969,44 @@ export const IN_PLACE_HEADING = "Corrections made in place";
 /** Issue #269: a batch in conversation.md, each correction's id with its cycle, its kind and its outcome. */
 export const inPlaceCorrectionsMarkdown = (corrections: readonly Readonly<{ id: string; round: number; outcome: InPlaceOutcome }>[]): string =>
   `**${IN_PLACE_HEADING}:**\n\n${corrections.map((c) => `- **[${c.id}]** (cycle ${c.round}, ${c.outcome.kind}) ${inPlaceOutcomeText(c.outcome)}`).join("\n")}\n\n`;
-/** Issue #269: the batch made at the previous cycle's end, given to every part of the next cycle's review. */
-export const inPlaceReviewText = (record: InPlaceCorrectionFile, root: RunRoot): string =>
-  `At the end of cycle ${record.round}, Claude Code made these accepted corrections in place, recorded in ${runDir(root)}/${subjectDir({ work: record.phase })}/in-place-${record.round}.json:
+/** A fence longer than any run of backticks in the text, at least three, so the text cannot end its block. */
+export const fenceFor = (text: string): string => "`".repeat(Math.max(3, 1 + Math.max(0, ...(text.match(/`+/gu) ?? []).map((r) => r.length))));
+/** Issue #300: why the batch request reviews the batch alone. */
+export const BATCH_ALONE_SENTENCE =
+  "The earlier cycles of this code review reviewed the whole work, and the cycle before the batch raised no counted issue over it, so this request reviews this batch alone and not the rest of the work.";
+/** Issue #300: the batch request's sentence where the batch changed no file of the project. */
+export const BATCH_CHANGED_NO_FILE = "The batch changed no file of the project.";
+/**
+ * Issue #300: the one request of cycle `round` of code review `phase`, which reviews the batch made at the end of the
+ * previous cycle alone: its corrections with their outcomes, and `diff`, the change it made to the project from the tree
+ * the previous cycle reviewed. Always the first request of a session of its own.
+ */
+export function batchReviewPrompt(root: RunRoot, phase: number, round: number, record: InPlaceCorrectionFile, diff: string): string {
+  const part: ReviewPart = { _tag: "Batch", round: record.round };
+  const prefix = `W${phase}`;
+  const log = pathOf({ kind: "log", subject: { work: phase } });
+  const changePath = recordPath(root, { kind: "batchChange", phase, round: record.round });
+  const fence = fenceFor(diff);
+  const change =
+    diff === ""
+      ? `${BATCH_CHANGED_NO_FILE} Its change, from the tree cycle ${record.round} reviewed to the tree after the batch, is recorded empty in ${changePath}.`
+      : `The change the batch made to the project, from the tree cycle ${record.round} reviewed to the tree after the batch, is in ${changePath}:\n${fence}\n${diff}\n${fence}`;
+  return `${reviewPartLine(part)}
+At the end of cycle ${record.round} of this code review, the implementer made these accepted corrections in place, recorded in ${recordPath(root, { kind: "inPlaceCorrection", phase, round: record.round })}:
 ${record.corrections.map((c) => `- ${c.id} (first accepted in cycle ${c.round}): ${inPlaceOutcomeText(c.outcome)}`).join("\n")}
-The trivial edits are in changes.diff: review them as any change. The amendments of the report are in ${recordPath(root, { kind: "reportAmendment", phase: record.phase })}. Raise a correction reported not made, or an amendment that does not correct what its issue asked, as an issue under these rules.`;
+The amendments of the execution's report are in ${recordPath(root, { kind: "reportAmendment", phase })}.
+${change}
+Do not modify any file.
+${BATCH_ALONE_SENTENCE}
+Raise an issue for a correction that does not carry out what its issue asked, a correction reported not made, an amendment of the report that does not correct what its issue asked, or a defect the batch's change introduced, opening any file you need.
+${LIFECYCLE_CHECK}
+Put the file path, with a line number where it helps, in the location field.
+${workEffectReviewRule("work")}
+${correctionScopeReviewRule}
+${WORK_ACCEPTED_NOT_REPEATED}
+${MADE_IN_PLACE_RERAISE}
+${logRules(root, log, prefix, round, part)}`;
+}
 /** The validation repair turn of a refused classification (issue #47). */
 export const findingsRepairPrompt = (problems: readonly FindingProblem[]): string => validationRepairPrompt(problems.map(findingProblemText), [FINDINGS_RULES]);
 /** Issue #47: what became of one accepted finding of the requirements review, said and written. */

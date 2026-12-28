@@ -1,7 +1,7 @@
 // Issue #273: a records-only objection Codex states changes nothing in the work, and every records-only objection once
 // the execution's report was corrected in this code review, does not count toward the review's agreement, is amended in
-// place, and is reviewed by no further cycle; the cycle after a batch of records corrections alone calls the whole-work
-// request alone.
+// place, and is reviewed by no further cycle; since issue #300 a batch of records corrections alone is made without
+// review, and the cycle after any other batch calls the batch request alone.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
@@ -90,16 +90,18 @@ test("(b) Claude Code states work on it: the round goes on to a next cycle and t
   assert.ok(!said(t).includes(prompts.reviewConvergedMarkdown("Work review 1", 1, "changes.diff", prompts.passNoun({ work: 1 }))));
 });
 
-test("(c) after a first records batch the next cycle calls the whole-work request alone, and a records issue raised again with an effect is made without review (Q2)", () => {
-  let t = run(begin(), reviewOf(["A", "records", "differs"]));
-  assert.equal(counted(t), 1);
-  t = run(t, answer(["A", "accepted", "records"]), observed);
+// Issue #300: a batch of records alone is made without review and ends the review, so the report's correction (Q2) is
+// exercised by a first batch of a records correction beside a trivial edit, whose next cycle sends the batch request alone.
+test("(c) after a first batch that corrected the report the next cycle calls the batch request alone, and a records issue raised again with an effect is made without review (Q2)", () => {
+  let t = run(begin(), reviewOf(["A", "records", "differs"], ["B", "trivial", "differs"]));
+  assert.equal(counted(t), 2);
+  t = run(t, answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed);
   assert.equal(call(t).parts, "all");
   t = run(t, reviewOf());
-  assert.deepEqual(last(t), { kind: "AmendRecords", round: 2, issues: [entry("A", 1, "records", false)] });
-  assert.deepEqual(batches(t).map((b) => [b.reviewed, b.withoutReview]), [[["A"], []]]);
-  t = batched(t, amended);
-  assert.equal(call(t).parts, "whole");
+  assert.deepEqual(last(t), { kind: "CorrectInPlace", round: 2, issues: [entry("A", 1, "records", false), entry("B", 1, "trivial", false)] });
+  assert.deepEqual(batches(t).map((b) => [b.reviewed, b.withoutReview]), [[["A", "B"], []]]);
+  t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }, { id: "B", made: true }] });
+  assert.equal(call(t).parts, "batch");
   assert.deepEqual(call(t).withoutReview, []);
   t = run(t, reviewOf(["A", "records", "differs"]));
   assert.equal(counted(t), 0);
@@ -110,7 +112,7 @@ test("(c) after a first records batch the next cycle calls the whole-work reques
   assert.deepEqual(last(ended), { kind: "Finish", result: "converged" });
 });
 
-test("(d) a mixed batch: CorrectInPlace, the next cycle calls every part, names the exempt id as made without review and not as exempt", () => {
+test("(d) a mixed batch: CorrectInPlace, the next cycle calls the batch request alone, names the exempt id as made without review and not as exempt", () => {
   let t = run(begin(), reviewOf(["A", "records", "none"], ["B", "trivial", "differs"]));
   assert.equal(counted(t), 1);
   t = run(t, answer(["A", "accepted", "records"], ["B", "accepted", "trivial"]), observed, reviewOf());
@@ -120,7 +122,7 @@ test("(d) a mixed batch: CorrectInPlace, the next cycle calls every part, names 
   assert.deepEqual(batches(t).map((b) => [b.reviewed, b.withoutReview]), [[["B"], ["A"]]]);
   t = batched(t, { kind: "CorrectedInPlace", outcomes: [{ id: "A", made: true }, { id: "B", made: true }] });
   const c = call(t);
-  assert.equal(c.parts, "all");
+  assert.equal(c.parts, "batch");
   assert.deepEqual(c.withoutReview, ["A"]);
   assert.deepEqual(c.exempt, [{ id: "B", round: 2 }]);
 });
@@ -313,6 +315,8 @@ test("(property) uncounted records issues are made without review, never pending
         }
         const allRecords = pending.every((c) => c.scope === "records");
         assert.equal(last(t).kind, allRecords ? "AmendRecords" : "CorrectInPlace");
+        // Issue #300: a batch of records alone is made without review.
+        if (allRecords) pending = pending.map((c) => ({ ...c, withoutReview: true }));
         const made = (i: number): boolean => allRecords || cycle.made[i]!;
         t = batched(t, allRecords ? amended : { kind: "CorrectedInPlace", outcomes: pending.map((c, i) => ({ id: c.id, made: made(i) })) });
         if (pending.some((c, i) => c.scope === "records" && made(i))) reportCorrected = true;
@@ -324,7 +328,7 @@ test("(property) uncounted records issues are made without review, never pending
           assert.ok(!t.commands.some((c) => c.kind === "CallReviewer"));
           return;
         }
-        assert.equal(call(t).parts, allRecords ? "whole" : "all");
+        assert.equal(call(t).parts, "batch");
         pending = notMade.map((c) => ({ ...c, scope: "work", withoutReview: false }));
       }
     }),

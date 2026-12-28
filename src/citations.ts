@@ -4,6 +4,7 @@
 import { Option } from "effect";
 import type { TrackerConfig } from "./schema.ts";
 import { type CitedItem, type ItemId, positiveDecimalOf } from "./tracker.ts";
+import { fenceFor } from "./prompts.ts";
 
 /** How the item's own project's issue URLs are written, built from the tracker's configuration. */
 export type CitationForm = Readonly<{ url: string | null }>;
@@ -36,8 +37,6 @@ export const citedIdsOf = (text: string, form: CitationForm, exclude: readonly I
 /** A cited issue as read, its open or closed state kept, or one that could not be read, with the reason. */
 export type CitedIssue = Readonly<{ _tag: "Read" } & CitedItem> | Readonly<{ _tag: "Unreadable"; id: ItemId; reason: string }>;
 
-/** A fence longer than any run of backticks in the text, at least three, so the text cannot end its block. */
-const fenceFor = (text: string): string => "`".repeat(Math.max(3, 1 + Math.max(0, ...(text.match(/`+/gu) ?? []).map((r) => r.length))));
 
 /** The file `cited-issues.md`: each issue under a heading with its number, open or closed, and title, its whole body fenced. */
 export const citedIssuesMarkdown = (cited: readonly CitedIssue[]): string =>
