@@ -1496,6 +1496,8 @@ export type BatchShown =
 const corrections = (n: number): string => `${n} correction${n === 1 ? "" : "s"}`;
 /** W2-R2-1: the ids a batch made that the next cycle is to review, and those made without review. */
 const madeWithout = (shown: Extract<BatchShown, { _tag: "Made" }>): number => shown.outcome.made.filter((id) => !shown.batch.reviewed.includes(id)).length;
+/** Issue #300: the one wording of the next cycle reviewing a batch, or some of its corrections, alone. */
+const reviewsAlone = (next: number, what: string): string => `cycle ${next} is to review ${what} alone`;
 /** W2-R2-1: the review clause of a made batch, by its state; issue #300: the next cycle reviews the batch alone. */
 const reviewClause = (shown: Extract<BatchShown, { _tag: "Made" }>): string => {
   const without = madeWithout(shown);
@@ -1503,7 +1505,7 @@ const reviewClause = (shown: Extract<BatchShown, { _tag: "Made" }>): string => {
   const withoutText = without === 0 ? "" : `, ${without} made without review`;
   switch (shown.review) {
     case "pending":
-      return `; cycle ${next} is to review the batch alone${withoutText}`;
+      return `; ${reviewsAlone(next, "the batch")}${withoutText}`;
     case "reviewed":
       return `; the batch reviewed alone by cycle ${next}${withoutText}`;
     case "notReviewed":
@@ -1544,7 +1546,7 @@ export const batchMadeLine = (heading: string, outcome: BatchOutcome): string =>
  */
 export const batchNextLine = (heading: string, outcome: BatchOutcome, reviewed: readonly string[]): string =>
   [...outcome.made, ...outcome.notMade].some((id) => reviewed.includes(id))
-    ? `${heading}: cycle ${outcome.round + 1} is to review this batch alone, in one request.`
+    ? `${heading}: ${reviewsAlone(outcome.round + 1, "this batch")}, in one request.`
     : `${heading}: the batch is made without review; no further cycle reviews it.`;
 /**
  * Issue #273: what follows a batch, in its three cases: every correction to be reviewed by the next cycle, none (no
@@ -1552,10 +1554,10 @@ export const batchNextLine = (heading: string, outcome: BatchOutcome, reviewed: 
  */
 const batchClause = (batch: BatchCase, pronoun: "it" | "them"): string =>
   batch.withoutReview.length === 0
-    ? `, and cycle ${batch.round + 1} is to review ${pronoun} alone, in one request.`
+    ? `, and ${reviewsAlone(batch.round + 1, pronoun)}, in one request.`
     : batch.reviewed.length === 0
       ? "; no correction needs review, so no further cycle is to follow."
-      : `; cycle ${batch.round + 1} is to review ${idList(batch.reviewed)} alone, in one request, and ${idList(batch.withoutReview)} ${batch.withoutReview.length === 1 ? "is" : "are"} to be made without review.`;
+      : `; ${reviewsAlone(batch.round + 1, idList(batch.reviewed))}, in one request, and ${idList(batch.withoutReview)} ${batch.withoutReview.length === 1 ? "is" : "are"} to be made without review.`;
 /**
  * Issue #287: the minor issues a code review's cycle after its first raised and set apart from its count: those its
  * response accepted in full or in part (collected) and the rest.

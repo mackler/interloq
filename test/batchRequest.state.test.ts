@@ -127,38 +127,91 @@ test("(d) a batch cycle that raises a counted issue leads to a full cycle, and t
   assert.equal(call(t).parts, "batch");
 });
 
-test("property: after every batch the review finishes with no request exactly where every correction was made without review, and is otherwise reviewed alone", () => {
-  const scope = fc.constantFrom<S.CorrectionScope>("records", "trivial");
+type Correction = Readonly<{ scope: S.CorrectionScope; made: boolean; none: boolean }>;
+type Raised = Readonly<{ id: string; scope: S.CorrectionScope; effect: Effect }>;
+const raisedSpec = (r: Raised): Spec => [r.id, r.scope, r.effect, "major"];
+/**
+ * W1-R1-2-1: the state machine driven by its own last command, through one to three batches of every kind, asserting
+ * the parts of every review request against a model of when a batch was made.
+ */
+test("property: over sequences of batches, every request after a batch that continues is the batch request alone, and a batch made wholly without review ends the review", () => {
+  const correction = fc.record({ scope: fc.constantFrom<S.CorrectionScope>("records", "trivial"), made: fc.boolean(), none: fc.boolean() });
+  const sequence = fc.array(fc.array(correction, { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 3 });
   fc.assert(
-    fc.property(fc.array(fc.array(fc.record({ scope, made: fc.boolean() }), { minLength: 1, maxLength: 3 }), { minLength: 1, maxLength: 3 }), (batchesSpec) => {
+    fc.property(sequence, (spec: readonly (readonly Correction[])[]) => {
+      // Each batch's corrections as raised: a later batch's first correction is a counted trivial issue, raised by the batch request.
+      const raised: Raised[][] = spec.map((batch, b) =>
+        batch.map((c, i): Raised => {
+          const id = `B${b + 1}C${i + 1}`;
+          if (b > 0 && i === 0) return { id, scope: "trivial", effect: "differs" };
+          return { id, scope: c.scope, effect: c.scope === "records" && c.none ? "none" : "differs" };
+        }),
+      );
+      const madeOf = new Map(spec.flatMap((batch, b) => batch.map((c, i) => [raised[b]![i]!.id, raised[b]![i]!.scope === "records" || c.made] as const)));
+      const scopeOf = new Map(raised.flat().map((r) => [r.id, r.scope] as const));
+      // The reviews to give, in order; an empty review once none is left.
+      const queue: Raised[][] = [raised[0]!, []];
+      let lastReview: Raised[] = [];
+      let lastResponse: TestEvent = answer();
+      let batchIndex = 0;
+      let afterBatch = false;
+      let expectFinish = false;
+      let batchesMade = 0;
       let t = begin();
-      let n = 0;
-      for (const batch of batchesSpec) {
-        assert.ok(t.commands.every((c) => c.kind !== "CallReviewer" || c.parts === "all" || c.round > 1), "a batch request before any batch");
-        const ids = batch.map(() => `I${++n}`);
-        t = run(t, reviewOf(...batch.map((b, i): Spec => [ids[i]!, b.scope, "differs"])), answer(...batch.map((b, i) => [ids[i]!, "accepted", b.scope] as const)));
-        t = settle(t, answer());
-        assert.equal(call(t).parts, "all");
-        t = run(t, reviewOf());
-        t = drained(t);
-        const command = last(t);
-        if (command.kind === "Finish") return;
-        const allRecords = batch.every((b) => b.scope === "records");
-        assert.equal(command.kind, allRecords ? "AmendRecords" : "CorrectInPlace");
-        const pending = command.kind === "AmendRecords" || command.kind === "CorrectInPlace" ? command.issues : [];
-        t = batched(t, allRecords ? amended : fixed(...pending.map((c) => [c.id, batch[ids.indexOf(c.id)]?.made ?? true] as const)));
-        t = drained(t);
-        if (last(t).kind === "Finish") {
-          assert.ok(allRecords, "only a records-only batch finishes with no request");
-          assert.ok(!t.commands.some((c) => c.kind === "CallReviewer"));
-          return;
+      for (let steps = 0; ; steps++) {
+        assert.ok(steps < 200, "the review did not end within 200 transitions");
+        const c = last(t);
+        switch (c.kind) {
+          case "CallReviewer": {
+            assert.ok(!expectFinish, `a review request after a batch made wholly without review (cycle ${c.round})`);
+            assert.equal(c.parts, afterBatch ? "batch" : "all", `cycle ${c.round}`);
+            afterBatch = false;
+            lastReview = queue.shift() ?? [];
+            t = advance(t.state, reviewOf(...lastReview.map(raisedSpec)));
+            break;
+          }
+          case "CallPlanner":
+            lastResponse = answer(...lastReview.map((r) => [r.id, "accepted", r.scope] as const));
+            t = advance(t.state, lastResponse);
+            break;
+          case "CallInvestigation":
+            t = advance(t.state, { ...(lastResponse as object), kind: "InvestigationDecoded" } as never);
+            break;
+          case "ObserveFile":
+            t = advance(t.state, observed);
+            break;
+          case "AwaitBoundary":
+            t = advance(t.state, { kind: "BoundaryReached", answers: [] });
+            break;
+          case "AmendRecords":
+            assert.ok(c.issues.every((i) => scopeOf.get(i.id) === "records"), "an amendment of a correction that is not records");
+            batchesMade++;
+            expectFinish = true;
+            t = advance(t.state, amended);
+            break;
+          case "CorrectInPlace": {
+            batchesMade++;
+            const outcomes = c.issues.map((i) => [i.id, madeOf.get(i.id) ?? true] as const);
+            afterBatch = true;
+            batchIndex++;
+            const continues = outcomes.every(([, made]) => made) && batchIndex < raised.length;
+            // The batch request raises the next batch's first correction alone; the full cycle after it the rest.
+            const rest = continues ? raised[batchIndex]!.slice(1) : [];
+            queue.splice(0, queue.length, ...(continues ? [[raised[batchIndex]![0]!], ...(rest.length === 0 ? [] : [rest]), []] : []));
+            t = advance(t.state, fixed(...outcomes));
+            break;
+          }
+          case "Finish": {
+            assert.ok(!afterBatch, "the review finished where a batch was due its review");
+            if (expectFinish) assert.equal(c.result, "converged");
+            // Every batch up to the first that ends the sequence was reached.
+            const ends = spec.findIndex((batch, b) => raised[b]!.every((r) => r.scope === "records") || raised[b]!.some((r, i) => r.scope === "trivial" && !batch[i]!.made));
+            assert.equal(batchesMade, ends === -1 ? spec.length : ends + 1, `batches made (${c.result})`);
+            return;
+          }
+          default:
+            assert.fail(`unexpected command ${c.kind}`);
         }
-        assert.ok(!allRecords, "a records-only batch is never reviewed");
-        assert.equal(call(t).parts, "batch");
-        // The batch request raises nothing new; a correction not made is work and leaves for planning at the next end.
-        t = run(t, reviewOf());
-        t = drained(t);
-        if (last(t).kind === "Finish") return;
       }
     }),
     { numRuns: 100 },
