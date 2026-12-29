@@ -5,6 +5,7 @@ import * as K from "../src/keptCorrections.ts";
 import type { IssueId } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
 import { referenceClosest } from "./closestTextReference.ts";
+import { nearPassage } from "../src/nearPassage.ts";
 
 const word = fc.stringMatching(/^[a-z]{1,6}$/);
 const words = fc.array(word, { minLength: 1, maxLength: 5 });
@@ -133,5 +134,29 @@ test("(P4) the prompt's line of a missing passage quotes exactly the reference's
       assert.deepEqual(quoted, reference.runs);
     }),
     { numRuns: 300 },
+  );
+});
+
+// Issue #297: a named passage built from a field with random character edits is refused exactly where nearPassage finds
+// nothing within its allowance; otherwise its entry is rewritten to a text the field holds.
+test("(P5) a named passage is refused exactly where nearPassage is none, and otherwise its rewritten entry is in the texts", () => {
+  const field = fc.array(fc.constantFrom("a", "b", "c", " "), { minLength: 40, maxLength: 70 }).map((cs) => cs.join(""));
+  fc.assert(
+    fc.property(
+      field,
+      fc.nat(),
+      fc.array(fc.record({ at: fc.nat(), ch: fc.constantFrom("a", "b", "c", "x") }), { maxLength: 4 }),
+      (text, start, edits) => {
+        const from = start % 20;
+        const passage = edits.reduce((p, e) => { const i = e.at % p.length; return p.slice(0, i) + e.ch + p.slice(i + 1); }, text.slice(from, from + 40));
+        fc.pre(passage.trim() !== "");
+        const input = { baseline: [], restatable: new Set<string>(), dispositions: [{ id: "A" as IssueId, action: "accepted" as const, reverses: null }], entries: [{ id: "A", passages: [passage] }], texts: [text] };
+        const outcome = K.keptCorrectionsOutcome(input);
+        const refused = outcome.problems.some((p) => p.kind === "passageNotInReply");
+        assert.equal(refused, nearPassage(passage, [text]).kind === "none");
+        if (!refused) assert.ok(K.occursInTexts(outcome.entries[0]!.passages[0]!, [text]));
+      },
+    ),
+    { numRuns: 200 },
   );
 });

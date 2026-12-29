@@ -188,17 +188,21 @@ test("(i) a re-raised issue rejected with its correction reworded and restated k
 
 // Issue #286 (decision Q1): the check of kept corrections has a repair turn of its own beside the shared validation's,
 // and its prompt names the closest text of the returned file for each passage not found.
+// Issue #297: run #285's own misquote ("the diff of the change …") is within its allowance and is now taken from the file
+// with no repair turn, so the replay's second reply misquotes further, beyond the allowance, to keep the repair turn.
 test("(j) the replay of run #285: the rules' repair turn, then the kept-corrections repair naming the text with \"whole\", and no halt", async () => {
-  const misquote = "the diff of the change (the list of every line the execution added or removed, kept in the file";
+  const original = "the diff of the change (the list of every line the execution added or removed, kept in the file";
+  const misquote = "the diff of a change (the list of each line the execution added or removed, kept in the file";
+  const farther = { ...reply2of285, correction_passages: reply2of285.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === original ? misquote : p)) })) };
   const texts = questionListTexts(reply2of285.questions as unknown as readonly S.QuestionEntry[]);
   const named = closestText(misquote, texts);
   assert.equal(named.kind, "close");
   const exact = named.kind === "close" ? named.runs[0] : "";
   assert.match(exact, /whole diff of the change/);
-  const repaired = { ...reply2of285, correction_passages: reply2of285.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === misquote ? exact : p)) })) };
+  const repaired = { ...farther, correction_passages: farther.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === misquote ? exact : p)) })) };
   const { layer, probe } = testLayer(tempRepo(), {
     mode: "refinement",
-    steps: [{ output: { questions: questions285 } }, { output: reply1of285 }, { output: reply2of285 }, { output: repaired }],
+    steps: [{ output: { questions: questions285 } }, { output: reply1of285 }, { output: farther }, { output: repaired }],
     reviews: [review285 as never, { issues: [] }],
   });
   const exit = await Effect.runPromiseExit(Effect.gen(function* () {

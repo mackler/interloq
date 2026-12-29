@@ -121,15 +121,41 @@ test("a missing passage that resembles nothing is said to resemble no text of th
   assert.ok(repair.includes(prompts.CLOSEST_TEXT_SENTENCE), repair);
 });
 
+// Issue #297: run #285's misquote is now within its allowance and taken from the file, so this case misquotes further.
+const farMisquote285 = "the diff of a change (the list of each line the execution added or removed, kept in the file";
+
 test("a reply refused for a misquote, repaired by copying the first named text, passes the check", () => {
   const validation = K.keptCorrectionsValidation<{ passage: string }>(
     { baseline: [], restatable: new Set(), dispositionsOf: () => [accepted("Q-R1-3")] },
     () => [context285],
     (r) => [{ id: "Q-R1-3", passages: [r.passage] }],
+    (r, entries) => ({ passage: entries[0]!.passages[0]! }),
   );
-  const refused = validation({ passage: misquote285 });
+  const refused = validation({ passage: farMisquote285 });
   assert.ok(Result.isFailure(refused));
   const named = /the closest texts? of the file(?:, equally close,)? (?:is|are) ("(?:[^"\\]|\\.)*")/u.exec(refused.failure.repair);
   assert.ok(named !== null, refused.failure.repair);
   assert.ok(Result.isSuccess(validation({ passage: JSON.parse(named[1]!) as string })));
+});
+
+// Issue #297: the rule still asks for passages verbatim, and the check takes a passage within its allowance from the file
+// with the note passageReplacedNote gives, while one beyond it gets the repair prompt the check derives.
+test("a passage within its allowance passes with its note; one beyond it gets the repair prompt", () => {
+  assert.ok(prompts.KEEP_CORRECTIONS_SENTENCES.passageNotInReply.includes("verbatim"));
+  const step = "The call is retried twice with a backoff of five seconds between the tries.";
+  const near = step.replace("five", "fiwe");
+  const far = "The token is loaded from a file on the disk every single time.";
+  const validation = K.keptCorrectionsValidation<{ passage: string }>(
+    { baseline: [], restatable: new Set(), dispositionsOf: () => [accepted("P1-R1-1")] },
+    () => [step],
+    (r) => [{ id: "P1-R1-1", passages: [r.passage] }],
+    (r, entries) => ({ passage: entries[0]!.passages[0]! }),
+  );
+  const ok = validation({ passage: near });
+  assert.ok(Result.isSuccess(ok));
+  assert.deepEqual(ok.success, { value: { passage: step }, notes: [prompts.passageReplacedNote({ id: "P1-R1-1", named: near, kept: step, edits: 1 })] });
+  assert.ok(ok.success.notes[0]!.includes(prompts.PASSAGE_TAKEN_HEADING));
+  const refused = validation({ passage: far });
+  assert.ok(Result.isFailure(refused));
+  assert.equal(refused.failure.repair, prompts.keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "P1-R1-1", passage: far }], [step]));
 });

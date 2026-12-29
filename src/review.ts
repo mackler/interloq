@@ -200,7 +200,12 @@ export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, 
   }
   return { ...parts[0]!.review, issues } as T;
 };
-export type KeepsCorrections<R> = Readonly<{ textsOf: (response: R) => readonly string[]; entriesOf: (response: R) => readonly S.CorrectionPassages[] }>;
+export type KeepsCorrections<R> = Readonly<{
+  textsOf: (response: R) => readonly string[];
+  entriesOf: (response: R) => readonly S.CorrectionPassages[];
+  /** Issue #297: the response with its correction_passages replaced, a passage taken from the file in place of a near one. */
+  withEntries: (response: R, entries: readonly S.CorrectionPassages[]) => R;
+}>;
 
 /** Notifies the page of a subject's document as it now stands (issue #86), for a document written outside a review loop. */
 export const showDocument = <R extends PlannerResponse, D>(subject: Subject<R, D>): Effect.Effect<void, RunError, Services> =>
@@ -516,6 +521,7 @@ const keptCheckOf = <R extends PlannerResponse>(
     { baseline: keptBaselineOf(log, state.setup.phase), restatable: restatable(log, state.setup.phase), dispositionsOf: (reply) => Result.getOrElse(Result.map(check(reply), (r) => r.dispositions), () => []) },
     kept.textsOf,
     kept.entriesOf,
+    kept.withEntries,
   );
   return (reply) => (Result.isFailure(check(reply)) ? roundCheck(reply) : validation(reply));
 };

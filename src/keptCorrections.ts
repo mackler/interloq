@@ -9,13 +9,15 @@ import { Result } from "effect";
 import { CorrectionDropped } from "./errors.ts";
 import { blocksText, piecesText } from "./pieces.ts";
 import { elementsOf, entriesOf, flatten } from "./analysisView.ts";
-import { KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, keptCorrectionsRepairPrompt } from "./prompts.ts";
+import { KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, keptCorrectionsRepairPrompt, type PassageReplacement, passageReplacedNote } from "./prompts.ts";
 import type { ValidatedDisposition, ValidatedRound } from "./round.ts";
 import type { CorrectionPassages, DecisionAnalysis, LogEntry, Piece, Plan, QuestionEntry, TermsEntry } from "./schema.ts";
 import type { Validation } from "./review.ts";
 
-/** Every run of whitespace one space, the text trimmed: a passage is compared whitespace aside. */
-export const normalizedSpace = (text: string): string => text.replace(/\s+/gu, " ").trim();
+import { nearPassage, normalizedSpace } from "./nearPassage.ts";
+
+export { normalizedSpace } from "./nearPassage.ts";
+export type { PassageReplacement } from "./prompts.ts";
 
 /** Whether a passage stands, whitespace aside, within one of the texts (a passage never spans two fields). */
 export const occursInTexts = (passage: string, texts: readonly string[]): boolean => {
@@ -78,26 +80,45 @@ export type KeptCorrectionsInput = Readonly<{
   texts: readonly string[];
 }>;
 
-/** The problems of a response against its loop's accepted corrections, by kind (KEPT_CORRECTION_PROBLEM_KINDS) then id. */
-export const keptCorrectionProblems = (input: KeptCorrectionsInput): readonly KeptCorrectionProblem[] => {
+/**
+ * The check's outcome (issue #297): the problems, the entries with each passage taken from the file in place of a named
+ * one the file holds near its quoted form, and those replacements.
+ */
+export type KeptCorrectionsOutcome = Readonly<{ problems: readonly KeptCorrectionProblem[]; entries: readonly CorrectionPassages[]; replacements: readonly PassageReplacement[] }>;
+
+export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrectionsOutcome => {
   const accepted = new Set(input.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string));
   const reversed = new Set(input.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
   const named = new Set(input.entries.map((e) => e.id));
   const problem = (kind: KeptCorrectionProblem["kind"], id: string, passage = ""): KeptCorrectionProblem => ({ kind, id, passage });
+  /** A named passage as the check judges it: blank, found as it is, taken from the file near it, or not in the file. */
+  const judged = (id: string, passage: string) => {
+    if (passage.trim() === "") return { problem: problem("passageBlank", id), kept: passage, replacement: null };
+    const near = nearPassage(passage, input.texts);
+    if (near.kind === "exact") return { problem: null, kept: passage, replacement: null };
+    if (near.kind === "near") return { problem: null, kept: near.text, replacement: { id, named: passage, kept: near.text, edits: near.edits } };
+    return { problem: problem("passageNotInReply", id, passage), kept: passage, replacement: null };
+  };
+  const judgedEntries = input.entries.map((e) => ({ id: e.id, passages: e.passages.map((p) => judged(e.id, p)) }));
   const problems: readonly KeptCorrectionProblem[] = [
     ...[...accepted].filter((i) => !named.has(i)).map((i) => problem("entryMissing", i)),
     ...[...named].filter((i) => input.entries.filter((e) => e.id === i).length > 1).map((i) => problem("entryDuplicate", i)),
     ...[...named].filter((i) => !accepted.has(i) && !input.restatable.has(i)).map((i) => problem("entryNotAccepted", i)),
-    ...input.entries.flatMap((e) =>
-      e.passages.map((passage) => (passage.trim() === "" ? problem("passageBlank", e.id) : occursInTexts(passage, input.texts) ? null : problem("passageNotInReply", e.id, passage))).filter((p) => p !== null),
-    ),
+    ...judgedEntries.flatMap((e) => e.passages.flatMap((j) => (j.problem === null ? [] : [j.problem]))),
     ...input.baseline
       .filter((c) => !reversed.has(c.id) && !named.has(c.id))
       .flatMap((c) => c.passages.filter((passage) => !occursInTexts(passage, input.texts)).map((passage) => problem("correctionMissing", c.id, passage))),
   ];
   const rank = (k: KeptCorrectionProblem["kind"]) => KEPT_CORRECTION_PROBLEM_KINDS.indexOf(k);
-  return [...problems].sort((a, b) => rank(a.kind) - rank(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return {
+    problems: [...problems].sort((a, b) => rank(a.kind) - rank(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    entries: judgedEntries.map((e) => ({ id: e.id, passages: e.passages.map((j) => j.kept) })),
+    replacements: judgedEntries.flatMap((e) => e.passages.flatMap((j) => (j.replacement === null ? [] : [j.replacement]))),
+  };
 };
+
+/** The problems of a response against its loop's accepted corrections, by kind (KEPT_CORRECTION_PROBLEM_KINDS) then id. */
+export const keptCorrectionProblems = (input: KeptCorrectionsInput): readonly KeptCorrectionProblem[] => keptCorrectionsOutcome(input).problems;
 
 const optionTexts = (o: Readonly<{ label: readonly Piece[]; description: readonly Piece[] }>): readonly string[] => [piecesText(o.label), piecesText(o.description)];
 
@@ -126,9 +147,15 @@ export type KeptCorrectionsSetup<R> = Readonly<{
 
 /** The check as a Validation: CorrectionDropped with its repair prompt where any problem is found. */
 export const keptCorrectionsValidation =
-  <R>(setup: KeptCorrectionsSetup<R>, textsOf: (reply: R) => readonly string[], entriesOf: (reply: R) => readonly CorrectionPassages[]): Validation<R> =>
+  <R>(
+    setup: KeptCorrectionsSetup<R>,
+    textsOf: (reply: R) => readonly string[],
+    entriesOf: (reply: R) => readonly CorrectionPassages[],
+    withEntries: (reply: R, entries: readonly CorrectionPassages[]) => R,
+  ): Validation<R> =>
   (reply) => {
     const texts = textsOf(reply);
-    const problems = keptCorrectionProblems({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts });
-    return problems.length === 0 ? Result.succeed({ value: reply, notes: [] }) : Result.fail({ error: new CorrectionDropped({ problems }), repair: keptCorrectionsRepairPrompt(problems, texts), budget: "keptCorrections" });
+    const { problems, entries, replacements } = keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts });
+    if (problems.length > 0) return Result.fail({ error: new CorrectionDropped({ problems }), repair: keptCorrectionsRepairPrompt(problems, texts), budget: "keptCorrections" });
+    return Result.succeed(replacements.length === 0 ? { value: reply, notes: [] } : { value: withEntries(reply, entries), notes: replacements.map(passageReplacedNote) });
   };

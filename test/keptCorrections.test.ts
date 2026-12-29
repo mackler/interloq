@@ -70,7 +70,7 @@ test("each subject's texts carry its fields", () => {
 });
 
 test("the validation fails with CorrectionDropped and the repair prompt of its problems", () => {
-  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
+  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
   const failed = validation({ text: "nothing" });
   assert.ok(Result.isFailure(failed));
   assert.equal(failed.failure.error._tag, "CorrectionDropped");
@@ -81,11 +81,13 @@ test("the validation fails with CorrectionDropped and the repair prompt of its p
 // Code review 1 of issue #286 (W1-R1-1): the validation over a large document returns its failure, never throws.
 test("over a large document the validation fails with CorrectionDropped and names the closest run, for both problems", () => {
   const ws = (count: number): string[] => Array.from({ length: count }, (_, i) => `w${i}`);
-  const big = [...ws(29), "fresh"].join(" ");
+  // Issue #297: "freshly", not "fresh", so that the passage lies beyond its allowance of character edits (nearPassage of
+  // src/nearPassage.ts finds w29 five edits from "fresh", within the allowance of a 111-character passage).
+  const big = [...ws(29), "freshly"].join(" ");
   const field = Array.from({ length: 5000 }, (_, i) => `w${i % 30}`).join(" ");
   const xs = "x ".repeat(7000);
-  const missing = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [big] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
-  const notInReply = K.keptCorrectionsValidation<{ text: string }>({ baseline: [], restatable: new Set(), dispositionsOf: () => [disp("A", "accepted")] }, (r) => [r.text], () => [{ id: "A", passages: [big] }]);
+  const missing = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [big] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
+  const notInReply = K.keptCorrectionsValidation<{ text: string }>({ baseline: [], restatable: new Set(), dispositionsOf: () => [disp("A", "accepted")] }, (r) => [r.text], () => [{ id: "A", passages: [big] }], (r) => r);
   for (const [name, validation] of [["correctionMissing", missing], ["passageNotInReply", notInReply]] as const) {
     for (const [text, expected] of [[field, JSON.stringify(ws(29).join(" "))], [xs, "no text of the file resembles it"]] as const) {
       let r!: ReturnType<typeof validation>;
@@ -101,7 +103,7 @@ test("over a large document the validation fails with CorrectionDropped and name
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): the repair prompt over a long text and a long
 // dropped passage is built in bounded time.
 test("the validation over a long text with a dropped long passage builds its repair prompt within its bound of processor time", () => {
-  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => []);
+  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
   // W2-R1-5-1: a warm validation, the least of five calls after one warm-up; W3-R1-22-5: the first measured call asserted.
   const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD }), 5);
   assert.ok(Result.isFailure(r));
@@ -109,4 +111,27 @@ test("the validation over a long text with a dropped long passage builds its rep
   assert.equal(r.failure.budget, "keptCorrections");
   assert.ok(r.failure.repair.includes(JSON.stringify(LONG_CLOSEST_RUN)));
   assert.ok(leastMs < CLOSEST_TEXT_CPU_LIMIT_MS, `the validation took ${Math.round(leastMs)} ms`);
+});
+
+// Issue #297: a named passage near the file's text is taken from the file; a recorded one gets no tolerance.
+const STEP = "The call is retried twice with a backoff of five seconds between the tries.";
+const NEAR = STEP.replace("backoff", "backof");
+
+test("keptCorrectionsOutcome takes a near named passage from the file and reports no problem", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: ["kept", NEAR] }], texts: ["kept", STEP] });
+  assert.deepEqual(outcome.problems, []);
+  assert.deepEqual(outcome.entries, [{ id: "A", passages: ["kept", STEP] }]);
+  assert.deepEqual(outcome.replacements, [{ id: "A", named: NEAR, kept: STEP, edits: 1 }]);
+});
+
+test("keptCorrectionsOutcome still refuses a named passage beyond its allowance and a recorded passage one character off", () => {
+  const far = "The token is loaded from a file on the disk every time.";
+  assert.deepEqual(K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: [far] }], texts: [STEP] }).problems.map((p) => p.kind), ["passageNotInReply"]);
+  assert.deepEqual(K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], texts: [NEAR] }).problems.map((p) => p.kind), ["correctionMissing"]);
+});
+
+test("keptCorrectionsOutcome leaves exact entries as they are", () => {
+  const entries = [{ id: "A", passages: [STEP] }];
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries, texts: [STEP] });
+  assert.deepEqual([outcome.problems, outcome.entries, outcome.replacements], [[], entries, []]);
 });

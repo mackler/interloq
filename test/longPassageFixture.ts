@@ -52,3 +52,9 @@ export const measured = <A>(run: () => A, times: number): Readonly<{ first: A; l
  * five times the larger is 250 ms and the bound stays 250 ms.
  */
 export const CLOSEST_TEXT_CPU_LIMIT_MS = 250;
+
+/**
+ * The processor time nearPassage of src/nearPassage.ts may take over a 250-character passage with one edit against a
+ * field of 200,000 characters, the least of five warm calls (issue #297), the same bound as the closest-text search's.
+ */
+export const NEAR_PASSAGE_CPU_LIMIT_MS = 250;
