@@ -1680,6 +1680,22 @@ test("readRequirementsText reads the run's requirements.md, and null where it is
   assert.equal(await run(store.readRequirementsText()), "the requirements\n");
 });
 
+test("readChangeRecords returns every change record of every code review with its path and text, and [] where there is none", async () => {
+  const store = await storeOf(tempRepo());
+  await run(store.init("task"));
+  assert.deepEqual(await run(store.readChangeRecords()), []);
+  fs.mkdirSync(path.join(store.dir, "work-review-2"), { recursive: true });
+  fs.writeFileSync(path.join(store.dir, "work-review-2", "changes.diff"), "C");
+  fs.writeFileSync(path.join(store.dir, "work-review-2", "since-previous.diff"), "S");
+  fs.writeFileSync(path.join(store.dir, "work-review-2", "in-place-1.diff"), "I");
+  const records = [...(await run(store.readChangeRecords()))].sort((x, y) => x.path.localeCompare(y.path));
+  assert.deepEqual(records, [
+    { path: "work-review-2/changes.diff", text: "C" },
+    { path: "work-review-2/in-place-1.diff", text: "I" },
+    { path: "work-review-2/since-previous.diff", text: "S" },
+  ]);
+});
+
 test("appendDecisionRecord appends the record to user-decisions.md alone, and appendDecision still writes both", async () => {
   const store = await storeOf(tempRepo());
   await run(store.init("task"));

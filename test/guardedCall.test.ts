@@ -18,6 +18,9 @@ test("a planning call's guarded call follows from its purpose and capability", (
   assert.equal(guardedCallOf("planning", "inPlace"), "inPlaceCorrection");
   assert.equal(guardedCallOf("planning", "readOnly"), "workResponse");
   assert.equal(guardedCallOf("planning", "readProject"), "workResponse");
+  assert.equal(guardedCallOf("planning", "readRules"), "amendment");
+  assert.equal(guardedCallOf("context", "readRules"), "context");
+  assert.equal(agentOfGuardedCall("amendment"), "claude");
 });
 
 test("the implementer's guarded calls have distinct phrases, each named by the halt", () => {

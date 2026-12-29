@@ -25,7 +25,7 @@ import { firstProcessFault } from "./processFault.ts";
 import { unrecordedHaltLine } from "./prompts.ts";
 import { suiteRunner } from "./suiteExec.ts";
 import { liveSdk } from "./sdkLive.ts";
-import { distMissingMessage, parsePort, WEB_USAGE } from "./webArgs.ts";
+import { distMissingMessage, installedRootOf, parsePort, WEB_USAGE } from "./webArgs.ts";
 import { makeWebServer } from "./webServer.ts";
 import type { UiShape } from "./services.ts";
 import { DEFAULT_SETTINGS } from "./chain.ts";
@@ -44,7 +44,7 @@ if (!fs.existsSync(indexFile)) {
 
 const sdk = liveSdk();
 /** Issue #296: the installed Interloq directory, two levels above this module, whose rules an amendment reads. */
-const interloqRoot = fileURLToPath(new URL("..", import.meta.url));
+const interloqRoot = installedRootOf(import.meta.url);
 /** Issue #296: the filing of an amendment's issue, none where INTERLOQ_ISSUES_TOKEN is not set. */
 const ruleIssues = Result.getSuccess(liveRuleIssues());
 /** The live wiring of a run, with the run's web Ui. */

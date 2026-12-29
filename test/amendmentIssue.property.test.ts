@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, amendmentValidation, IDENTITIES_CHARACTER_LIMIT, QUOTE_WORDS, type RecurringCorrection, type StandingObjection } from "../src/amendment.ts";
+import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, amendmentValidation, IDENTITIES_CHARACTER_LIMIT, QUOTE_WORDS, quoterOf, quotesRecords, type RecurringCorrection, type StandingObjection } from "../src/amendment.ts";
 import { runRootOf } from "../src/artifacts.ts";
 import { AMENDMENT_HEADINGS } from "../src/prompts.ts";
 import type * as S from "../src/schema.ts";
@@ -63,5 +63,15 @@ test("the corrections' section never exceeds the identities' limit", () => {
       assert.ok(section.length <= IDENTITIES_CHARACTER_LIMIT, String(section.length));
     }),
     { numRuns: 60 },
+  );
+});
+
+test("quoterOf(sources) answers every text as quotesRecords(text, sources) does", () => {
+  const wordy = fc.array(fc.constantFrom("a", "b", "c", "d", "e"), { maxLength: 30 }).map((ws) => ws.join(" "));
+  fc.assert(
+    fc.property(fc.array(wordy, { maxLength: 4 }), fc.array(wordy, { minLength: 1, maxLength: 5 }), (sources, texts) => {
+      const quoter = quoterOf(sources);
+      for (const text of texts) assert.equal(quoter(text), quotesRecords(text, sources));
+    }),
   );
 });

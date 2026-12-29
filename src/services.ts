@@ -568,6 +568,12 @@ export interface StoreShape {
   readContext(): Effect.Effect<Readonly<{ requirements: string | null; plan: string | null }>, StoreError>;
   /** Code review 1 of issue #296 (W1-R1-3-9): the text of the run's requirements.md alone, null where it is absent. */
   readRequirementsText(): Effect.Effect<string | null, StoreError>;
+  /**
+   * Code review 2 of issue #296 (W2-R2-1): every change record of every code review of the run (changes.diff,
+   * since-previous.diff and each in-place-<n>.diff of each work-review-<k>/), each with its path and its text, null
+   * where that file's read failed; the listing's own failure is the StoreError.
+   */
+  readChangeRecords(): Effect.Effect<readonly Readonly<{ path: string; text: string | null }>[], StoreError>;
   /** Replaces plan-review/checkpoint.json atomically with the last committed transition (Q6). */
   checkpoint(point: CheckpointPoint): Effect.Effect<void, StoreError>;
 }

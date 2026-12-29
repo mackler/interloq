@@ -128,7 +128,7 @@ export const VerdictFile = Schema.Struct({ version: V2, verdict: VerdictRecord }
 export const AmendmentDraftFile = Schema.Struct({ version: V2, draft: S.AmendmentDraft });
 /** amendment/issue.json (issue #296): Interloq's record of the filing: its outcome, the issue's number and page, and why. */
 export const AmendmentFilingRecord = Schema.Struct({
-  outcome: Schema.Literals(["Filed", "AlreadyFiled", "Unconfirmed", "NotFiled", "NoToken", "DraftFailed", "FilingFailed"]),
+  outcome: Schema.Literals(["Filed", "AlreadyFiled", "Unconfirmed", "NotFiled", "NoToken", "DraftFailed", "FilingFailed", "Unprotected"]),
   number: Schema.NullOr(Schema.Number),
   url: Schema.NullOr(Schema.String),
   reason: Schema.NullOr(Schema.String),

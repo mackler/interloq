@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
 import { amendmentValidation, DRAFT_CHARACTER_LIMIT, type RecurringCorrections } from "../src/amendment.ts";
-import { amendmentDraftPrompt, amendmentRespondPrompt, amendmentReviewPrompt, QUESTION_RULES } from "../src/prompts.ts";
+import { AMENDMENT_DECISIONS_QUOTE_SENTENCE, amendmentApplyDecisionsPrompt, amendmentDraftPrompt, amendmentRespondPrompt, amendmentReviewPrompt, NO_PROJECT_QUOTES, QUESTION_RULES } from "../src/prompts.ts";
 import { bothValidations, userQuestionsValidation, type Validation } from "../src/review.ts";
 import type * as S from "../src/schema.ts";
 import { TEST_ROOT } from "./helpers.ts";
@@ -85,4 +85,21 @@ test("every review prompt of the amendment names Interloq's installed rules and 
       assert.ok(prompt.includes("/opt/interloq/src/prompts.ts"), `${round} ${thread} ${own}`);
       assert.ok(prompt.includes("/opt/interloq/CLAUDE.md"), `${round} ${thread} ${own}`);
     }
+});
+
+test("code review 2 (W2-R3-1): each of the four prompts states the quotation rule in another project and none in Interloq's own", () => {
+  const thread = "continued" as const;
+  const prompts = (own: boolean) => [amendmentDraftPrompt(TEST_ROOT, recurring, "/opt/interloq", own), amendmentReviewPrompt(TEST_ROOT, 1, thread, own, "/opt/interloq"), amendmentRespondPrompt(TEST_ROOT, 1, own), amendmentApplyDecisionsPrompt(TEST_ROOT, own)];
+  for (const p of prompts(false)) assert.ok(p.includes(NO_PROJECT_QUOTES), p);
+  for (const p of prompts(true)) assert.ok(!p.includes(NO_PROJECT_QUOTES), p);
+  assert.ok(amendmentApplyDecisionsPrompt(TEST_ROOT, false).includes(AMENDMENT_DECISIONS_QUOTE_SENTENCE));
+  assert.ok(!amendmentApplyDecisionsPrompt(TEST_ROOT, true).includes(AMENDMENT_DECISIONS_QUOTE_SENTENCE));
+});
+
+test("code review 2 (W2-R3-1-1): the repair prompt names the quotation rule only where the validation checks quotation", () => {
+  const repairOf = (r: ReturnType<typeof validate>) => (Result.isFailure(r) ? r.failure.repair : "");
+  const source = "one two three four five six seven eight nine ten";
+  assert.doesNotMatch(repairOf(validate(draftOf({ kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "w" }, " "))), /Quote nothing/);
+  const quoting = amendmentValidation<S.AmendmentReply>([source]);
+  assert.match(repairOf(quoting(draftOf({ kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "w" }, source))), /Quote nothing/);
 });

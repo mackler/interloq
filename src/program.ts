@@ -5,15 +5,16 @@ import { makeOpenQuestions, openQuestionsLayer } from "./openQuestions.ts";
 import { type Brand, Cause, Clock, Context, Data, Deferred, Effect, Exit, FileSystem, Layer, Option, Ref, Result, type Scope } from "effect";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CheckCommandInvalid, ConfigInvalid, DecisionFormatUnreadable, describe, FileSystemError, isTrackerError, type RunError, type ServerFault, type NoTracker, type TrackerCredentialMissing, trackerFailureText, type UserStopped, type NoAnswer, type SendBackUnanswered, type WriteCheck } from "./errors.ts";
+import { installedRootOf } from "./webArgs.ts";
+import { CheckCommandInvalid, ConfigInvalid, DecisionFormatUnreadable, defectMessage, describe, FileSystemError, isTrackerError, type RunError, type ServerFault, type NoTracker, type TrackerCredentialMissing, trackerFailureText, type UserStopped, type NoAnswer, type SendBackUnanswered, type WriteCheck } from "./errors.ts";
 import { heldTrackerEnv, noTrackerQuestion, readCommentsWithRetry, readWithRetry, type TrackerRetryEnv, writeWithRetry } from "./trackerRetry.ts";
 import { itemReturnOf, type Parking, type ReturnFacts, type RunEnding } from "./itemReturn.ts";
 import { lateFindings } from "./lateFindings.ts";
-import { amendmentStoppedLine, abandonAfterSendBackLine, abandonedRecord, lateFindingsLine, blankItemText, defectRecord, haltRecord, itemNotReturnedLine, itemReturnedLine, itemStartedLine, runTimeText, TRANSPORT_ANSWERS, serverFaultRecord, sessionsLine, sectionMalformedText, taskFinishedLine } from "./prompts.ts";
+import { amendmentDefectLine, amendmentFailedLine, amendmentStoppedLine, abandonAfterSendBackLine, abandonedRecord, lateFindingsLine, blankItemText, defectRecord, haltRecord, itemNotReturnedLine, itemReturnedLine, itemStartedLine, runTimeText, TRANSPORT_ANSWERS, serverFaultRecord, sessionsLine, sectionMalformedText, taskFinishedLine } from "./prompts.ts";
 import { type ImplementationEnd, implementationRun, type RefinementEnd, type RefinementSource, refinementRun, run, type UsedPreparation } from "./run.ts";
 import { preparationOf } from "./preparedComments.ts";
 import { isOwnRepository, type RecurringCorrections } from "./amendment.ts";
-import { amendFailedRule } from "./amendRule.ts";
+import { amendFailedRule, amendmentExitOf } from "./amendRule.ts";
 import type { AgentSdk } from "./sdk.ts";
 import { OpenQuestions, type OpenQuestionsShape, Planner, type Reviewer, RuleIssues, type RuleIssuesShape, RunConfig, RunKind, Sdk, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, Tracker, type TrackerError, type TrackerShape, Ui, type UiShape } from "./services.ts";
 import { type Config, finalCommandsOf, NO_STEP_CHECKS, type StepChecks, stepChecksOf, type TermsMode } from "./schema.ts";
@@ -33,7 +34,7 @@ import { listedState, type RunMode } from "./runMode.ts";
 import { type ItemText, itemTextOfItem, readRefinement, type Refinement, type SectionMalformed } from "./refinement.ts";
 
 /** Issue #296: the installed Interloq directory, two levels above this module, where the wiring names none. */
-const INSTALLED_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const INSTALLED_ROOT = installedRootOf(import.meta.url);
 
 /** What the program is wired to: the Ui, the platform, the SDKs and the agents. */
 export type Wiring = Readonly<{
@@ -678,18 +679,31 @@ const programWith = (
      * recorded: interruptible (Stop task) and raced with a q answer beside the run, either of which stops it alone with
      * its line; whatever becomes of it, the run's ending is the send-back's.
      */
-    const withAmendment = (end: Extract<ImplementationEnd, { _tag: "SentBack" }>, restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<void> =>
+    const withAmendment = (end: Extract<ImplementationEnd, { _tag: "SentBack" }>, restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<number | null> =>
       Effect.gen(function* () {
         const recurrence = wiring.sendBackRecurrence ?? end.recurrence;
-        if (recurrence === null) return;
+        if (recurrence === null) return null;
         const input = { recurrence, root: records.root, interloqRoot: wiring.interloqRoot ?? INSTALLED_ROOT, own: isOwnRepository(config.tracker) };
         const amend = (issues: Option.Option<RuleIssuesShape>) => amendFailedRule({ recurring: input.recurrence, root: input.root, interloqRoot: input.interloqRoot, own: input.own, phase: end.phase }, issues).pipe(Effect.provide(context));
         const amendment = wiring.ruleIssues === undefined ? amend(Option.none()) : Effect.flatMap(RuleIssues, (shape) => amend(Option.some(shape))).pipe(Effect.provide(wiring.ruleIssues));
         const quittedBeside = Context.get(context, OpenQuestions).quitted;
-        const done = yield* Effect.exit(restore(Effect.raceFirst(amendment, quittedBeside)));
-        if (Exit.isFailure(done)) {
-          yield* ui.say(amendmentStoppedLine);
-          yield* records.converse(`${amendmentStoppedLine}\n\n`).pipe(Effect.ignore);
+        // Code review 2 (W2-R2-3-1): raced with the server's fault as the body is; a fault that came, by the race or
+        // before an outside interruption, halts the run with its record, and every other failure is said for what it is.
+        const done = yield* Effect.exit(restore(Effect.raceFirst(Effect.raceFirst(amendment, quittedBeside), fault)));
+        const faulted = yield* faultCome;
+        if (Option.isSome(faulted)) return yield* bodyFaulted(faulted.value);
+        if (Exit.isSuccess(done)) return null;
+        const exit = amendmentExitOf(done.cause);
+        const sayEnded = (line: string) => Effect.as(Effect.andThen(ui.say(line), records.converse(`${line}\n\n`).pipe(Effect.ignore)), null);
+        switch (exit._tag) {
+          case "Faulted":
+            return yield* bodyFaulted(exit.error);
+          case "Stopped":
+            return yield* sayEnded(amendmentStoppedLine);
+          case "Defect":
+            return yield* sayEnded(amendmentDefectLine(exit.message));
+          case "Failed":
+            return yield* sayEnded(amendmentFailedLine(exit.text));
         }
       });
     // The race with the server's fault is inside onInterrupt, so a body ended by the fault does not say INTERRUPTED;
@@ -704,7 +718,10 @@ const programWith = (
         const exit = yield* restore(Effect.raceFirst(Effect.raceFirst(body, quitted), fault)).pipe(Effect.onInterrupt(() => interruptedFromOutside), Effect.exit);
         if (Exit.isSuccess(exit)) {
           const ended = exit.value;
-          if (ended.mode === "implementation" && ended.end._tag === "SentBack") yield* withAmendment(ended.end, restore);
+          if (ended.mode === "implementation" && ended.end._tag === "SentBack") {
+            const faultedCode = yield* withAmendment(ended.end, restore);
+            if (faultedCode !== null) return faultedCode;
+          }
           if (exit.value.mode === "implementation") {
             const end = exit.value.end;
             yield* measureLine(records);
@@ -779,7 +796,7 @@ const NO_BASELINE: ReturnFacts = { _tag: "NoBaseline" };
 const baselineFacts = (startCommit: string | null, head: string | null, parking: Parking): ReturnFacts => ({ _tag: "Baseline", startCommit, head, parking });
 
 /** Issue #193 (Q2): the message of a defect, an error of Interloq that is not a typed error, for its record. */
-export const defectMessage = (defect: unknown): string => (defect instanceof Error ? defect.message : String(defect));
+export { defectMessage } from "./errors.ts";
 
 /**
  * The code a run ends with, from the exit of its fiber: the program's own code, 130 when it was interrupted, 1 for

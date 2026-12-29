@@ -207,9 +207,9 @@ export class PassageMissing extends Data.TaggedError("PassageMissing")<{ readonl
 export class FindingsInvalid extends Data.TaggedError("FindingsInvalid")<{ readonly problems: readonly FindingProblem[] }> {}
 /** Issue #267: an amendment of an execution's report refused twice (the validation repair turn of behavior 10 first). */
 export class RecordsAmendmentInvalid extends Data.TaggedError("RecordsAmendmentInvalid")<{ readonly problems: readonly AmendmentProblem[] }> {}
-/** Issue #269: the reply of the call that makes a code review's corrections in place, refused twice. */
 /** Issue #296: a draft of an amendment of a rule refused twice; the phase catches it, so it never ends the run. */
 export class AmendmentInvalid extends Data.TaggedError("AmendmentInvalid")<{ readonly problems: readonly RuleDraftProblem[] }> {}
+/** Issue #269: the reply of the call that makes a code review's corrections in place, refused twice. */
 export class InPlaceCorrectionInvalid extends Data.TaggedError("InPlaceCorrectionInvalid")<{ readonly problems: readonly InPlaceProblem[] }> {}
 /** A clarification turn that asks a skipped question or one before its premise, or omits a skipped one from its summary (issue #99). */
 export class ClarificationTurnInvalid extends Data.TaggedError("ClarificationTurnInvalid")<{ readonly problems: readonly TurnProblem[] }> {}
@@ -602,3 +602,6 @@ export const haltMessage = (error: unknown): string | null => {
 const TRACKER_ERROR_TAGS: ReadonlySet<string> = new Set<TrackerError["_tag"]>(["TrackerUnreachable", "TrackerRequestRefused", "TrackerRateLimited", "TrackerAuthRefused", "TrackerItemNotFound", "TrackerBodyInvalid", "TrackerStateAmbiguous"]);
 /** Whether a failure is one of the tracker port's (TrackerError), so that trackerFailureText says it; the one statement of the test. */
 export const isTrackerError = <E extends Readonly<{ _tag: string }>>(error: E | TrackerError): error is TrackerError => TRACKER_ERROR_TAGS.has(error._tag);
+
+/** A defect's message: an Error's message, or the value as text (moved from src/program.ts by code review 2 of issue #296). */
+export const defectMessage = (defect: unknown): string => (defect instanceof Error ? defect.message : String(defect));

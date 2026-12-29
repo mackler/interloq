@@ -6,20 +6,28 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { Effect, Fiber, Result } from "effect";
+import { Deferred, Effect, Exit, Fiber, Result } from "effect";
 import { amendmentKeyIn, type RecurringCorrections } from "../src/amendment.ts";
 import { RUNS_DIR } from "../src/artifacts.ts";
 import { exitCodeOfEnding } from "../src/ending.ts";
 import { keyOf } from "../src/itemComments.ts";
 import type { Conclusion } from "../src/program.ts";
-import { program, type Wiring } from "../src/program.ts";
-import { decodeServer, type Stamped } from "../src/protocol.ts";
-import { emptyRun, foldEvent } from "../web/src/state.ts";
+import { makeFaultSignal, program, type Wiring } from "../src/program.ts";
+import { ServerFault } from "../src/errors.ts";
+import type { StoreShape } from "../src/services.ts";
+import { decodeServer, type RunEvent, type ServerMessage, type Stamped } from "../src/protocol.ts";
+import { HttpServer } from "effect/http";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { OFF_SETTINGS } from "../src/chain.ts";
+import { platformLayer } from "../src/platform.ts";
+import { makeRunManager, type RunManager } from "../src/runManager.ts";
+import { makeWebServer } from "../src/webServer.ts";
+import { emptyRun, foldEvent, initialState, reduce } from "../web/src/state.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { waitUntil } from "./eventWait.ts";
 import { makeFakeRuleIssues } from "./fakeRuleIssues.ts";
-import { notRefined, type PlanningStep, resolvable, scriptedItem, scriptedStart, tempRepo, type TestOptions, testWiring } from "./helpers.ts";
+import { fakeTrackerOf, MANAGER_ITEMS, notRefined, type PlanningStep, resolvable, scriptedItem, scriptedStart, startOf, tempDir, tempRepo, type TestOptions, testWiring, trackerAccessOf } from "./helpers.ts";
 
 const recurrence: RecurringCorrections = { corrections: [{ id: "W2-R1-1", review: 2, cycle: 1, problem: "p2", rationale: "r2" }, { id: "W3-R1-1", review: 3, cycle: 1, problem: "p3", rationale: "r3" }] };
 const MISSING = "The requirements leave the retention period open.";
@@ -97,8 +105,69 @@ test("(e) with no filing, unfiled.md is written and the ending is sent back with
   assert.equal(observed.at(-1)?.ending._tag, "SentBack");
 });
 
-test("(f) every event the amendment's loop emitted decodes in the page", async () => {
-  const { probe, wiring, observed } = setup({ steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
+/**
+ * S33 (W1-R1-3-6): the send-back with recurring corrections run through the real run manager and read as a tab reads it,
+ * the replay the real web server sends; returns the run's events as decoded and the page's view of the run.
+ */
+const throughTheManager = async () => {
+  const repo = tempRepo();
+  const tracker = fakeTrackerOf(MANAGER_ITEMS);
+  const fake = makeFakeRuleIssues();
+  const options: TestOptions = { tracker, steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }] };
+  const wiringOf = (ui: Parameters<Parameters<typeof makeRunManager>[0]>[0]): Wiring => ({ ...testWiring(repo, options).wiring, ui: Effect.succeed(ui), ruleIssues: fake.layer, sendBackRecurrence: recurrence, interloqRoot: "/opt/interloq" });
+  const manager: RunManager = await Effect.runPromise(makeRunManager(wiringOf, repo, [], "test", trackerAccessOf(tracker), OFF_SETTINGS).pipe(Effect.provide(platformLayer)));
+  const id = await Effect.runPromise(manager.start(startOf("implementation", MANAGER_ITEMS[0]!.id)));
+  assert.equal(typeof id, "number");
+  await waitUntil(async () => (await Effect.runPromise(manager.replay)).runs.some((r) => r.events.some((e) => e.event._tag === "Ended")), "the run's end");
+  const dist = tempDir("pr-dist-");
+  fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>Interloq</title>");
+  const frames = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const web = yield* makeWebServer(manager, dist);
+        yield* HttpServer.serveEffect(web.handler);
+        const address = (yield* HttpServer.HttpServer).address;
+        const port = address._tag === "UnixPathAddress" ? 0 : address.port;
+        return yield* Effect.promise(
+          () =>
+            new Promise<string[]>((resolve, reject) => {
+              const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+              const raw: string[] = [];
+              ws.onerror = () => reject(new Error("the WebSocket failed"));
+              ws.onmessage = (e) => {
+                raw.push(String(e.data));
+                if (raw.length === 2) {
+                  ws.close();
+                  resolve(raw);
+                }
+              };
+            }),
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+  const decoded: ServerMessage[] = frames.map((f) => {
+    const message = decodeServer(f);
+    assert.ok(Result.isSuccess(message), `a frame did not decode: ${f.slice(0, 200)}`);
+    return message.success;
+  });
+  const replay = decoded.find((m): m is Extract<ServerMessage, { type: "replay" }> => m.type === "replay");
+  const events = replay?.runs.find((r) => r.id === id)?.events.map((e) => e.event) ?? [];
+  const view = decoded.reduce(reduce, initialState).modes.implementation.runs.find((r) => r.id === id);
+  return { events, view, fake };
+};
+
+test("(a2) through the real run manager, the published Ended carries the ending SentBack with code 0, and one issue is filed", async () => {
+  const { events, fake } = await throughTheManager();
+  const ended = events.find((e): e is Extract<RunEvent, { _tag: "Ended" }> => e._tag === "Ended");
+  assert.ok(ended !== undefined, "the replay holds no Ended");
+  assert.equal(ended.ending._tag, "SentBack");
+  assert.equal(ended.code, 0);
+  assert.equal((await fake.issues()).length, 1);
+});
+
+test("(f) every event the amendment's loop emitted decodes in the page, and the published run folds with its cycle under the verdict's phase", async () => {
+  const { probe, wiring } = setup({ steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
   await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
   const ofAmendment = probe.ui.notified.filter((e: UiEvent) => "subject" in e && e.subject === "amendment");
   assert.ok(ofAmendment.length > 0);
@@ -106,22 +175,12 @@ test("(f) every event the amendment's loop emitted decodes in the page", async (
     const decoded = decodeServer(JSON.stringify({ type: "event", run: 1, seq, time: "2026-12-29T00:00:00.000Z", event: { _tag: "Notified", event } }));
     assert.ok(Result.isSuccess(decoded), Result.isFailure(decoded) ? decoded.failure : "");
   }
-  // S18: the whole run, its Started, every event notified and the Ended the manager publishes from the conclusion, each
-  // decoded as the page decodes it and folded by the page's reducer from an empty run.
-  const ending = observed.at(-1)!.ending;
-  const sequence = [
-    { _tag: "Started", project: probe.project, location: probe.project, task: "t", mode: "implementation", item: { id: scriptedItem.id, title: scriptedItem.title } },
-    ...probe.ui.notified.map((event) => ({ _tag: "Notified", event })),
-    { _tag: "Ended", code: exitCodeOfEnding(ending), ending },
-  ];
-  const run = sequence.reduce((view, event, seq) => {
-    const decoded = decodeServer(JSON.stringify({ type: "event", run: 1, seq, time: "2026-12-29T00:00:00.000Z", event }));
-    assert.ok(Result.isSuccess(decoded) && decoded.success.type === "event", Result.isFailure(decoded) ? decoded.failure : "");
-    const message = decoded.success as Extract<typeof decoded.success, { type: "event" }>;
-    return foldEvent(view, { time: message.time, event: message.event });
-  }, emptyRun(1));
-  assert.deepEqual(run.timeline.filter((e) => e.groups.some((g) => g.subject === "amendment")).map((e) => e.phase), [{ kind: "planning", n: 1 }]);
-  assert.equal(run.ended?.ending._tag, "SentBack");
+  // S33 (W1-R1-3-6): the run's events as the real manager published them and the real server sent them, decoded and
+  // folded by the page's reducer, the Ended the manager's own.
+  const { view } = await throughTheManager();
+  assert.ok(view !== undefined, "the page holds no view of the run");
+  assert.deepEqual(view.timeline.filter((e) => e.groups.some((g) => g.subject === "amendment")).map((e) => e.phase), [{ kind: "planning", n: 1 }]);
+  assert.equal(view.ended?.ending._tag, "SentBack");
 });
 
 const raised = { issues: [{ id: "A-R1-1", severity: "major", location: "the rule", problem: "It would not have prevented the case.", evidence: "e", concern: "c", remedy: "r" }] } as never;
@@ -166,4 +225,36 @@ test("(17d) a q answer to E while a response is held after D was answered: the a
   assert.equal(fs.readFileSync(path.join(probe.dir, "user-decisions.md"), "utf8").split(`Decision: ${noted}`).length - 1, 1);
   const log = JSON.parse(fs.readFileSync(path.join(probe.dir, "amendment-log.json"), "utf8")) as { entries: { id: string; source: string; rationale: string }[] };
   assert.equal(log.entries.filter((e) => e.source === "user" && e.id === "A-R1-1" && e.rationale === noted).length, 1);
+});
+
+// ---- S30: the amendment raced with the server's fault, and its failures told apart -------------------------------------
+
+test("(g) the server's fault while the drafting call is held: Halted with the fault, exit 1, its record written, nothing opened", async () => {
+  const held = resolvable();
+  let reached = false;
+  const { probe, fake, observed, wiring } = setup({ steps: [...verdictStands.steps!, gatedDraft(held.promise, () => (reached = true))], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
+  const signal = Effect.runSync(makeFaultSignal);
+  const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring, signal)));
+  await waitUntil(() => reached, "the drafting call to be made");
+  Effect.runSync(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
+  const exit = await Effect.runPromise(Fiber.await(fiber));
+  assert.ok(Exit.isSuccess(exit) && exit.value === 1, JSON.stringify(exit));
+  assert.equal(observed.at(-1)?.ending._tag, "Halted");
+  assert.ok(conversationOf(probe.dir).includes(prompts.serverFaultRecord("write EPIPE")), conversationOf(probe.dir));
+  assert.ok(Effect.runSync(Deferred.isDone(signal.recorded)), "the server-fault record was not marked written");
+  assert.equal((await fake.opened()).length, 0);
+  held.resolve();
+});
+
+test("(h) a defect in the amendment: its line with the defect's message, not the stopped line, nothing opened, sent back with 0", async () => {
+  const dying = (store: StoreShape): StoreShape => ({ ...store, saveAmendmentDraft: () => Effect.die(new Error("draft writer broke")) });
+  const { probe, fake, observed, wiring } = setup({ steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }], store: dying }, (w) => w);
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0);
+  const line = prompts.amendmentDefectLine("draft writer broke");
+  assert.ok(conversationOf(probe.dir).includes(line), conversationOf(probe.dir));
+  assert.ok(probe.ui.said.includes(line), probe.ui.said.join("\n"));
+  assert.ok(!conversationOf(probe.dir).includes(prompts.amendmentStoppedLine));
+  assert.equal((await fake.opened()).length, 0);
+  assert.equal(observed.at(-1)?.ending._tag, "SentBack");
 });

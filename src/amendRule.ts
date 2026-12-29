@@ -2,10 +2,10 @@
 // session of its own, reviewed by Codex in rounds, and filed as an issue of Interloq's own repository, reconciled by its
 // marker; an Effect module over the run's services and the filing port. Nothing in the run changes: every failure but
 // the developer's stop is an outcome, said and written, and the run's ending is the caller's, unchanged.
-import { Effect, Option, Ref, Result } from "effect";
-import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
-import { recordPath, type RunRoot } from "./artifacts.ts";
-import { describe, type RunError, trackerFailureText, type UserStopped } from "./errors.ts";
+import { Cause, Effect, Option, Ref, Result } from "effect";
+import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, diffCodeTexts, logEntryTexts, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
+import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
+import { defectMessage, describe, type RunError, type ServerFault, trackerFailureText, type UserStopped } from "./errors.ts";
 import * as prompts from "./prompts.ts";
 import { planningCall, reviewLoop, type LoopEnd } from "./review.ts";
 import { ASK } from "./retry.ts";
@@ -21,7 +21,12 @@ import { ISSUES_TOKEN_VARIABLE } from "./trackerConfig.ts";
 import { fileIssueWithRetry, type FilingOutcome, runTrackerEnv, unattendedTrackerEnv } from "./trackerRetry.ts";
 
 /** What became of the amendment: a filing's outcome, no token to file with, or a drafting or a filing that failed. */
-export type AmendmentOutcome = FilingOutcome | Readonly<{ _tag: "NoToken" }> | Readonly<{ _tag: "DraftFailed"; text: string }> | Readonly<{ _tag: "FilingFailed"; text: string }>;
+export type AmendmentOutcome =
+  | FilingOutcome
+  | Readonly<{ _tag: "NoToken" }>
+  /** Code review 2 (W2-R2-1): in another project, records that could not be read, so nothing is filed. */
+  | Readonly<{ _tag: "Unprotected"; unreadable: readonly string[] }>
+  | Readonly<{ _tag: "DraftFailed"; text: string }> | Readonly<{ _tag: "FilingFailed"; text: string }>;
 
 /** `phase`: the run's last phase, in which the verdict stood (code review 1, W1-R1-3-8). */
 export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: RunRoot; interloqRoot: string; own: boolean; phase: number }>;
@@ -29,28 +34,59 @@ export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: R
 /** A filing's failure other than the developer's stop, as the outcome FilingFailed; the stop is none, so the caller fails with it. */
 export const filingFailureOutcome = (error: RunError): Option.Option<AmendmentOutcome> => (error._tag === "UserStopped" ? Option.none() : Option.some({ _tag: "FilingFailed", text: describe(error) }));
 
+/**
+ * Code review 2 (W2-R2-3-1, W2-R2-2): how the amendment's race ended where it did not return an outcome: the
+ * developer's stop, the server's fault, a defect of Interloq, or another typed failure (a producer's, carried by quitted).
+ */
+export type AmendmentExit = Readonly<{ _tag: "Stopped" }> | Readonly<{ _tag: "Faulted"; error: ServerFault }> | Readonly<{ _tag: "Defect"; message: string }> | Readonly<{ _tag: "Failed"; text: string }>;
+export const amendmentExitOf = (cause: Cause.Cause<RunError>): AmendmentExit => {
+  const error = Cause.findErrorOption(cause);
+  if (Option.isSome(error)) {
+    if (error.value._tag === "UserStopped") return { _tag: "Stopped" };
+    if (error.value._tag === "ServerFault") return { _tag: "Faulted", error: error.value };
+    return { _tag: "Failed", text: describe(error.value) };
+  }
+  return Cause.hasInterruptsOnly(cause) ? { _tag: "Stopped" } : { _tag: "Defect", message: defectMessage(Cause.squash(cause)) };
+};
+
 /** The draft failed: anything but the developer's stop, during the drafting or the review. */
 type DraftFailed = Readonly<{ _tag: "AmendmentDraftFailed"; text: string }>;
 const draftFailed = (text: string): DraftFailed => ({ _tag: "AmendmentDraftFailed", text });
 
+/** The project's records an issue may not quote, and each source whose read failed. */
+type ProjectSources = Readonly<{ texts: readonly string[]; unreadable: readonly string[] }>;
+
 /**
- * The project's records a run of another project may not quote (requirements Q3), each read on its own: a record that
- * cannot be read contributes nothing, and never takes another with it (code review 1, W1-R1-3-9).
+ * The project's records a run of another project may not quote (requirements Q3), each read on its own: the
+ * requirements, the plan's steps, every text of the code reviews' log, and each change record with each side of its
+ * hunks (code review 2, W2-R2-1). An absent record contributes nothing; one whose read failed is named in `unreadable`,
+ * and never takes another with it (code review 1, W1-R1-3-9).
  */
-const projectSources = Effect.gen(function* () {
+const projectSources: Effect.Effect<ProjectSources, never, Store> = Effect.gen(function* () {
   const store = yield* Store;
-  const requirements = yield* Effect.orElseSucceed(store.readRequirementsText(), () => null);
-  const plan = yield* Effect.orElseSucceed(store.loadPlan(), () => Option.none());
-  const steps = Option.match(plan, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.map((step) => step.text)) });
-  const log = yield* Effect.orElseSucceed(store.loadLog({ work: 1 }), () => []);
-  return [...(requirements === null ? [] : [requirements]), ...steps, ...log.flatMap((e) => [e.problem, e.rationale])];
+  const read = <A>(name: string, effect: Effect.Effect<A, StoreError>) => Effect.map(Effect.result(effect), (r) => (Result.isSuccess(r) ? { value: r.success, unreadable: [] } : { value: null, unreadable: [name] }));
+  const requirements = yield* read("requirements.md", store.readRequirementsText());
+  const plan = yield* read(pathOf({ kind: "planFile" }), store.loadPlan());
+  const log = yield* read(pathOf({ kind: "log", subject: { work: 1 } }), store.loadLog({ work: 1 }));
+  const changes = yield* read("work-review-<k>/", store.readChangeRecords());
+  const steps = plan.value === null ? [] : Option.match(plan.value, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.map((step) => step.text)) });
+  const records = changes.value ?? [];
+  return {
+    texts: [...(requirements.value === null ? [] : [requirements.value]), ...steps, ...(log.value ?? []).flatMap(logEntryTexts), ...records.flatMap((r) => (r.text === null ? [] : [r.text, ...diffCodeTexts(r.text)]))],
+    unreadable: [...requirements.unreadable, ...plan.unreadable, ...log.unreadable, ...changes.unreadable, ...records.flatMap((r) => (r.text === null ? [r.path] : []))],
+  };
 });
+
+/**
+ * The last review entry of an id, superseded or not: a later review entry supersedes it by being later, and the
+ * developer's decision, recorded before the objection is read, leaves it last (code review 2, W2-R1-1).
+ */
+const reviewEntryOf = (log: readonly S.LogEntry[], id: string) => log.filter((e) => e.id === id && e.source === "review").at(-1);
 
 /** Each objection of the reviewer still standing, from the disputes withdrawn and, after a Proceed, the last review's. */
 const standingOf = (log: readonly S.LogEntry[], disputes: readonly Readonly<{ id: string | null; reviewer: string; planner: string; answer: string | null }>[], end: LoopEnd): readonly StandingObjection[] => {
-  const latest = (id: string) => log.filter((e) => e.id === id && e.source === "review" && !e.superseded).at(-1);
   const objection = (id: string, reviewer: string, planner: string, answer: string | null): StandingObjection => {
-    const entry = latest(id);
+    const entry = reviewEntryOf(log, id);
     const r = entry?.source === "review" ? entry.reviewer_position : null;
     const p = entry?.source === "review" ? entry.planner_position : null;
     return { id, concern: r?.concern ?? reviewer, remedy: r?.remedy ?? "", plannerConcern: p?.concern ?? planner, plannerRemedy: p?.remedy ?? "", answer };
@@ -59,7 +95,7 @@ const standingOf = (log: readonly S.LogEntry[], disputes: readonly Readonly<{ id
   const named = new Set(fromDisputes.map((o) => o.id));
   const afterProceed =
     end.result === "proceed"
-      ? log.flatMap((e) => (e.source === "review" && !e.superseded && e.round === end.round && e.action !== "accepted" && !named.has(e.id) ? [objection(e.id, e.problem, e.rationale, null)] : []))
+      ? log.flatMap((e) => (e.source === "review" && reviewEntryOf(log, e.id) === e && e.round === end.round && e.action !== "accepted" && !named.has(e.id) ? [objection(e.id, e.problem, e.rationale, null)] : []))
       : [];
   return [...fromDisputes, ...afterProceed];
 };
@@ -91,6 +127,18 @@ const answersRecorder = Effect.gen(function* () {
         Result.isSuccess(r) ? Effect.as(mark(index, destination), null) : Effect.flatMap(landed, (yes) => (yes ? Effect.as(mark(index, destination), null) : Effect.succeed(r.failure))),
       ),
     );
+  /**
+   * Code review 2 (W1-R1-1): each destination the loop's own boundary already wrote, unannotated, counts as written, so
+   * the cleanup writes only what the loop did not. The texts compared are the loop's own (`renderDecision` writes no round).
+   */
+  const loopRecorded = (a: Answered, index: number): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const lines = renderDecision({ subject: a.dispute.recordSubject, id: a.dispute.id, decision: a.text, phase: a.dispute.phase, round: a.dispute.round });
+      if ((yield* Effect.orElseSucceed(store.readUserDecisions(), () => "")).includes(lines.record)) yield* mark(index, "record");
+      if ((yield* Effect.orElseSucceed(store.readConversation(), () => "")).includes(lines.conversation)) yield* mark(index, "transcript");
+      const id = a.dispute.id;
+      if (id !== null && (yield* Effect.orElseSucceed(store.loadLog(a.dispute.subject), () => [])).some((e) => e.source === "user" && e.id === id && e.rationale === a.text)) yield* mark(index, "log");
+    });
   const count = (line: string) => Effect.match(store.readConversation(), { onFailure: () => null, onSuccess: (text) => text.split(line).length - 1 });
   const one = (a: Answered, index: number): Effect.Effect<readonly StoreError[]> =>
     Effect.gen(function* () {
@@ -120,7 +168,10 @@ const answersRecorder = Effect.gen(function* () {
             );
       return [record, transcript, log].filter((e): e is StoreError => e !== null);
     });
-  const record: Effect.Effect<StoreError | null> = Effect.flatMap(collect, (batch) => Effect.map(Effect.forEach(batch.answered, one), (failures) => failures.flat()[0] ?? null));
+  const checked = yield* Ref.make(false);
+  /** The loop's own records found once, before the cleanup's first write. */
+  const reconcile = (batch: Withdrawn) => Effect.uninterruptible(Effect.flatMap(Ref.getAndSet(checked, true), (done) => (done ? Effect.void : Effect.forEach(batch.answered, loopRecorded, { discard: true }))));
+  const record: Effect.Effect<StoreError | null> = Effect.flatMap(collect, (batch) => Effect.andThen(reconcile(batch), Effect.map(Effect.forEach(batch.answered, one), (failures) => failures.flat()[0] ?? null)));
   return { collect, record };
 });
 
@@ -141,7 +192,8 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
     const answers = yield* answersRecorder;
     const drafted = yield* Effect.result(
       Effect.gen(function* () {
-        const sources = input.own ? null : yield* projectSources;
+        const read = input.own ? null : yield* projectSources;
+        const sources = read === null ? null : read.texts;
         yield* line(prompts.amendmentDraftingLine);
         const planner = yield* (yield* Planner).fresh;
         return yield* Effect.gen(function* () {
@@ -156,7 +208,7 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
           const disputes = [...withdrawn.withdrawn.map((d) => ({ id: d.id, reviewer: d.reviewer, planner: d.planner, answer: null })), ...withdrawn.answered.map((a) => ({ id: a.dispute.id, reviewer: a.dispute.reviewer, planner: a.dispute.planner, answer: a.text }))];
           const standing = standingOf(log, disputes, end);
           const draft = yield* store.loadAmendmentDraft();
-          return amendmentIssueOf({ root: input.root, draft, recurring: input.recurring, own: input.own, sources: sources ?? [], agreed: end.result === "converged" && disputes.length === 0, standing });
+          return { unreadable: read?.unreadable ?? [], issue: amendmentIssueOf({ root: input.root, draft, recurring: input.recurring, own: input.own, sources: sources ?? [], agreed: end.result === "converged" && disputes.length === 0, standing }) };
         }).pipe(Effect.provideService(Planner, planner));
         // On every exit, a failure, a defect, Stop task and a q answer included: the disputes closed, the answers recorded.
       }).pipe(Effect.onExit(() => Effect.asVoid(answers.record)), Effect.catch(failed)),
@@ -167,11 +219,11 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
       yield* Effect.ignore(store.saveAmendmentFiling({ outcome: "DraftFailed", number: null, url: null, reason: drafted.failure.text }));
       return { _tag: "DraftFailed", text: drafted.failure.text } as const;
     }
-    const issue = drafted.success;
+    const { issue, unreadable } = drafted.success;
 
     /** Where the issue's text stands where it was not filed or not confirmed. */
     const saveUnfiled = Effect.map(Effect.result(store.saveUnfiledAmendment(unfiledText(issue))), (r): prompts.UnfiledAt => (r._tag === "Success" ? { _tag: "Saved", path: unfiledPath } : { _tag: "NotSaved", draftPath }));
-    const outcome: AmendmentOutcome = yield* Option.match(issues, {
+    const outcome: AmendmentOutcome = unreadable.length > 0 ? { _tag: "Unprotected", unreadable } : yield* Option.match(issues, {
       onNone: () => Effect.succeed<AmendmentOutcome>({ _tag: "NoToken" }),
       onSome: (shape) =>
         Effect.flatMap(runTrackerEnv, (env) => fileIssueWithRetry(shape, issue, unattendedTrackerEnv(env))).pipe(
@@ -205,6 +257,12 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
         const at = yield* saveUnfiled;
         yield* record(null, null, outcome._tag === "FilingFailed" ? outcome.text : trackerFailureText(outcome.error));
         yield* line(prompts.amendmentUnconfirmedLine(at));
+        break;
+      }
+      case "Unprotected": {
+        const at = yield* saveUnfiled;
+        yield* record(null, null, outcome.unreadable.join(", "));
+        yield* line(prompts.amendmentUnprotectedLine(at, outcome.unreadable));
         break;
       }
       case "DraftFailed":

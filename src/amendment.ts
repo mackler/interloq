@@ -54,10 +54,59 @@ export const QUOTE_WORDS = 8;
 const words = (text: string): readonly string[] => text.toLowerCase().split(/\s+/u).filter((w) => w !== "");
 const runsOf = (ws: readonly string[]): readonly string[] => Array.from({ length: Math.max(0, ws.length - QUOTE_WORDS + 1) }, (_, i) => ws.slice(i, i + QUOTE_WORDS).join(" "));
 /** Whether a text holds a run of QUOTE_WORDS consecutive words of any source, whitespace and case aside. */
-export const quotesRecords = (text: string, sources: readonly string[]): boolean => {
-  const runs = new Set(sources.flatMap((source) => runsOf(words(source))));
-  return runs.size > 0 && runsOf(words(text)).some((run) => runs.has(run));
+/** Every text field a log entry holds (code review 2, W2-R2-1): each is a source the issue may not quote. */
+export const logEntryTexts = (entry: S.LogEntry): readonly string[] => {
+  const base = [entry.problem, entry.rationale];
+  const position = (p: S.Position | null) => (p === null ? [] : [p.concern, p.remedy]);
+  const resolution = (r: S.Resolution | null) => (r === null ? [] : [r.text, ...r.changes]);
+  const difference = (e: S.WorkEffect) => (e.kind === "differs" ? [e.difference] : []);
+  switch (entry.source) {
+    case "review":
+      return [
+        ...base,
+        entry.evidence,
+        entry.location,
+        ...position(entry.reviewer_position),
+        ...position(entry.planner_position),
+        ...(entry.work_effects === null ? [] : [...difference(entry.work_effects.reviewer), ...difference(entry.work_effects.planner)]),
+        ...resolution(entry.resolution),
+        ...entry.kept_passages,
+      ];
+    case "self_correction":
+      return [...base, ...position(entry.planner_position), ...resolution(entry.resolution), ...entry.kept_passages];
+    case "user":
+      return base;
+  }
 };
+
+/** The old and the new side of each hunk of a unified diff, prefixes removed, so a copy that crosses lines is a run. */
+export const diffCodeTexts = (diff: string): readonly string[] => {
+  /** The hunks' body lines, a hunk open from its @@ line until the next @@ or diff --git line. */
+  type Fold = Readonly<{ hunks: readonly (readonly string[])[]; open: boolean }>;
+  const { hunks } = diff.split("\n").reduce<Fold>(
+    (acc, line) =>
+      line.startsWith("@@")
+        ? { hunks: [...acc.hunks, []], open: true }
+        : line.startsWith("diff --git ")
+          ? { ...acc, open: false }
+          : acc.open && /^[ +-]/u.test(line)
+            ? { ...acc, hunks: [...acc.hunks.slice(0, -1), [...(acc.hunks.at(-1) ?? []), line]] }
+            : acc,
+    { hunks: [], open: false },
+  );
+  return hunks.flatMap((lines) => {
+    const side = (keep: string) => lines.filter((l) => l.startsWith(" ") || l.startsWith(keep)).map((l) => l.slice(1)).join("\n");
+    return [side("-"), side("+")];
+  });
+};
+
+/** Whether a text quotes the sources, its run set built once for every text it is asked about (code review 2, W2-R3-1-2). */
+export type Quoter = (text: string) => boolean;
+export const quoterOf = (sources: readonly string[]): Quoter => {
+  const runs = new Set(sources.flatMap((source) => runsOf(words(source))));
+  return (text) => runs.size > 0 && runsOf(words(text)).some((run) => runs.has(run));
+};
+export const quotesRecords = (text: string, sources: readonly string[]): boolean => quoterOf(sources)(text);
 
 /** The draft's section of the issue body: the one rendering both the validation measures and the body publishes. */
 export const renderedDraft = (draft: S.AmendmentDraft): string =>
@@ -80,22 +129,24 @@ const draftFields = (draft: S.AmendmentDraft): readonly (readonly [Extract<RuleD
 ];
 
 /** The problems of a draft; `sources` the project's records where the run is in a project other than Interloq. */
-export const draftProblems = (draft: S.AmendmentDraft, sources: readonly string[] | null): readonly RuleDraftProblem[] => {
+export const draftProblems = (draft: S.AmendmentDraft, quotes: Quoter | null): readonly RuleDraftProblem[] => {
   const fields = draftFields(draft);
   const unknown: readonly RuleDraftProblem[] = draft.rule.kind === "existing" && draft.rule.name.trim() !== "" && !RULE_NAMES.has(draft.rule.name) ? [{ kind: "unknownRule", name: draft.rule.name }] : [];
   const blank: readonly RuleDraftProblem[] = [...new Set(fields.filter(([, text]) => text.trim() === "").map(([field]) => field))].map((field) => ({ kind: "blank", field }));
   const length = renderedDraft(draft).length;
   const tooLong: readonly RuleDraftProblem[] = length > DRAFT_CHARACTER_LIMIT ? [{ kind: "tooLong", length }] : [];
-  const quoting: readonly RuleDraftProblem[] = sources === null ? [] : [...new Set(fields.filter(([, text]) => quotesRecords(text, sources)).map(([field]) => field))].map((field) => ({ kind: "quotesProject", field }));
+  const quoting: readonly RuleDraftProblem[] = quotes === null ? [] : [...new Set(fields.filter(([, text]) => quotes(text)).map(([field]) => field))].map((field) => ({ kind: "quotesProject", field }));
   return [...unknown, ...blank, ...tooLong, ...quoting];
 };
 
 /** The validation of a reply carrying a draft, beyond its schema; it returns the reply unchanged. */
 export const amendmentValidation =
-  <T extends Readonly<{ draft: S.AmendmentDraft }>>(sources: readonly string[] | null): Validation<T> =>
-  (output) => {
-    const problems = draftProblems(output.draft, sources);
-    return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new AmendmentInvalid({ problems }), repair: amendmentRepairPrompt(problems), budget: "shared" });
+  <T extends Readonly<{ draft: S.AmendmentDraft }>>(sources: readonly string[] | null): Validation<T> => {
+    const quotes = sources === null ? null : quoterOf(sources);
+    return (output) => {
+      const problems = draftProblems(output.draft, quotes);
+      return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new AmendmentInvalid({ problems }), repair: amendmentRepairPrompt(problems, quotes !== null), budget: "shared" });
+    };
   };
 
 /** An objection of the reviewer still standing when the review ended, with both positions and any answer. */
@@ -142,8 +193,7 @@ const withinOrOmitted = (lines: readonly string[], budget: number, omitted: (n: 
   return [...lines.slice(0, shown), omitted(lines.length - shown)];
 };
 
-const objectionLine = (o: StandingObjection, own: boolean, sources: readonly string[]): string => {
-  const quotes = (t: string) => !own && quotesRecords(t, sources);
+const objectionLine = (o: StandingObjection, quotes: Quoter): string => {
   const id = `\`${cut(o.id, ID_CHARACTER_LIMIT)}\``;
   const positions = [o.concern, o.remedy, o.plannerConcern, o.plannerRemedy].some(quotes)
     ? `- ${id}: ${amendmentPositionWithheld}`
@@ -155,12 +205,14 @@ const objectionLine = (o: StandingObjection, own: boolean, sources: readonly str
 /** The issue Interloq files: its records directory and rule from the same root as its marker, within GitHub's limit. */
 export const amendmentIssueOf = (input: AmendmentIssueInput): AmendmentIssue => {
   const key = amendmentKeyOf(input.root);
+  const quoter = quoterOf(input.sources);
+  const quotes: Quoter = (t) => !input.own && quoter(t);
   const ruleName = input.draft.rule.kind === "existing" ? input.draft.rule.name : AMENDMENT_NO_RULE;
   const head = [amendmentRecordsLine(`${RECORDS_DIR}/${input.root}`), "", renderedDraft(input.draft), "", AMENDMENT_HEADINGS.corrections, ""];
   const identities = input.recurring.corrections.map((c) => correctionIdentityLine({ ...c, id: cut(c.id, ID_CHARACTER_LIMIT) }).replace(/\r?\n/gu, " "));
   const idLines = withinOrOmitted(identities, IDENTITIES_CHARACTER_LIMIT, amendmentMoreCorrections);
   const marker = ["", amendmentMarkerLine(key)];
-  const objections = input.agreed ? [] : input.standing.map((o) => objectionLine(o, input.own, input.sources));
+  const objections = input.agreed ? [] : input.standing.map((o) => objectionLine(o, quotes));
   const unagreedHead = input.agreed ? [] : ["", AMENDMENT_HEADINGS.unagreed, "", AMENDMENT_UNAGREED];
   const quoted = input.own ? input.recurring.corrections.map((c) => `- \`${cut(c.id, ID_CHARACTER_LIMIT)}\`: ${c.problem}\n  Accepted: ${c.rationale}`) : [];
   const quotedHead = quoted.length === 0 ? [] : ["", AMENDMENT_HEADINGS.quoted, ""];

@@ -6088,6 +6088,8 @@ export const guardedCallPhrase = (call: Exclude<GuardedCall, "reviewTurn">): str
       return "the amendment of an execution's report";
     case "inPlaceCorrection":
       return "a correction made in place";
+    case "amendment":
+      return "the call that drafts or revises the amendment of a rule";
   }
 };
 /**
@@ -6168,7 +6170,9 @@ export const AMENDMENT_ID_PREFIX = "A";
 const AMENDMENT_LOG = pathOf({ kind: "log", subject: "amendment" });
 const AMENDMENT_DRAFT = pathOf({ kind: "amendmentDraft" });
 /** The quotation rule of a run of another project (requirements Q3): nothing of its records quoted, Interloq's terms only. */
-const NO_PROJECT_QUOTES = "This run is in a project other than Interloq, and the amendment is filed as a public issue in Interloq's repository: quote nothing of the project's requirements, plan, code or code reviews, and state every point in terms of what Interloq did; name a record by its path instead of quoting it.";
+export const NO_PROJECT_QUOTES = "This run is in a project other than Interloq, and the amendment is filed as a public issue in Interloq's repository: quote nothing of the project's requirements, plan, code or code reviews, and state every point in terms of what Interloq did; name a record by its path instead of quoting it.";
+/** The quotation rule appended to an amendment's prompt where the run is not Interloq's own, with what else it covers. */
+const quotationRule = (own: boolean, also = ""): string => (own ? "" : `\n${NO_PROJECT_QUOTES}${also === "" ? "" : ` ${also}`}`);
 /** One recurring correction as the draft's prompt and the issue's body list it: its id, its code review and its cycle. */
 export const correctionIdentityLine = (c: RecurringCorrection): string => `- \`${c.id}\`, code review ${c.review}, cycle ${c.cycle}`;
 /** The draft's own rule: what it returns, and how it names the rule. */
@@ -6188,7 +6192,7 @@ The run's records are in ${runDir(root)}/: its requirements.md, its plan.json, i
 ${installedRulesSentence(interloqRoot)}
 The corrections that recurred, each with the code review and the cycle that accepted it:
 ${recurring.corrections.map((c) => `${correctionIdentityLine(c)}: ${c.problem}\n  Accepted: ${c.rationale}`).join("\n")}
-${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${own ? "" : `\n${NO_PROJECT_QUOTES}`}`;
+${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${quotationRule(own)}`;
 }
 
 export function amendmentReviewPrompt(root: RunRoot, round: number, thread: ReviewThread, own: boolean, interloqRoot: string): string {
@@ -6197,7 +6201,7 @@ export function amendmentReviewPrompt(root: RunRoot, round: number, thread: Revi
 
 function amendmentReviewBody(root: RunRoot, round: number, thread: ReviewThread, own: boolean): string {
   return byThread(round, thread, AMENDMENT_LOG, root, () => laterRound(root, AMENDMENT_DRAFT, AMENDMENT_LOG, AMENDMENT_ID_PREFIX, round), () => `Claude Code, the planner, drafted an amendment of one of Interloq's rules, the prompt texts its agents are given, after an implementation run of this project was sent back because its code reviews kept returning to planning for the previous revision's own work. The draft is the field 'draft' of ${runDir(root)}/${AMENDMENT_DRAFT}; the run's records, its requirements.md, plan.json, work-review-<k>/ directories and code reviews' log, are in ${runDir(root)}/ and are the evidence. Do not modify any file.
-Raise an issue where the amended rule would not have prevented this case, as the records show it, and where it contradicts a decided behavior of Interloq or another of its rules. Put the rule or the part of the draft in the location field.${own ? "" : `\n${NO_PROJECT_QUOTES} Each issue's problem, ${CONCERN_FIELD} and ${REMEDY_FIELD} likewise.`}
+Raise an issue where the amended rule would not have prevented this case, as the records show it, and where it contradicts a decided behavior of Interloq or another of its rules. Put the rule or the part of the draft in the location field.${quotationRule(own, `Each issue's problem, ${CONCERN_FIELD} and ${REMEDY_FIELD} likewise.`)}
 ${logRules(root, AMENDMENT_LOG, AMENDMENT_ID_PREFIX, round)}`);
 }
 
@@ -6205,12 +6209,14 @@ export function amendmentRespondPrompt(root: RunRoot, round: number, own: boolea
   return `${runDir(root)}/${pathOf({ kind: "review", subject: "amendment", round })} contains Codex's review of your draft of an amendment, ${runDir(root)}/${AMENDMENT_DRAFT}.
 ${respondRules(root, "you amend the draft for it")}
 Return in 'draft' the whole draft as it now stands.
-${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${own ? "" : `\n${NO_PROJECT_QUOTES} Each disposition's rationale, ${CONCERN_FIELD} and ${REMEDY_FIELD} likewise.`}
+${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${quotationRule(own, `Each disposition's rationale, ${CONCERN_FIELD} and ${REMEDY_FIELD} likewise.`)}
 Do not modify any file.`;
 }
 
-export const amendmentApplyDecisionsPrompt = (root: RunRoot): string => `${runDir(root)}/user-decisions.md has new entries. Read the file and amend the draft in ${runDir(root)}/${AMENDMENT_DRAFT} where a decision requires it; return the whole draft in 'draft'.
-${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}
+/** Code review 2 of issue #296 (W2-R3-1): the developer's answers the application carries, in a run of another project. */
+export const AMENDMENT_DECISIONS_QUOTE_SENTENCE = "The developer's answers in user-decisions.md may hold the project's own words: carry what each decides into the draft in Interloq's terms, quoting none of them.";
+export const amendmentApplyDecisionsPrompt = (root: RunRoot, own: boolean): string => `${runDir(root)}/user-decisions.md has new entries. Read the file and amend the draft in ${runDir(root)}/${AMENDMENT_DRAFT} where a decision requires it; return the whole draft in 'draft'.
+${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${quotationRule(own, AMENDMENT_DECISIONS_QUOTE_SENTENCE)}
 Do not modify any file.`;
 
 /** Why a draft is refused (issue #296), with the validation repair turn of behavior 10. */
@@ -6232,11 +6238,11 @@ export const ruleDraftProblemText = (p: RuleDraftProblem): string => {
   }
 };
 export const amendmentInvalidText = (problems: readonly RuleDraftProblem[]): string => `The draft of ${IMPLEMENTER} of an amendment of a rule cannot be accepted: ${problems.map(ruleDraftProblemText).join("; ")}.`;
-export const amendmentRepairPrompt = (problems: readonly RuleDraftProblem[]): string =>
+export const amendmentRepairPrompt = (problems: readonly RuleDraftProblem[], quotes: boolean): string =>
   validationRepairPrompt(problems.map(ruleDraftProblemText), [
     "Name an existing rule by its exported name in src/prompts.ts or as QUESTION_RULES.<id>, or use kind 'none' with the rule that should exist.",
     `Give every field a text, and keep the whole draft under ${AMENDMENT_DRAFT_CHARACTER_LIMIT} characters.`,
-    "Quote nothing of the project's records: state each point in terms of what Interloq did.",
+    ...(quotes ? ["Quote nothing of the project's records: state each point in terms of what Interloq did."] : []),
   ]);
 
 /** The issue's title and body (src/amendment.ts builds them from these, with the one renderer of each part). */
@@ -6272,8 +6278,14 @@ export type UnfiledAt = Readonly<{ _tag: "Saved"; path: string }> | Readonly<{ _
 const unfiledSentence = (at: UnfiledAt): string => (at._tag === "Saved" ? `Its title and body are in ${at.path}.` : amendmentUnfiledFailedNote(at.draftPath));
 export const amendmentUnconfirmedLine = (at: UnfiledAt): string => `The amendment of the rule may or may not have been filed in Interloq's repository: whether the tracker took it could not be confirmed. ${unfiledSentence(at)}`;
 export const amendmentNotFiledLine = (at: UnfiledAt, reason: string): string => `The amendment of the rule was not filed in Interloq's repository: ${reason}. ${unfiledSentence(at)}`;
+/** Code review 2 of issue #296 (W2-R2-1): the issue held back because some of the project's records could not be read. */
+export const amendmentUnprotectedLine = (at: UnfiledAt, unreadable: readonly string[]): string =>
+  `The amendment of the rule was not filed in Interloq's repository: the records ${unreadable.join(", ")} could not be read, so the issue could not be checked for quotation of this project's records. ${unfiledSentence(at)}`;
 export const amendmentNoTokenReason = (variable: string): string => `the variable ${variable} is not set`;
 export const amendmentStoppedLine = "The amendment of the rule was stopped and nothing more was filed. The run still ends sent back.";
+/** Code review 2 of issue #296 (W2-R2-2): the amendment ended by an internal error, or by a typed failure, not by the developer. */
+export const amendmentDefectLine = (message: string): string => `An internal error of Interloq ended the amendment of the rule (${message}); nothing more was filed, and the run's ending is unchanged.`;
+export const amendmentFailedLine = (text: string): string => `A failure ended the amendment of the rule (${text}); nothing more was filed, and the run's ending is unchanged.`;
 export const amendmentHaltedLine = (path: string, text: string): string => `The amendment of the rule was not completed (${text}). The draft so far is in ${path}; nothing was filed, and the run still ends sent back.`;
 export const amendmentRecordFailedNote = "Interloq could not write its record of the filing, amendment/issue.json.";
 /** The note on a developer's answer to an amendment's dispute taken after its review ended: recorded, not applied. */

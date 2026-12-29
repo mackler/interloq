@@ -640,7 +640,7 @@ export function amendmentSubject(phase: number, own: boolean, sources: readonly 
       capability: "readRules",
       validate: bothValidations(userQuestionsValidation<S.AmendmentResponse>(), validation),
     },
-    applyDecisions: { prompt: (root) => prompts.amendmentApplyDecisionsPrompt(root), schema: S.AmendmentApplied, after: saveDraft, validate: amendmentValidation<S.AmendmentApplied>(own ? null : sources), capability: "readRules" },
+    applyDecisions: { prompt: (root) => prompts.amendmentApplyDecisionsPrompt(root, own), schema: S.AmendmentApplied, after: saveDraft, validate: amendmentValidation<S.AmendmentApplied>(own ? null : sources), capability: "readRules" },
     amend: null,
     amendRecords: null,
     correctInPlace: null,

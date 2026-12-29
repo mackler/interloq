@@ -47,7 +47,7 @@ test("find follows two pages, skips a pull request and finds the key on page 2; 
   const pages = (withKey: boolean) =>
     makeStub((request): Answer =>
       request.url.searchParams.get("page") === "2"
-        ? json([ghIssue(7, withKey ? issue.body : "other"), ghIssue(8, issue.body, { pull_request: {} })])
+        ? json([ghIssue(8, issue.body, { pull_request: {} }), ghIssue(7, withKey ? issue.body : "other")])
         : json([ghIssue(5, null), ghIssue(6, "unrelated")], 200, { link: `<${next}>; rel="next"` }),
     );
   const found = await run(pages(true), (i) => i.find(key));

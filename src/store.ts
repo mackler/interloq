@@ -992,6 +992,28 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const read = (file: string) => exists(file).pipe(Effect.flatMap((present) => (present ? readText(file) : Effect.succeed(null))));
           return { requirements: yield* read(requirements), plan: yield* read(plan) };
         }),
+      readChangeRecords: () =>
+        Effect.gen(function* () {
+          const names = (yield* exists(dir)) ? yield* list(dir) : [];
+          const reviews = names.flatMap((n) => {
+            const m = /^work-review-(\d+)$/u.exec(n);
+            return m === null ? [] : [Number(m[1])];
+          });
+          const records: Readonly<{ path: string; text: string | null }>[] = [];
+          for (const review of reviews) {
+            const batches = (yield* list(path.join(dir, `work-review-${review}`))).flatMap((n) => {
+              const m = /^in-place-(\d+)\.diff$/u.exec(n);
+              return m === null ? [] : [Number(m[1])];
+            });
+            const artifacts: readonly Artifact[] = [{ kind: "changes", phase: review }, { kind: "changesSince", phase: review }, ...batches.map((round): Artifact => ({ kind: "batchChange", phase: review, round }))];
+            for (const artifact of artifacts) {
+              const file = at(artifact);
+              if (!(yield* Effect.orElseSucceed(exists(file), () => true))) continue;
+              records.push({ path: pathOf(artifact), text: yield* Effect.orElseSucceed(readText(file), () => null) });
+            }
+          }
+          return records;
+        }),
       readRequirementsText: () => exists(requirements).pipe(Effect.flatMap((present) => (present ? readText(requirements) : Effect.succeed(null)))),
       projectSnapshot: (): Effect.Effect<Snapshot, StoreError> =>
         Effect.gen(function* () {

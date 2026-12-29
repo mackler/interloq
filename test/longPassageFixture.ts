@@ -58,3 +58,10 @@ export const CLOSEST_TEXT_CPU_LIMIT_MS = 250;
  * field of 200,000 characters, the least of five warm calls (issue #297), the same bound as the closest-text search's.
  */
 export const NEAR_PASSAGE_CPU_LIMIT_MS = 250;
+
+/**
+ * The processor time an amendment's validation of a draft with 2,000 decided behaviors, or the rendering of its issue
+ * with 200 standing objections, may take against one source of 200,000 characters (code review 2 of issue #296,
+ * W2-R3-1-2): the quoter's run set built once, never per field.
+ */
+export const AMENDMENT_QUOTE_CPU_LIMIT_MS = 500;
