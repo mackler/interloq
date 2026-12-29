@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Effect, type Exit, Fiber, type Layer, Option } from "effect";
-import { amendmentKeyIn, amendmentKeyOf, type RecurringCorrections } from "../src/amendment.ts";
+import { amendmentKeyIn, amendmentKeyOf, type Quoter, quoterOf, type RecurringCorrections } from "../src/amendment.ts";
 import { amendFailedRule, type AmendmentOutcome } from "../src/amendRule.ts";
 import { FileSystemError, TrackerAuthRefused, TrackerUnreachable } from "../src/errors.ts";
 import * as prompts from "../src/prompts.ts";
@@ -26,7 +26,7 @@ const response = (dispositions: Parameters<typeof respond>[0], draft: S.Amendmen
 const raised = (id: string): ReviewStep => ({ issues: [issue(id, "The rule would not have prevented it.")] });
 
 type Run = Readonly<{ outcome: AmendmentOutcome; probe: ReturnType<typeof testLayer>["probe"]; fake: FakeRuleIssues; conversation: string }>;
-const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; filing?: boolean; before?: (dir: string) => void; fake?: FakeRuleIssues; phase?: number; recurring?: RecurringCorrections; onProbe?: (probe: ReturnType<typeof testLayer>["probe"]) => void }> = {}): Promise<Run> => {
+const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; filing?: boolean; before?: (dir: string) => void; fake?: FakeRuleIssues; phase?: number; recurring?: RecurringCorrections; buildQuoter?: (sources: readonly string[]) => Quoter; onProbe?: (probe: ReturnType<typeof testLayer>["probe"]) => void }> = {}): Promise<Run> => {
   const fake = settings.fake ?? makeFakeRuleIssues();
   const { layer, probe } = testLayer(tempRepo(), options);
   settings.onProbe?.(probe);
@@ -35,7 +35,7 @@ const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; f
       const store = yield* Store;
       yield* store.init("task");
       settings.before?.(probe.dir);
-      return yield* amendFailedRule({ recurring: settings.recurring ?? recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: settings.phase ?? 1 }, settings.filing === false ? Option.none() : Option.some(fake.shape));
+      return yield* amendFailedRule({ recurring: settings.recurring ?? recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: settings.phase ?? 1, ...(settings.buildQuoter === undefined ? {} : { buildQuoter: settings.buildQuoter }) }, settings.filing === false ? Option.none() : Option.some(fake.shape));
     }).pipe(Effect.provide(layer as Layer.Layer<Services>)),
   );
   const conversation = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
@@ -1175,4 +1175,34 @@ test("(31b) as (31a), Stop task while the cleanup's first write of E is held, th
   assert.ok(reached, "the cleanup's write of E was held");
   assert.equal(r.exit._tag, "Failure");
   assertEachOnce(r);
+});
+
+// ---- S56: one quotation index for the amendment's review -----------------------------------------------------------
+
+const P24 = "the household budget forecast must carry every pending reimbursement forward";
+
+test("(32) one quotation index serves the drafting call, a response and an applied decision, each copy refused and repaired", async () => {
+  let built = 0;
+  const counting = (sources: readonly string[]): Quoter => {
+    built++;
+    return quoterOf(sources);
+  };
+  const { outcome, probe, fake } = await amend(
+    {
+      answers: [{ beside: "1" }],
+      config: { maxIdleRounds: 9 },
+      steps: [
+        drafted(copying(P24)), drafted(),
+        response([["A-R1-1", "rejected"]], copying(P24)), response([["A-R1-1", "rejected"]]),
+        response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]),
+        { output: { draft: copying(P24) } }, { output: { draft: APPLIED } },
+      ],
+      reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1"), { issues: [] }],
+    },
+    { own: false, buildQuoter: counting, before: (dir) => fs.writeFileSync(path.join(dir, "requirements.md"), `# Requirements\n\n${P24}.\n`) },
+  );
+  assert.equal(outcome._tag, "Filed");
+  assert.equal(probe.planner.prompts.filter((p) => p.includes("quotes the project's records")).length, 3, probe.planner.prompts.join("\n----\n"));
+  lacks((await fake.issues())[0]?.body ?? "", P24);
+  assert.equal(built, 1);
 });

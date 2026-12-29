@@ -3,7 +3,7 @@
 // marker; an Effect module over the run's services and the filing port. Nothing in the run changes: every failure but
 // the developer's stop is an outcome, said and written, and the run's ending is the caller's, unchanged.
 import { Cause, Effect, Option, Ref, Result } from "effect";
-import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, logEntryTexts, recordSourceTexts, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
+import { amendmentIssueOf, type AmendmentIssue, amendmentValidationWith, logEntryTexts, type Quoter, quoterOf, recordSourceTexts, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
 import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
 import { defectMessage, describe, type RunError, type ServerFault, trackerFailureText, type UserStopped } from "./errors.ts";
 import * as prompts from "./prompts.ts";
@@ -28,8 +28,12 @@ export type AmendmentOutcome =
   | Readonly<{ _tag: "Unprotected"; unreadable: readonly string[] }>
   | Readonly<{ _tag: "DraftFailed"; text: string }> | Readonly<{ _tag: "FilingFailed"; text: string }>;
 
-/** `phase`: the run's last phase, in which the verdict stood (code review 1, W1-R1-3-8). */
-export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: RunRoot; interloqRoot: string; own: boolean; phase: number }>;
+/**
+ * `phase`: the run's last phase, in which the verdict stood (code review 1, W1-R1-3-8). `buildQuoter`, a test's seam
+ * (code review 6, W6-R1-7-1): how the one quotation index of the amendment is built, `quoterOf` where absent; no live
+ * caller sets it.
+ */
+export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: RunRoot; interloqRoot: string; own: boolean; phase: number; buildQuoter?: (sources: readonly string[]) => Quoter }>;
 
 /** A filing's failure other than the developer's stop, as the outcome FilingFailed; the stop is none, so the caller fails with it. */
 export const filingFailureOutcome = (error: RunError): Option.Option<AmendmentOutcome> => (error._tag === "UserStopped" ? Option.none() : Option.some({ _tag: "FilingFailed", text: describe(error) }));
@@ -204,12 +208,13 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
       Effect.gen(function* () {
         const read = input.own ? null : yield* projectSources;
         const sources = read === null ? null : read.texts;
+        const quotes = sources === null ? null : (input.buildQuoter ?? quoterOf)(sources);
         yield* line(prompts.amendmentDraftingLine);
         const planner = yield* (yield* Planner).fresh;
         return yield* Effect.gen(function* () {
-          const call = yield* planningCall(prompts.amendmentDraftPrompt(input.root, input.recurring, input.interloqRoot, input.own), S.AmendmentReply, "planning", "readRules", amendmentValidation<S.AmendmentReply>(sources), null, ASK, UNCHANGED);
+          const call = yield* planningCall(prompts.amendmentDraftPrompt(input.root, input.recurring, input.interloqRoot, input.own), S.AmendmentReply, "planning", "readRules", amendmentValidationWith<S.AmendmentReply>(quotes), null, ASK, UNCHANGED);
           yield* store.saveAmendmentDraft(call.output.draft);
-          const end = yield* reviewLoop(amendmentSubject(phase, input.own, sources, input.interloqRoot));
+          const end = yield* reviewLoop(amendmentSubject(phase, input.own, quotes, input.interloqRoot));
           const withdrawn = yield* answers.collect;
           // Each answer taken is recorded before its entry is turned into an objection, marked as not applied to the draft.
           const unrecorded = yield* answers.record;

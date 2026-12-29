@@ -96,6 +96,9 @@ new name. Material online describes v3 in most cases and is not a source.
 | `Cause.findError` | Cause.d.ts:903 | `(self) => Result<E, Cause<never>>` |
 | `Cause.squash` | Cause.d.ts:827 | `(self) => unknown` |
 | `Cause.pretty` | Cause.d.ts:1192 | `(cause) => string` |
+| `Cause.fail` (read 29 Dec 2026, code review 6 of issue #296) | Cause.d.ts:460 | `<E>(error: E) => Cause<E>`: the tests of `amendmentExitOf` in `test/amendRule.test.ts`, never the program |
+| `Cause.die` (read 29 Dec 2026, code review 6 of issue #296) | Cause.d.ts:483 | `(defect: unknown) => Cause<never>`: the tests of `amendmentExitOf` in `test/amendRule.test.ts`, never the program |
+| `Cause.interrupt` (read 29 Dec 2026, code review 6 of issue #296) | Cause.d.ts:502 | `(fiberId?: number \| undefined) => Cause<never>`: the tests of `amendmentExitOf` in `test/amendRule.test.ts`, never the program |
 | `Ref.make` / `get` / `set` / `update` | Ref.d.ts:149 / 175 / 210 / 587 | `make(value) => Effect<Ref<A>>`; `set(self, value)`; `update(self, f)` |
 | `Ref.makeUnsafe` (read 29 Dec 2026, issue #296) | Ref.d.ts:123 | `makeUnsafe(value) => Ref<A>`, synchronous construction outside Effect code: the state of `test/fakeRuleIssues.ts` |
 | `Ref.getAndSet` (read 15 Oct 2026, issue #165) | Ref.d.ts:240 | dual: `(self, value) => Effect<A>`: the previous value; the Codex turn inputs of a review round in `src/review.ts`, read and cleared as the next round begins |

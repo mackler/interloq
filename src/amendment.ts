@@ -270,15 +270,21 @@ export const draftProblems = (draft: S.AmendmentDraft, quotes: Quoter | null): r
   return [...unknown, ...blank, ...tooLong, ...quoting];
 };
 
-/** The validation of a reply carrying a draft, beyond its schema; it returns the reply unchanged. */
-export const amendmentValidation =
-  <T extends Readonly<{ draft: S.AmendmentDraft }>>(sources: readonly string[] | null): Validation<T> => {
-    const quotes = sources === null ? null : quoterOf(sources);
-    return (output) => {
-      const problems = draftProblems(output.draft, quotes);
-      return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new AmendmentInvalid({ problems }), repair: amendmentRepairPrompt(problems, quotes !== null), budget: "shared" });
-    };
+/**
+ * Code review 6 (W6-R1-7-1): the validation of a reply carrying a draft over a quoter already built, null for a run of
+ * Interloq's own repository; it returns the reply unchanged, and its repair prompt states the quotation rule only where
+ * it checks quotation.
+ */
+export const amendmentValidationWith =
+  <T extends Readonly<{ draft: S.AmendmentDraft }>>(quotes: Quoter | null): Validation<T> =>
+  (output) => {
+    const problems = draftProblems(output.draft, quotes);
+    return problems.length === 0 ? Result.succeed({ value: output, notes: [] }) : Result.fail({ error: new AmendmentInvalid({ problems }), repair: amendmentRepairPrompt(problems, quotes !== null), budget: "shared" });
   };
+
+/** The validation of a reply carrying a draft, beyond its schema, over the sources given (null in Interloq's own). */
+export const amendmentValidation = <T extends Readonly<{ draft: S.AmendmentDraft }>>(sources: readonly string[] | null): Validation<T> =>
+  amendmentValidationWith<T>(sources === null ? null : quoterOf(sources));
 
 /** An objection of the reviewer still standing when the review ended, with both positions and any answer. */
 export type StandingObjection = Readonly<{ id: string; concern: string; remedy: string; plannerConcern: string; plannerRemedy: string; answer: string | null }>;

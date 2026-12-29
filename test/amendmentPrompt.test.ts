@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
-import { amendmentValidation, DRAFT_CHARACTER_LIMIT, type RecurringCorrections } from "../src/amendment.ts";
+import { amendmentValidation, amendmentValidationWith, DRAFT_CHARACTER_LIMIT, quoterOf, type Quoter, type RecurringCorrections } from "../src/amendment.ts";
 import { AMENDMENT_DECISIONS_QUOTE_SENTENCE, amendmentApplyDecisionsPrompt, amendmentDraftPrompt, amendmentRespondPrompt, amendmentReviewPrompt, NO_PROJECT_QUOTES, QUESTION_RULES } from "../src/prompts.ts";
 import { bothValidations, userQuestionsValidation, type Validation } from "../src/review.ts";
 import type * as S from "../src/schema.ts";
@@ -102,4 +102,27 @@ test("code review 2 (W2-R3-1-1): the repair prompt names the quotation rule only
   assert.doesNotMatch(repairOf(validate(draftOf({ kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "w" }, " "))), /Quote nothing/);
   const quoting = amendmentValidation<S.AmendmentReply>([source]);
   assert.match(repairOf(quoting(draftOf({ kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "w" }, source))), /Quote nothing/);
+});
+
+test("code review 6 (W6-R1-7-1): one quoter, built once, serves the response's and the application's validations", () => {
+  const phrase = "the retention period of the ledger entries must be ninety days exactly";
+  const asked: string[] = [];
+  const built = quoterOf([phrase]);
+  const recording: Quoter = (text) => {
+    asked.push(text);
+    return built(text);
+  };
+  const copying = `Because ${phrase}.`;
+  const draft = draftOf({ kind: "none", new_rule: "A rule." }, copying).draft;
+  const response: S.AmendmentResponse = { dispositions: [], self_corrections: [], reviewer_feedback: "", questions_for_user: [], draft };
+  const responded = amendmentValidationWith<S.AmendmentResponse>(recording)(response);
+  const applied = amendmentValidationWith<S.AmendmentApplied>(recording)({ draft });
+  assert.deepEqual(kinds(responded as ReturnType<typeof validate>), ["quotesProject"]);
+  assert.deepEqual(kinds(applied as ReturnType<typeof validate>), ["quotesProject"]);
+  assert.equal(asked.filter((t) => t === copying).length, 2);
+  const own = amendmentValidationWith<S.AmendmentReply>(null);
+  assert.ok(Result.isSuccess(own(draftOf({ kind: "none", new_rule: "A rule." }, copying))));
+  const blank = own(draftOf({ kind: "none", new_rule: "A rule." }, " "));
+  assert.ok(Result.isFailure(blank));
+  assert.doesNotMatch(blank.failure.repair, /Quote nothing/);
 });

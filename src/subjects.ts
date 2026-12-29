@@ -30,7 +30,7 @@ import { analysisTexts, planTexts, questionListTexts, termsTexts } from "./keptC
 import { type ReviewedTree, Store, Ui } from "./services.ts";
 import type { VerdictRecord } from "./records.ts";
 import { verdictResponseValidation, verdictValidation } from "./verdictValidation.ts";
-import { amendmentValidation, renderedDraft } from "./amendment.ts";
+import { amendmentValidationWith, type Quoter, renderedDraft } from "./amendment.ts";
 import { issueApplyValidation, issueUpdateValidation, protectionAfterDecisions, protectionAfterResponse } from "./issueUpdate.ts";
 
 /** Records the list as questions.json after normalisation: an invalid list halts, and a dropped default is noted in the conversation. */
@@ -619,11 +619,12 @@ export const firstPlanValidation =
  * Issue #296: the amendment of a rule that failed to prevent a run's recurring corrections, reviewed by Codex in rounds.
  * Its responses continue the drafting call's session, read the installed Interloq directory ("readRules"), and return the
  * whole draft, which is saved as amendment/draft.json; a disagreement is put to the developer beside the run.
- * `sources`, the project's records a run of another project may not quote (requirements Q3), null in Interloq's own.
+ * `quotes`, the one quotation index over the project's records a run of another project may not quote (requirements
+ * Q3; code review 6, W6-R1-7-1), null in Interloq's own.
  */
-export function amendmentSubject(phase: number, own: boolean, sources: readonly string[] | null, interloqRoot: string): Subject<S.AmendmentResponse, S.AmendmentApplied> {
+export function amendmentSubject(phase: number, own: boolean, quotes: Quoter | null, interloqRoot: string): Subject<S.AmendmentResponse, S.AmendmentApplied> {
   const id: SubjectId = "amendment";
-  const validation = amendmentValidation<S.AmendmentResponse>(own ? null : sources);
+  const validation = amendmentValidationWith<S.AmendmentResponse>(own ? null : quotes);
   const saveDraft = (output: { readonly draft: S.AmendmentDraft }) => Effect.flatMap(Store, (store) => store.saveAmendmentDraft(output.draft));
   return {
     id,
@@ -640,7 +641,7 @@ export function amendmentSubject(phase: number, own: boolean, sources: readonly 
       capability: "readRules",
       validate: bothValidations(userQuestionsValidation<S.AmendmentResponse>(), validation),
     },
-    applyDecisions: { prompt: (root) => prompts.amendmentApplyDecisionsPrompt(root, own), schema: S.AmendmentApplied, after: saveDraft, validate: amendmentValidation<S.AmendmentApplied>(own ? null : sources), capability: "readRules" },
+    applyDecisions: { prompt: (root) => prompts.amendmentApplyDecisionsPrompt(root, own), schema: S.AmendmentApplied, after: saveDraft, validate: amendmentValidationWith<S.AmendmentApplied>(own ? null : quotes), capability: "readRules" },
     amend: null,
     amendRecords: null,
     correctInPlace: null,
