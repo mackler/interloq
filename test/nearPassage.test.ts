@@ -1,6 +1,6 @@
 /**
  * nearPassage of src/nearPassage.ts by examples (issue #297): the passages of the run of #295 mis-copied by one character,
- * the misquote of run #285 still refused, the allowance's boundaries, and a long field within its bound.
+ * the misquote of run #285 accepted at two edits, the allowance's boundaries, and a long field within its bound.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
