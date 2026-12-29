@@ -961,8 +961,10 @@ test("(28) a dispute decided at a round's boundary and the review then proceedin
   // The self-check: the decision is in the log after D's last review entry, of the same round, and the review proceeded.
   const entries = (JSON.parse(read(probe.current!.dir, "amendment-log.json")) as { entries: { id: string; source: string; round: number }[] }).entries.filter((e) => e.id === "A-R1-1");
   assert.deepEqual(entries.map((e) => `${e.source} ${e.round}`), ["review 1", "review 2", "review 3", "user 3"]);
+  // The tail of the review loop's Proceed line in round 3, which pins that the loop ended with Proceed.
   assert.ok(read(probe.current!.dir, "conversation.md").includes(" after round 3 of Amendment of a rule"), read(probe.current!.dir, "conversation.md"));
   const body = (await fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.AMENDMENT_UNAGREED), body);
   const unagreed = body.split(prompts.AMENDMENT_UNAGREED)[1] ?? "";
   assert.ok(!unagreed.includes("A-R1-1"), body);
 });
