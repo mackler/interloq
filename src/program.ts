@@ -676,8 +676,9 @@ const programWith = (
           );
     /**
      * Issue #296: at a send-back with recurring corrections, the amendment of the rule that failed, before the ending is
-     * recorded: interruptible (Stop task) and raced with a q answer beside the run, either of which stops it alone with
-     * its line; whatever becomes of it, the run's ending is the send-back's.
+     * recorded: interruptible (Stop task), and raced with a q answer beside the run and with the server's fault. Stop
+     * task, a q answer, a defect or a failure of the amendment says its own line and leaves the run's ending the
+     * send-back's; a server fault halts the run with its record.
      */
     const withAmendment = (end: Extract<ImplementationEnd, { _tag: "SentBack" }>, restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<number | null> =>
       Effect.gen(function* () {

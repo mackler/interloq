@@ -3,7 +3,7 @@
 // marker; an Effect module over the run's services and the filing port. Nothing in the run changes: every failure but
 // the developer's stop is an outcome, said and written, and the run's ending is the caller's, unchanged.
 import { Cause, Effect, Option, Ref, Result } from "effect";
-import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, diffCodeTexts, logEntryTexts, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
+import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, logEntryTexts, recordSourceTexts, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
 import { pathOf, recordPath, type RunRoot } from "./artifacts.ts";
 import { defectMessage, describe, type RunError, type ServerFault, trackerFailureText, type UserStopped } from "./errors.ts";
 import * as prompts from "./prompts.ts";
@@ -58,9 +58,10 @@ type ProjectSources = Readonly<{ texts: readonly string[]; unreadable: readonly 
 
 /**
  * The project's records a run of another project may not quote (requirements Q3), each read on its own: the
- * requirements, the plan's steps, every text of the code reviews' log, and each change record with each side of its
- * hunks (code review 2, W2-R2-1). An absent record contributes nothing; one whose read failed is named in `unreadable`,
- * and never takes another with it (code review 1, W1-R1-3-9).
+ * requirements, the plan's stage titles, step labels and step texts (code review 3, W3-R2-1), every text of the code
+ * reviews' log, and every record of the run's code reviews and executions and reviewer-feedback.md through
+ * `recordSourceTexts` (code reviews 2 and 3, W2-R2-1, W3-R3-1). An absent record contributes nothing; one whose read
+ * failed is named in `unreadable`, and never takes another with it (code review 1, W1-R1-3-9).
  */
 const projectSources: Effect.Effect<ProjectSources, never, Store> = Effect.gen(function* () {
   const store = yield* Store;
@@ -68,11 +69,11 @@ const projectSources: Effect.Effect<ProjectSources, never, Store> = Effect.gen(f
   const requirements = yield* read("requirements.md", store.readRequirementsText());
   const plan = yield* read(pathOf({ kind: "planFile" }), store.loadPlan());
   const log = yield* read(pathOf({ kind: "log", subject: { work: 1 } }), store.loadLog({ work: 1 }));
-  const changes = yield* read("work-review-<k>/", store.readChangeRecords());
-  const steps = plan.value === null ? [] : Option.match(plan.value, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.map((step) => step.text)) });
+  const changes = yield* read("work-review-<k>/", store.readRecordSources());
+  const steps = plan.value === null ? [] : Option.match(plan.value, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => [stage.title, ...stage.steps.flatMap((step) => [step.label, step.text])]) });
   const records = changes.value ?? [];
   return {
-    texts: [...(requirements.value === null ? [] : [requirements.value]), ...steps, ...(log.value ?? []).flatMap(logEntryTexts), ...records.flatMap((r) => (r.text === null ? [] : [r.text, ...diffCodeTexts(r.text)]))],
+    texts: [...(requirements.value === null ? [] : [requirements.value]), ...steps, ...(log.value ?? []).flatMap(logEntryTexts), ...recordSourceTexts(records)],
     unreadable: [...requirements.unreadable, ...plan.unreadable, ...log.unreadable, ...changes.unreadable, ...records.flatMap((r) => (r.text === null ? [r.path] : []))],
   };
 });
@@ -83,7 +84,13 @@ const projectSources: Effect.Effect<ProjectSources, never, Store> = Effect.gen(f
  */
 const reviewEntryOf = (log: readonly S.LogEntry[], id: string) => log.filter((e) => e.id === id && e.source === "review").at(-1);
 
-/** Each objection of the reviewer still standing, from the disputes withdrawn and, after a Proceed, the last review's. */
+/** Whether the developer decided an entry's id after it: a user entry of the same id later in the log (code review 3, W3-R2-7-1). */
+const decidedAfter = (log: readonly S.LogEntry[], entry: S.LogEntry): boolean => log.slice(log.indexOf(entry) + 1).some((e) => e.source === "user" && e.id === entry.id);
+
+/**
+ * Each objection of the reviewer still standing, from the disputes withdrawn and, after a Proceed, the last review's
+ * entries the developer has not decided since.
+ */
 const standingOf = (log: readonly S.LogEntry[], disputes: readonly Readonly<{ id: string | null; reviewer: string; planner: string; answer: string | null }>[], end: LoopEnd): readonly StandingObjection[] => {
   const objection = (id: string, reviewer: string, planner: string, answer: string | null): StandingObjection => {
     const entry = reviewEntryOf(log, id);
@@ -95,7 +102,7 @@ const standingOf = (log: readonly S.LogEntry[], disputes: readonly Readonly<{ id
   const named = new Set(fromDisputes.map((o) => o.id));
   const afterProceed =
     end.result === "proceed"
-      ? log.flatMap((e) => (e.source === "review" && reviewEntryOf(log, e.id) === e && e.round === end.round && e.action !== "accepted" && !named.has(e.id) ? [objection(e.id, e.problem, e.rationale, null)] : []))
+      ? log.flatMap((e) => (e.source === "review" && reviewEntryOf(log, e.id) === e && !decidedAfter(log, e) && e.round === end.round && e.action !== "accepted" && !named.has(e.id) ? [objection(e.id, e.problem, e.rationale, null)] : []))
       : [];
   return [...fromDisputes, ...afterProceed];
 };

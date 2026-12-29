@@ -13,7 +13,7 @@ import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, AmendmentDraftFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
 import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
-import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
+import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, type RecordSource, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { DecisionEvent } from "./reviewState.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
@@ -992,26 +992,65 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const read = (file: string) => exists(file).pipe(Effect.flatMap((present) => (present ? readText(file) : Effect.succeed(null))));
           return { requirements: yield* read(requirements), plan: yield* read(plan) };
         }),
-      readChangeRecords: () =>
+      readRecordSources: () =>
         Effect.gen(function* () {
           const names = (yield* exists(dir)) ? yield* list(dir) : [];
-          const reviews = names.flatMap((n) => {
-            const m = /^work-review-(\d+)$/u.exec(n);
-            return m === null ? [] : [Number(m[1])];
-          });
-          const records: Readonly<{ path: string; text: string | null }>[] = [];
-          for (const review of reviews) {
-            const batches = (yield* list(path.join(dir, `work-review-${review}`))).flatMap((n) => {
+          const numbered = (pattern: RegExp) =>
+            names
+              .flatMap((n) => {
+                const m = pattern.exec(n);
+                return m === null ? [] : [Number(m[1])];
+              })
+              .sort((a, b) => a - b);
+          const records: RecordSource[] = [];
+          /** Each artifact read on its own: an absent file skipped, one whose read failed with text null. */
+          const add = (artifact: Artifact, format: RecordSource["format"]) =>
+            Effect.gen(function* () {
+              const file = at(artifact);
+              if (!(yield* Effect.orElseSucceed(exists(file), () => true))) return;
+              records.push({ path: pathOf(artifact), format, text: yield* Effect.orElseSucceed(readText(file), () => null) });
+            });
+          for (const review of numbered(/^work-review-(\d+)$/u)) {
+            const subject = { work: review };
+            const files = yield* list(path.join(dir, `work-review-${review}`));
+            const batches = files.flatMap((n) => {
               const m = /^in-place-(\d+)\.diff$/u.exec(n);
               return m === null ? [] : [Number(m[1])];
             });
-            const artifacts: readonly Artifact[] = [{ kind: "changes", phase: review }, { kind: "changesSince", phase: review }, ...batches.map((round): Artifact => ({ kind: "batchChange", phase: review, round }))];
-            for (const artifact of artifacts) {
-              const file = at(artifact);
-              if (!(yield* Effect.orElseSucceed(exists(file), () => true))) continue;
-              records.push({ path: pathOf(artifact), text: yield* Effect.orElseSucceed(readText(file), () => null) });
-            }
+            const diffs: readonly Artifact[] = [{ kind: "changes", phase: review }, { kind: "changesSince", phase: review }, ...batches.map((round): Artifact => ({ kind: "batchChange", phase: review, round }))];
+            for (const artifact of diffs) yield* add(artifact, "diff");
+            /** A JSON record's artifact by its name, or null; a name whose artifact's path differs from it is none. */
+            const jsonArtifact = (name: string): Readonly<{ round: number; artifact: Artifact }> | null => {
+              const patterns: readonly [RegExp, (m: RegExpExecArray) => Artifact][] = [
+                [/^in-place-(\d+)\.json$/u, (m) => ({ kind: "inPlaceCorrection", phase: review, round: Number(m[1]) })],
+                [/^review-(\d+)\.json$/u, (m) => ({ kind: "review", subject, round: Number(m[1]) })],
+                [/^review-(\d+)-(.+)\.json$/u, (m) => ({ kind: "reviewPart", subject, round: Number(m[1]), part: m[2]! })],
+                [/^cc-(\d+)\.json$/u, (m) => ({ kind: "response", subject, round: Number(m[1]) })],
+                [/^cc-(\d+)-corrective-(\d+)\.json$/u, (m) => ({ kind: "correction", subject, round: Number(m[1]), attempt: Number(m[2]) })],
+                [/^cc-(\d+)-investigation-(\d+)\.json$/u, (m) => ({ kind: "investigation", subject, round: Number(m[1]), attempt: Number(m[2]) })],
+                [/^round-(\d+)\.json$/u, (m) => ({ kind: "round", subject, round: Number(m[1]) })],
+              ];
+              for (const [pattern, artifactOf] of patterns) {
+                const m = pattern.exec(name);
+                if (m === null) continue;
+                const artifact = artifactOf(m);
+                return pathOf(artifact) === `work-review-${review}/${name}` ? { round: Number(m[1]), artifact } : null;
+              }
+              return null;
+            };
+            const jsons = files
+              .flatMap((name) => {
+                const found = jsonArtifact(name);
+                return found === null ? [] : [{ name, ...found }];
+              })
+              .sort((a, b) => a.round - b.round || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+            for (const { artifact } of jsons) yield* add(artifact, "json");
           }
+          for (const phase of numbered(/^execution-(\d+)$/u)) {
+            yield* add({ kind: "execution", phase }, "json");
+            yield* add({ kind: "reportAmendment", phase }, "json");
+          }
+          yield* add({ kind: "feedback" }, "text");
           return records;
         }),
       readRequirementsText: () => exists(requirements).pipe(Effect.flatMap((present) => (present ? readText(requirements) : Effect.succeed(null)))),

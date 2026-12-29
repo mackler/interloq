@@ -1680,19 +1680,36 @@ test("readRequirementsText reads the run's requirements.md, and null where it is
   assert.equal(await run(store.readRequirementsText()), "the requirements\n");
 });
 
-test("readChangeRecords returns every change record of every code review with its path and text, and [] where there is none", async () => {
+test("readRecordSources lists each code review's and execution's records and reviewer-feedback.md with its path and format, and [] where there is none", async () => {
   const store = await storeOf(tempRepo());
+  assert.deepEqual(await run(store.readRecordSources()), []);
   await run(store.init("task"));
-  assert.deepEqual(await run(store.readChangeRecords()), []);
-  fs.mkdirSync(path.join(store.dir, "work-review-2"), { recursive: true });
-  fs.writeFileSync(path.join(store.dir, "work-review-2", "changes.diff"), "C");
-  fs.writeFileSync(path.join(store.dir, "work-review-2", "since-previous.diff"), "S");
-  fs.writeFileSync(path.join(store.dir, "work-review-2", "in-place-1.diff"), "I");
-  const records = [...(await run(store.readChangeRecords()))].sort((x, y) => x.path.localeCompare(y.path));
-  assert.deepEqual(records, [
-    { path: "work-review-2/changes.diff", text: "C" },
-    { path: "work-review-2/in-place-1.diff", text: "I" },
-    { path: "work-review-2/since-previous.diff", text: "S" },
+  // init writes reviewer-feedback.md empty; it is the only record a fresh run holds.
+  assert.deepEqual(await run(store.readRecordSources()), [{ path: "reviewer-feedback.md", format: "text", text: "" }]);
+  const review = path.join(store.dir, "work-review-2");
+  fs.mkdirSync(review, { recursive: true });
+  for (const [name, text] of [
+    ["changes.diff", "C"], ["since-previous.diff", "S"], ["in-place-1.diff", "I"], ["in-place-1.json", "IJ"], ["review-1.json", "R"], ["review-1-stage-1.json", "RP"],
+    ["cc-1.json", "CC"], ["cc-1-corrective-1.json", "CO"], ["cc-1-investigation-1.json", "IN"], ["round-1.json", "RO"], ["tree.json", "T"], ["review-01.json", "not its artifact's name"],
+  ]) fs.writeFileSync(path.join(review, name!), text!);
+  fs.mkdirSync(path.join(store.dir, "execution-2"), { recursive: true });
+  fs.writeFileSync(path.join(store.dir, "execution-2", "result.json"), "E");
+  fs.writeFileSync(path.join(store.dir, "execution-2", "report-amendment.json"), "A");
+  fs.writeFileSync(path.join(store.dir, "reviewer-feedback.md"), "F");
+  assert.deepEqual(await run(store.readRecordSources()), [
+    { path: "work-review-2/changes.diff", format: "diff", text: "C" },
+    { path: "work-review-2/since-previous.diff", format: "diff", text: "S" },
+    { path: "work-review-2/in-place-1.diff", format: "diff", text: "I" },
+    { path: "work-review-2/cc-1-corrective-1.json", format: "json", text: "CO" },
+    { path: "work-review-2/cc-1-investigation-1.json", format: "json", text: "IN" },
+    { path: "work-review-2/cc-1.json", format: "json", text: "CC" },
+    { path: "work-review-2/in-place-1.json", format: "json", text: "IJ" },
+    { path: "work-review-2/review-1-stage-1.json", format: "json", text: "RP" },
+    { path: "work-review-2/review-1.json", format: "json", text: "R" },
+    { path: "work-review-2/round-1.json", format: "json", text: "RO" },
+    { path: "execution-2/result.json", format: "json", text: "E" },
+    { path: "execution-2/report-amendment.json", format: "json", text: "A" },
+    { path: "reviewer-feedback.md", format: "text", text: "F" },
   ]);
 });
 

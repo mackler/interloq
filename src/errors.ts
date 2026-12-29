@@ -22,7 +22,8 @@ export class ReviewedFileChanged extends Data.TaggedError("ReviewedFileChanged")
 /**
  * A record under plan-review/ changed during a call the records guard covered (finding 1 of docs/gui-review.md). Since
  * issue #265 `call` names that call: the context call of a question, a work response, the amendment of an execution's
- * report, a correction made in place, or a Claude Code reviewer's review turn; its agent is derived from it
+ * report, a correction made in place, a Claude Code reviewer's review turn, or, since code review 3 of issue #296, the
+ * call that drafts or revises the amendment of a rule; its agent is derived from it
  * (`agentOfGuardedCall`).
  */
 export class RecordsChanged extends Data.TaggedError("RecordsChanged")<{ readonly call: GuardedCall; readonly changes: readonly Change[] }> {}
@@ -193,12 +194,12 @@ export class QuestionInvalid extends Data.TaggedError("QuestionInvalid")<{ reado
  * the validation repair turn of behaviour 10, then a halt.
  */
 export class SkipConditionInvalid extends Data.TaggedError("SkipConditionInvalid")<{ readonly problems: readonly SkipProblem[] }> {}
+/** A response of a review loop refused twice for dropping or misnaming the passages of an accepted correction (issue #232). */
+export class CorrectionDropped extends Data.TaggedError("CorrectionDropped")<{ readonly problems: readonly KeptCorrectionProblem[] }> {}
 /**
  * Issue #216: Claude Code's issue brought up to date that dropped or altered a passage of the developer's, or that the
  * program otherwise refused, twice (the validation repair turn of behavior 10 first).
  */
-/** A response of a review loop refused twice for dropping or misnaming the passages of an accepted correction (issue #232). */
-export class CorrectionDropped extends Data.TaggedError("CorrectionDropped")<{ readonly problems: readonly KeptCorrectionProblem[] }> {}
 export class PassageMissing extends Data.TaggedError("PassageMissing")<{ readonly problems: readonly IssueTextProblem[] }> {}
 /**
  * Issue #47: Claude Code's classification of the requirements review's accepted findings that the program refused

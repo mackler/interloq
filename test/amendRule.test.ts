@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Option } from "effect";
-import { filingFailureOutcome } from "../src/amendRule.ts";
-import { describe, FileSystemError, UserStopped } from "../src/errors.ts";
+import { Cause, Option } from "effect";
+import { amendmentExitOf, filingFailureOutcome } from "../src/amendRule.ts";
+import { describe, FileSystemError, ServerFault, UserStopped } from "../src/errors.ts";
 
 // Issue #296: a filing's failure is an outcome, never the run's end, except the developer's stop.
 test("a store error of the filing is FilingFailed with its describe; the developer's stop is none", () => {
@@ -12,9 +12,6 @@ test("a store error of the filing is FilingFailed with its describe; the develop
 });
 
 // Code review 2 of issue #296 (W2-R2-3-1, W2-R2-2): how the amendment's race ended, told apart.
-import { Cause } from "effect";
-import { amendmentExitOf } from "../src/amendRule.ts";
-import { ServerFault } from "../src/errors.ts";
 
 test("amendmentExitOf: an interruption is Stopped", () => {
   assert.deepEqual(amendmentExitOf(Cause.interrupt()), { _tag: "Stopped" });

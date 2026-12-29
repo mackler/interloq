@@ -65,3 +65,10 @@ export const NEAR_PASSAGE_CPU_LIMIT_MS = 250;
  * W2-R3-1-2): the quoter's run set built once, never per field.
  */
 export const AMENDMENT_QUOTE_CPU_LIMIT_MS = 500;
+
+/**
+ * The processor time the preparation of an amendment's quotation sources may take: a change record of one hunk of
+ * 20,000 lines or of 5,000 hunks, and a quoter over such records and a JSON record of 2,000 strings (code review 3 of
+ * issue #296, W3-R1-1): linear in the records' size.
+ */
+export const AMENDMENT_SOURCES_CPU_LIMIT_MS = 500;

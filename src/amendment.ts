@@ -27,6 +27,8 @@ import {
 } from "./prompts.ts";
 import type { Validation } from "./review.ts";
 import type * as S from "./schema.ts";
+import type { RecordSource } from "./services.ts";
+import { parseJson } from "./state.ts";
 
 /** One correction that met #295's measure, with the code review and the cycle that accepted it. */
 export type RecurringCorrection = Readonly<{ id: string; review: number; cycle: number; problem: string; rationale: string }>;
@@ -53,7 +55,6 @@ export const QUOTE_WORDS = 8;
 
 const words = (text: string): readonly string[] => text.toLowerCase().split(/\s+/u).filter((w) => w !== "");
 const runsOf = (ws: readonly string[]): readonly string[] => Array.from({ length: Math.max(0, ws.length - QUOTE_WORDS + 1) }, (_, i) => ws.slice(i, i + QUOTE_WORDS).join(" "));
-/** Whether a text holds a run of QUOTE_WORDS consecutive words of any source, whitespace and case aside. */
 /** Every text field a log entry holds (code review 2, W2-R2-1): each is a source the issue may not quote. */
 export const logEntryTexts = (entry: S.LogEntry): readonly string[] => {
   const base = [entry.problem, entry.rationale];
@@ -81,31 +82,59 @@ export const logEntryTexts = (entry: S.LogEntry): readonly string[] => {
 
 /** The old and the new side of each hunk of a unified diff, prefixes removed, so a copy that crosses lines is a run. */
 export const diffCodeTexts = (diff: string): readonly string[] => {
-  /** The hunks' body lines, a hunk open from its @@ line until the next @@ or diff --git line. */
-  type Fold = Readonly<{ hunks: readonly (readonly string[])[]; open: boolean }>;
-  const { hunks } = diff.split("\n").reduce<Fold>(
-    (acc, line) =>
-      line.startsWith("@@")
-        ? { hunks: [...acc.hunks, []], open: true }
-        : line.startsWith("diff --git ")
-          ? { ...acc, open: false }
-          : acc.open && /^[ +-]/u.test(line)
-            ? { ...acc, hunks: [...acc.hunks.slice(0, -1), [...(acc.hunks.at(-1) ?? []), line]] }
-            : acc,
-    { hunks: [], open: false },
-  );
+  // One pass over the lines (code review 3, W3-R1-1): a hunk is open from its @@ line until the next @@ or diff --git
+  // line, and its body lines are pushed to its own array, so the cost is linear in the diff.
+  const hunks: string[][] = [];
+  let open: string[] | null = null;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("@@")) {
+      open = [];
+      hunks.push(open);
+    } else if (line.startsWith("diff --git ")) open = null;
+    else if (open !== null && /^[ +-]/u.test(line)) open.push(line);
+  }
   return hunks.flatMap((lines) => {
     const side = (keep: string) => lines.filter((l) => l.startsWith(" ") || l.startsWith(keep)).map((l) => l.slice(1)).join("\n");
     return [side("-"), side("+")];
   });
 };
 
+/**
+ * Code review 3 (W3-R3-1): every string value of a JSON text, in document order, object keys excluded since they are
+ * Interloq's field names; a text that does not parse is itself the one source. A loop over a work list, never plain
+ * recursion, since the nesting depth is unbounded input.
+ */
+export const jsonStrings = (text: string): readonly string[] => {
+  const parsed = parseJson("", text);
+  if (Result.isFailure(parsed)) return [text];
+  const strings: string[] = [];
+  // The values still to visit, the next one last, so the document's order is kept.
+  const pending: unknown[] = [parsed.success];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "string") strings.push(value);
+    else if (Array.isArray(value)) for (let i = value.length - 1; i >= 0; i--) pending.push(value[i]);
+    else if (value !== null && typeof value === "object") {
+      const values = Object.values(value);
+      for (let i = values.length - 1; i >= 0; i--) pending.push(values[i]);
+    }
+  }
+  return strings;
+};
+
+/** Code review 3 (W3-R3-1): the texts of the records a quotation check reads, a record whose read failed giving none. */
+export const recordSourceTexts = (records: readonly RecordSource[]): readonly string[] =>
+  records.flatMap((r) => (r.text === null ? [] : r.format === "diff" ? [r.text, ...diffCodeTexts(r.text)] : r.format === "json" ? jsonStrings(r.text) : [r.text]));
+
 /** Whether a text quotes the sources, its run set built once for every text it is asked about (code review 2, W2-R3-1-2). */
 export type Quoter = (text: string) => boolean;
 export const quoterOf = (sources: readonly string[]): Quoter => {
-  const runs = new Set(sources.flatMap((source) => runsOf(words(source))));
+  // Each source's runs added in turn, never all of them through one array (code review 3, W3-R1-1).
+  const runs = new Set<string>();
+  for (const source of sources) for (const run of runsOf(words(source))) runs.add(run);
   return (text) => runs.size > 0 && runsOf(words(text)).some((run) => runs.has(run));
 };
+/** Whether a text holds a run of QUOTE_WORDS consecutive words of any source, whitespace and case aside. */
 export const quotesRecords = (text: string, sources: readonly string[]): boolean => quoterOf(sources)(text);
 
 /** The draft's section of the issue body: the one rendering both the validation measures and the body publishes. */

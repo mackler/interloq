@@ -235,15 +235,21 @@ test("(g) the server's fault while the drafting call is held: Halted with the fa
   const { probe, fake, observed, wiring } = setup({ steps: [...verdictStands.steps!, gatedDraft(held.promise, () => (reached = true))], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
   const signal = Effect.runSync(makeFaultSignal);
   const fiber = Effect.runFork(Effect.scoped(program(scriptedStart(probe.project), wiring, signal)));
-  await waitUntil(() => reached, "the drafting call to be made");
-  Effect.runSync(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
-  const exit = await Effect.runPromise(Fiber.await(fiber));
-  assert.ok(Exit.isSuccess(exit) && exit.value === 1, JSON.stringify(exit));
-  assert.equal(observed.at(-1)?.ending._tag, "Halted");
-  assert.ok(conversationOf(probe.dir).includes(prompts.serverFaultRecord("write EPIPE")), conversationOf(probe.dir));
-  assert.ok(Effect.runSync(Deferred.isDone(signal.recorded)), "the server-fault record was not marked written");
-  assert.equal((await fake.opened()).length, 0);
-  held.resolve();
+  // Code review 3 (W3-R1-7-2): the wait for the run's end is bounded, and a failed wait leaves nothing held.
+  try {
+    await waitUntil(() => reached, "the drafting call to be made");
+    Effect.runSync(Deferred.fail(signal.fault, new ServerFault({ message: "write EPIPE" })));
+    await waitUntil(() => fiber.pollUnsafe() !== undefined, "the run to end after the server's fault");
+    const exit = fiber.pollUnsafe()!;
+    assert.ok(Exit.isSuccess(exit) && exit.value === 1, JSON.stringify(exit));
+    assert.equal(observed.at(-1)?.ending._tag, "Halted");
+    assert.ok(conversationOf(probe.dir).includes(prompts.serverFaultRecord("write EPIPE")), conversationOf(probe.dir));
+    assert.ok(Effect.runSync(Deferred.isDone(signal.recorded)), "the server-fault record was not marked written");
+    assert.equal((await fake.opened()).length, 0);
+  } finally {
+    held.resolve();
+    if (fiber.pollUnsafe() === undefined) Effect.runFork(Fiber.interrupt(fiber));
+  }
 });
 
 test("(h) a defect in the amendment: its line with the defect's message, not the stopped line, nothing opened, sent back with 0", async () => {

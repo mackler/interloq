@@ -313,6 +313,9 @@ export type ConversationEntry = Brand.Branded<number, "ConversationEntry">;
  * The records in <project>/plan-review/ and the comparison of the project state: one domain operation per
  * artifact of src/artifacts.ts (finding 27, recommendation D). The path fields are read-only values for messages and tests.
  */
+/** Code review 3 of issue #296: one record a quotation check reads, its path relative to the run's records directory, its text null where its read failed. */
+export type RecordSource = Readonly<{ path: string; format: "diff" | "json" | "text"; text: string | null }>;
+
 export interface StoreShape {
   readonly project: ProjectPath;
   /** The run's records directory relative to plan-review/, as allocateRunRoot created it (issue #120). */
@@ -569,11 +572,13 @@ export interface StoreShape {
   /** Code review 1 of issue #296 (W1-R1-3-9): the text of the run's requirements.md alone, null where it is absent. */
   readRequirementsText(): Effect.Effect<string | null, StoreError>;
   /**
-   * Code review 2 of issue #296 (W2-R2-1): every change record of every code review of the run (changes.diff,
-   * since-previous.diff and each in-place-<n>.diff of each work-review-<k>/), each with its path and its text, null
-   * where that file's read failed; the listing's own failure is the StoreError.
+   * Code review 3 of issue #296 (W3-R3-1), in place of code review 2's readChangeRecords: every record of the run's code
+   * reviews and executions an issue filed from another project may not quote, and reviewer-feedback.md: each
+   * work-review-<k>/'s change records (format diff), then its in-place batches, raw replies, part replies and round
+   * records (format json), each execution-<k>/'s result.json and report-amendment.json (json), and reviewer-feedback.md
+   * (text). An absent file is skipped; one whose read failed has text null; the listing's own failure is the StoreError.
    */
-  readChangeRecords(): Effect.Effect<readonly Readonly<{ path: string; text: string | null }>[], StoreError>;
+  readRecordSources(): Effect.Effect<readonly RecordSource[], StoreError>;
   /** Replaces plan-review/checkpoint.json atomically with the last committed transition (Q6). */
   checkpoint(point: CheckpointPoint): Effect.Effect<void, StoreError>;
 }

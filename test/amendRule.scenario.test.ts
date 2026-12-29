@@ -308,7 +308,7 @@ type Probe = ReturnType<typeof testLayer>["probe"];
 const dTaken = (probe: Probe | null) => probe !== null && probe.ui.takes.some((t) => t.text === D_ANSWER);
 
 /** The phase run as a fiber: interrupted once `interruptWhen` holds, if given; then a further withdrawal of the amendment's disputes. */
-const amendExit = async (options: TestOptions, settings: Readonly<{ own?: boolean; fake?: FakeRuleIssues; onProbe?: (probe: Probe) => void; before?: (dir: string) => void; interruptWhen?: (probe: Probe) => boolean; onInterrupt?: () => void }> = {}) => {
+const amendExit = async (options: TestOptions, settings: Readonly<{ own?: boolean; filing?: boolean; fake?: FakeRuleIssues; onProbe?: (probe: Probe) => void; before?: (dir: string) => void; interruptWhen?: (probe: Probe) => boolean; onInterrupt?: () => void }> = {}) => {
   const fake = settings.fake ?? makeFakeRuleIssues();
   const { layer, probe } = testLayer(tempRepo(), options);
   settings.onProbe?.(probe);
@@ -317,7 +317,7 @@ const amendExit = async (options: TestOptions, settings: Readonly<{ own?: boolea
       const store = yield* Store;
       yield* store.init("task");
       settings.before?.(probe.dir);
-      const fiber = yield* Effect.forkChild(amendFailedRule({ recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: 1 }, Option.some(fake.shape)));
+      const fiber = yield* Effect.forkChild(amendFailedRule({ recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: 1 }, settings.filing === false ? Option.none() : Option.some(fake.shape)));
       if (settings.interruptWhen !== undefined) {
         const when = settings.interruptWhen;
         yield* Effect.promise(() => waitUntil(() => when(probe) || fiber.pollUnsafe() !== undefined, "the point to interrupt the phase at"));
@@ -761,7 +761,7 @@ test("(24h) a draft copying a work-effect difference, a since-previous diff or a
 });
 
 test("(24i) a change record whose read fails: Unprotected naming it, nothing opened", async () => {
-  const sinceUnread = (store: StoreShape): StoreShape => ({ ...store, readChangeRecords: () => Effect.map(store.readChangeRecords(), (rs) => rs.map((r) => (r.path.endsWith("since-previous.diff") ? { ...r, text: null } : r))) });
+  const sinceUnread = (store: StoreShape): StoreShape => ({ ...store, readRecordSources: () => Effect.map(store.readRecordSources(), (rs) => rs.map((r) => (r.path.endsWith("since-previous.diff") ? { ...r, text: null } : r))) });
   const { outcome, fake } = await amend({ steps: [drafted()], reviews: [{ issues: [] }], store: sinceUnread }, { own: false, before: codeReviewRecords });
   assert.ok(outcome._tag === "Unprotected" && outcome.unreadable.includes("work-review-2/since-previous.diff"), JSON.stringify(outcome));
   assert.equal((await fake.opened()).length, 0);
@@ -782,4 +782,186 @@ test("(25) a guarded record changed during the drafting call: DraftFailed, the h
   const halted = conversation.split("\n").find((l) => l.startsWith("The amendment of the rule was not completed")) ?? "";
   assert.ok(halted.includes(prompts.guardedCallPhrase("amendment")), halted);
   assert.ok(!halted.includes(prompts.guardedCallPhrase("workResponse")), halted);
+});
+
+// ---- S36: the plan's stage titles and step labels are quotation sources -------------------------------------------------
+
+const P8 = "the stage title reconciles every household budget envelope against the monthly statement";
+const P9 = "the step label exports each shared expense receipt into the tax summary folder";
+/** The run's plan.json: one stage titled P8 of one done step labeled P9, its text holding neither. */
+const planRecords = (dir: string) =>
+  fs.writeFileSync(
+    path.join(dir, "plan.json"),
+    JSON.stringify({ version: 2, plan: { stages: [{ number: 1, title: P8, steps: [{ id: "S1", number: 1, label: P9, text: "Write the code.", status: "done" }] }] } }),
+  );
+
+test("(26a) the drafting reply copying a stage title is refused, repaired, and the filed body lacks it", async () => {
+  const { outcome, probe, fake } = await amend({ steps: [drafted(copying(P8)), drafted()], reviews: [{ issues: [] }] }, { own: false, before: planRecords });
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P8);
+});
+
+test("(26b) a response's draft copying a step label is refused in that response's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend({ steps: [drafted(), response([["A-R1-1", "accepted"]], copying(P9)), response([["A-R1-1", "accepted"]], APPLIED)], reviews: [raised("A-R1-1"), { issues: [] }] }, { own: false, before: planRecords });
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P9);
+});
+
+test("(26c) an applied decision's draft copying a stage title is refused in the application's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend(
+    {
+      answers: [{ beside: "1" }],
+      config: { maxIdleRounds: 9 },
+      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: copying(P8) } }, { output: { draft: APPLIED } }],
+      reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1"), { issues: [] }],
+    },
+    { own: false, before: planRecords },
+  );
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P8);
+});
+
+const labelRemedy: ReviewStep = { issues: [{ ...issue("A-R1-1"), remedy: `Do it, since ${P9}.` }] };
+const standingLabel: TestOptions = { config: { maxIdleRounds: 9 }, steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]])], reviews: [labelRemedy, labelRemedy, labelRemedy, { issues: [] }] };
+
+test("(26d) a standing objection's remedy copying a step label is withheld, the copy absent from the filed body", async () => {
+  const { fake } = await amend(standingLabel, { own: false, before: planRecords });
+  const body = (await fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentPositionWithheld), body);
+  lacks(body, P9);
+});
+
+test("(26e) a late answer copying a stage title is withheld, the copy absent from the filed body", async () => {
+  const late = lateScript(undefined, `Keep it, since ${P8}.`);
+  const r = await amendExit(late.options, { own: false, onProbe: late.onProbe, before: planRecords });
+  assert.ok(r.exit._tag === "Success" && r.exit.value._tag === "Filed", JSON.stringify(r.exit));
+  const body = (await r.fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentAnswerWithheld), body);
+  lacks(body, P8);
+});
+
+test("(26f) (26d) with no token: unfiled.md lacks the step label and withholds the position", async () => {
+  const { probe } = await amend(standingLabel, { own: false, filing: false, before: planRecords });
+  const unfiled = read(probe.dir, "amendment/unfiled.md");
+  assert.ok(unfiled.includes(prompts.amendmentPositionWithheld), unfiled);
+  lacks(unfiled, P9);
+});
+
+test("(26g) (26e) with no token: unfiled.md lacks the stage title and withholds the answer", async () => {
+  const late = lateScript(undefined, `Keep it, since ${P8}.`);
+  const r = await amendExit(late.options, { own: false, filing: false, onProbe: late.onProbe, before: planRecords });
+  const unfiled = read(r.probe.dir, "amendment/unfiled.md");
+  assert.ok(unfiled.includes(prompts.amendmentAnswerWithheld), unfiled);
+  lacks(unfiled, P8);
+});
+
+// ---- S37: every record of the run's code reviews and executions, and reviewer-feedback.md, is a quotation source --------
+
+const P10 = "the in-place correction rewrites the pantry inventory sync into the grocery planner";
+const P11 = "the planner's feedback says the recurring bill reminder should move into settings";
+const P12 = "the execution summary moved the savings goal tracker beside the monthly budget view";
+const P13 = "the report amendment records the receipt scanner timing beside the export queue";
+const P14 = "the reviewer feedback file says the allowance calculator needs another household rule";
+/** codeReviewRecords' files, and an in-place batch, a response, an execution's report and its amendment, and reviewer-feedback.md, each holding its phrase. */
+const runRecords = (dir: string) => {
+  codeReviewRecords(dir);
+  fs.writeFileSync(path.join(dir, "work-review-2", "in-place-1.json"), JSON.stringify({ version: 2, phase: 2, round: 1, corrections: [{ id: "W2-R1-1", round: 1, outcome: { kind: "records", text: P10 } }] }));
+  fs.writeFileSync(path.join(dir, "work-review-2", "cc-1.json"), JSON.stringify({ dispositions: [], self_corrections: [], reviewer_feedback: P11, questions_for_user: [] }));
+  fs.mkdirSync(path.join(dir, "execution-2"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "execution-2", "result.json"), JSON.stringify({ status: "finished", summary: P12, remainingWork: "", checks: [], testFirst: [] }));
+  fs.writeFileSync(path.join(dir, "execution-2", "report-amendment.json"), JSON.stringify({ version: 2, phase: 2, review: 2, amendments: [{ id: "W2-R1-1", round: 1, text: P13 }] }));
+  fs.writeFileSync(path.join(dir, "reviewer-feedback.md"), `# Feedback\n\n${P14}.\n`);
+};
+
+test("(27a) a draft copying an in-place batch, a response, an execution's report, its amendment or reviewer-feedback.md is refused, repaired, and the copy never filed", async () => {
+  for (const phrase of [P10, P11, P12, P13, P14]) {
+    const { outcome, probe, fake } = await amend({ steps: [drafted(copying(phrase)), drafted()], reviews: [{ issues: [] }] }, { own: false, before: runRecords });
+    assert.equal(outcome._tag, "Filed", phrase);
+    refusedQuoting(probe);
+    lacks((await fake.issues())[0]?.body ?? "", phrase);
+  }
+});
+
+test("(27b) a response's draft copying an execution's summary is refused in that response's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend({ steps: [drafted(), response([["A-R1-1", "accepted"]], copying(P12)), response([["A-R1-1", "accepted"]], APPLIED)], reviews: [raised("A-R1-1"), { issues: [] }] }, { own: false, before: runRecords });
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P12);
+});
+
+test("(27c) an applied decision's draft copying a report amendment is refused in the application's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend(
+    {
+      answers: [{ beside: "1" }],
+      config: { maxIdleRounds: 9 },
+      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: copying(P13) } }, { output: { draft: APPLIED } }],
+      reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1"), { issues: [] }],
+    },
+    { own: false, before: runRecords },
+  );
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P13);
+});
+
+const batchRemedy: ReviewStep = { issues: [{ ...issue("A-R1-1"), remedy: `Do it, since ${P10}.` }] };
+const standingBatch: TestOptions = { config: { maxIdleRounds: 9 }, steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]])], reviews: [batchRemedy, batchRemedy, batchRemedy, { issues: [] }] };
+
+test("(27d) a standing objection's remedy copying an in-place batch is withheld, the copy absent from the filed body", async () => {
+  const { fake } = await amend(standingBatch, { own: false, before: runRecords });
+  const body = (await fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentPositionWithheld), body);
+  lacks(body, P10);
+});
+
+test("(27e) a late answer copying reviewer-feedback.md is withheld, the copy absent from the filed body", async () => {
+  const late = lateScript(undefined, `Keep it, since ${P14}.`);
+  const r = await amendExit(late.options, { own: false, onProbe: late.onProbe, before: runRecords });
+  assert.ok(r.exit._tag === "Success" && r.exit.value._tag === "Filed", JSON.stringify(r.exit));
+  const body = (await r.fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentAnswerWithheld), body);
+  lacks(body, P14);
+});
+
+test("(27f) (27d) with no token: unfiled.md lacks the batch's copy and withholds the position", async () => {
+  const { probe } = await amend(standingBatch, { own: false, filing: false, before: runRecords });
+  const unfiled = read(probe.dir, "amendment/unfiled.md");
+  assert.ok(unfiled.includes(prompts.amendmentPositionWithheld), unfiled);
+  lacks(unfiled, P10);
+});
+
+test("(27g) an in-place batch whose read fails: Unprotected naming it, nothing opened", async () => {
+  const batchUnread = (store: StoreShape): StoreShape => ({ ...store, readRecordSources: () => Effect.map(store.readRecordSources(), (rs) => rs.map((r) => (r.path.endsWith("in-place-1.json") ? { ...r, text: null } : r))) });
+  const { outcome, fake } = await amend({ steps: [drafted()], reviews: [{ issues: [] }], store: batchUnread }, { own: false, before: runRecords });
+  assert.ok(outcome._tag === "Unprotected" && outcome.unreadable.includes("work-review-2/in-place-1.json"), JSON.stringify(outcome));
+  assert.equal((await fake.opened()).length, 0);
+});
+
+// ---- S39: a dispute decided at a boundary is never listed as standing after a Proceed ---------------------------------
+
+test("(28) a dispute decided at a round's boundary and the review then proceeding in that round: the decided dispute is not listed as standing", async () => {
+  // D (A-R1-1) is opened in cycle 3 and answered for Codex's position, so cycle 3's boundary records the decision and
+  // applies it; the limit's question, opened at cycle 2's end, is answered Proceed only once that application runs, so
+  // the boundary after the application ends the review with Proceed in cycle 3, the round of D's last review entry.
+  let probe: Probe | null = null;
+  const { outcome, fake } = await amend(
+    {
+      answers: [{ beside: "p", when: () => waitUntil(() => probe !== null && probe.planner.prompts.length >= 5, "the application of the decision on A-R1-1") }, { beside: "1" }],
+      config: { maxIdleRounds: 9, maxRounds: 2 },
+      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: APPLIED }, gate: () => waitUntil(() => probe !== null && probe.ui.takes.some((t) => t.text === "p"), "the Proceed answer to be taken") }],
+      reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1")],
+    },
+    { onProbe: (p) => void (probe = p) },
+  );
+  assert.equal(outcome._tag, "Filed");
+  // The self-check: the decision is in the log after D's last review entry, of the same round, and the review proceeded.
+  const entries = (JSON.parse(read(probe!.dir, "amendment-log.json")) as { entries: { id: string; source: string; round: number }[] }).entries.filter((e) => e.id === "A-R1-1");
+  assert.deepEqual(entries.map((e) => `${e.source} ${e.round}`), ["review 1", "review 2", "review 3", "user 3"]);
+  assert.ok(read(probe!.dir, "conversation.md").includes("without convergence after round 3 of Amendment of a rule"), read(probe!.dir, "conversation.md"));
+  const body = (await fake.issues())[0]?.body ?? "";
+  const unagreed = body.split(prompts.AMENDMENT_UNAGREED)[1] ?? "";
+  assert.ok(!unagreed.includes("A-R1-1"), body);
 });
