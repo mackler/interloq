@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { diffCodeTexts, jsonStrings, logEntryTexts, quoterOf, quotesRecords, recordSourceTexts } from "../src/amendment.ts";
+import { diffCodeTexts, jsonStrings, logEntryTexts, quoterOf, quoterOfHashed, quotesRecords, recordSourceTexts } from "../src/amendment.ts";
 import type { RecordSource } from "../src/services.ts";
+import { encodeSuiteLine, SUITE_LINE_VERSION } from "../src/testCounts.ts";
 import { AMENDMENT_SOURCES_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
 import type * as S from "../src/schema.ts";
 
@@ -178,7 +179,6 @@ const header = ["diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src
 const addedHunk = (lines: number, tag: string) => [`@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, n) => `+${tag} line ${n} of the file`)];
 const ONE_HUNK = [...header, ...addedHunk(20_000, "one")].join("\n");
 const SMALL_HUNKS = [...header, ...Array.from({ length: 5_000 }, (_, k) => [`@@ -${k},2 +${k},2 @@`, ` keep ${k}`, `-old ${k}`, `+new ${k}`, ` tail ${k}`]).flat()].join("\n");
-const THREE_HUNKS = [...header, ...addedHunk(5_000, "a"), ...addedHunk(5_000, "b"), ...addedHunk(5_000, "c")].join("\n");
 
 test("(i) diffCodeTexts of one hunk of 20,000 added lines is within the bound", () => {
   const { leastMs } = measured(() => diffCodeTexts(ONE_HUNK), 1);
@@ -190,14 +190,82 @@ test("(ii) diffCodeTexts of 5,000 hunks of four lines is within the bound", () =
   assert.ok(leastMs <= AMENDMENT_SOURCES_CPU_LIMIT_MS, `${leastMs} ms`);
 });
 
+// (iii)'s records, smaller than (i)'s and (ii)'s so its bound stays near the others (code review 4, W4-R5-9-1): the
+// quadratic referenceDiffCodeTexts still took 3,884 ms of processor time over ONE_HUNK_III on 29 Dec 2026 (399 MHz).
+const ONE_HUNK_III = [...header, ...addedHunk(15_000, "one")].join("\n");
+const SMALL_HUNKS_III = [...header, ...Array.from({ length: 1_000 }, (_, k) => [`@@ -${k},2 +${k},2 @@`, ` keep ${k}`, `-old ${k}`, `+new ${k}`, ` tail ${k}`]).flat()].join("\n");
+const THREE_HUNKS_III = [...header, ...addedHunk(1_000, "a"), ...addedHunk(1_000, "b"), ...addedHunk(1_000, "c")].join("\n");
+const III_RECORDS: readonly RecordSource[] = [
+  { path: "work-review-1/changes.diff", format: "diff", text: ONE_HUNK_III },
+  { path: "work-review-1/since-previous.diff", format: "diff", text: THREE_HUNKS_III },
+  { path: "work-review-1/in-place-1.diff", format: "diff", text: SMALL_HUNKS_III },
+  { path: "work-review-1/cc-1.json", format: "json", text: JSON.stringify({ items: Array.from({ length: 2_000 }, (_, k) => `string ${k} of the record`) }) },
+];
+
 test("(iii) the quoter over large change records and a JSON record of 2,000 strings is built and asked within the bound", () => {
-  const records: readonly RecordSource[] = [
-    { path: "work-review-1/changes.diff", format: "diff", text: ONE_HUNK },
-    { path: "work-review-1/since-previous.diff", format: "diff", text: THREE_HUNKS },
-    { path: "work-review-1/in-place-1.diff", format: "diff", text: SMALL_HUNKS },
-    { path: "work-review-1/cc-1.json", format: "json", text: JSON.stringify({ items: Array.from({ length: 2_000 }, (_, k) => `string ${k} of the record`) }) },
-  ];
-  const { first, leastMs } = measured(() => quoterOf(recordSourceTexts(records))("a draft that copies nothing of the records at all here"), 1);
+  const { first, leastMs } = measured(() => quoterOf(recordSourceTexts(III_RECORDS))("a draft that copies nothing of the records at all here"), 5);
   assert.equal(first, false);
   assert.ok(leastMs <= AMENDMENT_SOURCES_CPU_LIMIT_MS, `${leastMs} ms`);
+});
+
+// Code review 4 (W4-R1-1-2): the quoter as it stood, joined runs in a Set, the reference both quoters are held to.
+const referenceWords = (text: string): readonly string[] => text.toLowerCase().split(/\s+/u).filter((w) => w !== "");
+const referenceRuns = (ws: readonly string[]): readonly string[] => Array.from({ length: Math.max(0, ws.length - 8 + 1) }, (_, i) => ws.slice(i, i + 8).join(" "));
+const referenceQuotes = (text: string, sources: readonly string[]): boolean => {
+  const runs = new Set(sources.flatMap((s) => referenceRuns(referenceWords(s))));
+  return runs.size > 0 && referenceRuns(referenceWords(text)).some((r) => runs.has(r));
+};
+const smallWord = fc.constantFrom("ab", "AB", "cd", "Cd");
+const gap = fc.constantFrom(" ", "  ", "\t", "\n", " \n ");
+const smallText = fc.array(fc.tuple(smallWord, gap), { minLength: 6, maxLength: 30 }).map((ps) => ps.map(([w, g]) => w + g).join(""));
+
+test("property: quoterOf answers every text as the joined-run reference does", () => {
+  fc.assert(fc.property(fc.array(smallText, { maxLength: 4 }), smallText, (sources, text) => assert.equal(quoterOf(sources)(text), referenceQuotes(text, sources))), { numRuns: 500 });
+});
+
+test("property: with every run colliding, quoterOfHashed still answers as the reference does", () => {
+  fc.assert(fc.property(fc.array(smallText, { maxLength: 4 }), smallText, (sources, text) => assert.equal(quoterOfHashed(sources, () => 0)(text), referenceQuotes(text, sources))), { numRuns: 500 });
+});
+
+// ---- Code review 4 (W4-R3-9-1): a text that is not one JSON value read whole and line by line -------------------------
+
+const EIGHT = "alpha bravo charlie delta echo foxtrot golf hotel";
+const countsFile = encodeSuiteLine({ kind: "parts", version: SUITE_LINE_VERSION, names: [EIGHT, "unit"], at: "2026-12-29T00:00:00.000Z" }) + encodeSuiteLine({ kind: "started", name: EIGHT, at: "2026-12-29T00:00:01.000Z" });
+
+test("jsonStrings of a counts file in the line format gives the whole text, then each line's string values", () => {
+  assert.deepEqual(jsonStrings(countsFile), [countsFile, "parts", EIGHT, "unit", "2026-12-29T00:00:00.000Z", "started", "2026-12-29T00:00:01.000Z"]);
+  assert.ok(jsonStrings(countsFile).includes(EIGHT));
+});
+
+test("a part's name of eight words is quoted through jsonStrings, and not through the whole file as one text", () => {
+  assert.equal(quotesRecords(EIGHT, jsonStrings(countsFile)), true);
+  assert.equal(quotesRecords(EIGHT, [countsFile]), false);
+});
+
+test("a string whose JSON escapes a tab gives the tab, and a passage across it is quoted", () => {
+  const text = `${JSON.stringify({ a: "one two three four\tfive six seven eight" })}\n${JSON.stringify({ b: "x" })}`;
+  assert.ok(jsonStrings(text).includes("one two three four\tfive six seven eight"));
+  assert.equal(quotesRecords("one two three four five six seven eight", jsonStrings(text)), true);
+});
+
+test("a file of a valid line, a malformed line and a valid line gives the whole text, the first line's strings, the malformed text and the last line's strings", () => {
+  const text = `${JSON.stringify({ a: "first" })}\nnot { json\n${JSON.stringify({ b: "last" })}`;
+  assert.deepEqual(jsonStrings(text), [text, "first", "not { json", "last"]);
+});
+
+test("an eight-word run across two lines of a malformed text is quoted", () => {
+  assert.equal(quotesRecords("private alpha bravo charlie delta echo foxtrot golf", jsonStrings("private alpha bravo charlie\ndelta echo foxtrot golf")), true);
+});
+
+test("property: every eight-word run of a text that is not JSON is matched through jsonStrings", () => {
+  const word = fc.constantFrom("kilo", "lima", "mike", "nov", "oscar", "papa");
+  const sep = fc.constantFrom(" ", "\n", "  ", " \n");
+  fc.assert(
+    fc.property(fc.array(fc.tuple(word, sep), { minLength: 8, maxLength: 30 }), (pairs) => {
+      const text = `{ ${pairs.map(([w, s]) => w + s).join("")}`;
+      const ws = text.split(/\s+/u).filter((w) => w !== "");
+      const quoter = quoterOf(jsonStrings(text));
+      for (let i = 0; i + 8 <= ws.length; i++) assert.ok(quoter(ws.slice(i, i + 8).join(" ")), ws.slice(i, i + 8).join(" "));
+    }),
+  );
 });

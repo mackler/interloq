@@ -13,6 +13,7 @@ import type * as S from "../src/schema.ts";
 import { renderDecision } from "../src/render.ts";
 import { OpenQuestions, type Services, Store, type StoreShape } from "../src/services.ts";
 import { makeWebUi } from "../src/webUi.ts";
+import { encodeSuiteLine, SUITE_LINE_VERSION } from "../src/testCounts.ts";
 import type { RunEvent } from "../src/protocol.ts";
 import { makeFakeRuleIssues, type FakeRuleIssues } from "./fakeRuleIssues.ts";
 import { waitUntil } from "./eventWait.ts";
@@ -25,7 +26,7 @@ const response = (dispositions: Parameters<typeof respond>[0], draft: S.Amendmen
 const raised = (id: string): ReviewStep => ({ issues: [issue(id, "The rule would not have prevented it.")] });
 
 type Run = Readonly<{ outcome: AmendmentOutcome; probe: ReturnType<typeof testLayer>["probe"]; fake: FakeRuleIssues; conversation: string }>;
-const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; filing?: boolean; before?: (dir: string) => void; fake?: FakeRuleIssues; phase?: number; onProbe?: (probe: ReturnType<typeof testLayer>["probe"]) => void }> = {}): Promise<Run> => {
+const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; filing?: boolean; before?: (dir: string) => void; fake?: FakeRuleIssues; phase?: number; recurring?: RecurringCorrections; onProbe?: (probe: ReturnType<typeof testLayer>["probe"]) => void }> = {}): Promise<Run> => {
   const fake = settings.fake ?? makeFakeRuleIssues();
   const { layer, probe } = testLayer(tempRepo(), options);
   settings.onProbe?.(probe);
@@ -34,7 +35,7 @@ const amend = async (options: TestOptions, settings: Readonly<{ own?: boolean; f
       const store = yield* Store;
       yield* store.init("task");
       settings.before?.(probe.dir);
-      return yield* amendFailedRule({ recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: settings.phase ?? 1 }, settings.filing === false ? Option.none() : Option.some(fake.shape));
+      return yield* amendFailedRule({ recurring: settings.recurring ?? recurring, root: TEST_ROOT, interloqRoot: "/opt/interloq", own: settings.own ?? true, phase: settings.phase ?? 1 }, settings.filing === false ? Option.none() : Option.some(fake.shape));
     }).pipe(Effect.provide(layer as Layer.Layer<Services>)),
   );
   const conversation = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
@@ -80,7 +81,7 @@ test("(3) two invalid drafts are DraftFailed: nothing filed, the line in convers
   assert.equal(filingRecord(probe.dir).outcome, "DraftFailed");
 });
 
-test("(4) an objection still open when the review converges is filed with the agents' disagreement stated", async () => {
+test("(4) an objection still open when the review ends with no counted issue is filed with the agents' disagreement stated", async () => {
   const { outcome, fake } = await amend({
     config: { maxIdleRounds: 9 },
     steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]])],
@@ -946,22 +947,232 @@ test("(28) a dispute decided at a round's boundary and the review then proceedin
   // D (A-R1-1) is opened in cycle 3 and answered for Codex's position, so cycle 3's boundary records the decision and
   // applies it; the limit's question, opened at cycle 2's end, is answered Proceed only once that application runs, so
   // the boundary after the application ends the review with Proceed in cycle 3, the round of D's last review entry.
-  let probe: Probe | null = null;
+  const probe: { current: Probe | null } = { current: null };
   const { outcome, fake } = await amend(
     {
-      answers: [{ beside: "p", when: () => waitUntil(() => probe !== null && probe.planner.prompts.length >= 5, "the application of the decision on A-R1-1") }, { beside: "1" }],
+      answers: [{ beside: "p", when: () => waitUntil(() => probe.current !== null && probe.current.planner.prompts.length >= 5, "the application of the decision on A-R1-1") }, { beside: "1" }],
       config: { maxIdleRounds: 9, maxRounds: 2 },
-      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: APPLIED }, gate: () => waitUntil(() => probe !== null && probe.ui.takes.some((t) => t.text === "p"), "the Proceed answer to be taken") }],
+      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: APPLIED }, gate: () => waitUntil(() => probe.current !== null && probe.current.ui.takes.some((t) => t.text === "p"), "the Proceed answer to be taken") }],
       reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1")],
     },
-    { onProbe: (p) => void (probe = p) },
+    { onProbe: (p) => void (probe.current = p) },
   );
   assert.equal(outcome._tag, "Filed");
   // The self-check: the decision is in the log after D's last review entry, of the same round, and the review proceeded.
-  const entries = (JSON.parse(read(probe!.dir, "amendment-log.json")) as { entries: { id: string; source: string; round: number }[] }).entries.filter((e) => e.id === "A-R1-1");
+  const entries = (JSON.parse(read(probe.current!.dir, "amendment-log.json")) as { entries: { id: string; source: string; round: number }[] }).entries.filter((e) => e.id === "A-R1-1");
   assert.deepEqual(entries.map((e) => `${e.source} ${e.round}`), ["review 1", "review 2", "review 3", "user 3"]);
-  assert.ok(read(probe!.dir, "conversation.md").includes("without convergence after round 3 of Amendment of a rule"), read(probe!.dir, "conversation.md"));
+  assert.ok(read(probe.current!.dir, "conversation.md").includes(" after round 3 of Amendment of a rule"), read(probe.current!.dir, "conversation.md"));
   const body = (await fake.issues())[0]?.body ?? "";
   const unagreed = body.split(prompts.AMENDMENT_UNAGREED)[1] ?? "";
   assert.ok(!unagreed.includes("A-R1-1"), body);
+});
+
+// ---- Code review 4 (W4-R1-1-1): ids that quote another project's records -----------------------------------------------
+
+const P15 = "the household ledger rounds every shared expense to the nearest whole cent before splitting";
+const quotingIds = { corrections: [{ id: P15, review: 2, cycle: 1, problem: "p", rationale: "r" }, recurring.corrections[1]] } as unknown as RecurringCorrections;
+const raisedP15: ReviewStep = { issues: [issue(P15)] };
+const p15Script: TestOptions = {
+  config: { maxIdleRounds: 9 },
+  steps: [drafted(), response([[P15, "rejected"]]), response([[P15, "rejected"]]), response([[P15, "rejected"]])],
+  reviews: [raisedP15, raisedP15, raisedP15, { issues: [] }],
+};
+const p15Settings = { own: false, recurring: quotingIds, before: (dir: string) => fs.writeFileSync(path.join(dir, "requirements.md"), `# Requirements\n\n${P15}.\n`) };
+const withheldIds = (text: string) => {
+  assert.ok(!text.includes("rounds every shared expense"), text);
+  assert.ok(text.includes(prompts.amendmentIdWithheld("correction", 1)), text);
+  assert.ok(text.includes(prompts.amendmentIdWithheld("objection", 1)), text);
+};
+
+test("(29a) in another project, a correction's and a standing objection's id quoting the records are withheld from the filed body", async () => {
+  const { outcome, fake, probe } = await amend(p15Script, p15Settings);
+  assert.equal(outcome._tag, "Filed");
+  withheldIds((await fake.issues())[0]?.body ?? "");
+  assert.ok(read(probe.dir, "amendment-log.json").includes(P15));
+});
+
+test("(29b) with no token, unfiled.md withholds the ids quoting the records", async () => {
+  const { probe } = await amend(p15Script, { ...p15Settings, filing: false });
+  withheldIds(read(probe.dir, "amendment/unfiled.md"));
+});
+
+// ---- Code review 4 (W4-R3-9-1): the plan-phase and refinement records are quotation sources; conversation.md is not --
+
+const P16 = "the plan review asked that the shared wallet balance refresh after every transfer";
+const P17 = "the first plan moved the debt simplification pass into the nightly settlement job";
+const P18 = "the suite log shows the currency rounding test failing on the euro conversion path";
+const P19 = "malformed reply naming the recurring split template for roommates";
+const P20 = "the developer decided that archived groups keep their balances visible to every member";
+const P21 = "the conversation record says the invite link expires after seven quiet days";
+const P22 = "npm run test:unit -- --grep 'settle\tup' --households fourteen";
+const P23 = "alpha household ledger beta settlement gamma currency delta";
+const planPhaseRecords = (dir: string) => {
+  fs.writeFileSync(path.join(dir, "issue-log.json"), JSON.stringify({ version: 2, entries: [{ id: "P1-R1-1", problem: P16 }] }));
+  fs.mkdirSync(path.join(dir, "planning-1"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "planning-1", "cc-0.json"), JSON.stringify({ plan: { stages: [] }, note: P17 }));
+  fs.writeFileSync(path.join(dir, "suite-1.log"), `ok 1\n${P18}\n`);
+  fs.mkdirSync(path.join(dir, "invalid-replies"), { recursive: true });
+  const w = P19.split(" ");
+  fs.writeFileSync(path.join(dir, "invalid-replies", "codex-1.json"), `${w.slice(0, 4).join(" ")}\n${w.slice(4).join(" ")}\n`);
+  fs.writeFileSync(path.join(dir, "user-decisions.md"), `# Decisions\n\n${P20}.\n`);
+  fs.appendFileSync(path.join(dir, "conversation.md"), `\n${P21}.\n`);
+  fs.writeFileSync(path.join(dir, "suite-1.json"), JSON.stringify({ version: 2, suite: 1, command: P22, result: "Passed", reported: { _tag: "NotReported" } }));
+  fs.writeFileSync(path.join(dir, "suite-1-counts.json"), encodeSuiteLine({ kind: "parts", version: SUITE_LINE_VERSION, names: [P23], at: "2026-12-29T00:00:00.000Z" }) + encodeSuiteLine({ kind: "started", name: P23, at: "2026-12-29T00:00:01.000Z" }));
+};
+
+test("(30a) a draft copying a plan review's log, a plan write, a suite log, a malformed reply or user-decisions.md is refused, repaired, and the copy never filed", async () => {
+  for (const phrase of [P16, P17, P18, P19, P20]) {
+    const { outcome, probe, fake } = await amend({ steps: [drafted(copying(phrase)), drafted()], reviews: [{ issues: [] }] }, { own: false, before: planPhaseRecords });
+    assert.equal(outcome._tag, "Filed", phrase);
+    refusedQuoting(probe);
+    lacks((await fake.issues())[0]?.body ?? "", phrase);
+  }
+});
+
+test("(30b) a response's draft copying a plan write is refused in that response's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend({ steps: [drafted(), response([["A-R1-1", "accepted"]], copying(P17)), response([["A-R1-1", "accepted"]], APPLIED)], reviews: [raised("A-R1-1"), { issues: [] }] }, { own: false, before: planPhaseRecords });
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P17);
+});
+
+test("(30c) an applied decision's draft copying a suite log is refused in the application's validation and repaired", async () => {
+  const { outcome, probe, fake } = await amend(
+    {
+      answers: [{ beside: "1" }],
+      config: { maxIdleRounds: 9 },
+      steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), { output: { draft: copying(P18) } }, { output: { draft: APPLIED } }],
+      reviews: [raised("A-R1-1"), raised("A-R1-1"), raised("A-R1-1"), { issues: [] }],
+    },
+    { own: false, before: planPhaseRecords },
+  );
+  assert.equal(outcome._tag, "Filed");
+  refusedQuoting(probe);
+  lacks((await fake.issues())[0]?.body ?? "", P18);
+});
+
+const remedyP16: ReviewStep = { issues: [{ ...issue("A-R1-1"), remedy: `Do it, since ${P16}.` }] };
+const standingP16: TestOptions = { config: { maxIdleRounds: 9 }, steps: [drafted(), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]]), response([["A-R1-1", "rejected"]])], reviews: [remedyP16, remedyP16, remedyP16, { issues: [] }] };
+
+test("(30d) a standing objection's remedy copying a plan review's log is withheld, the copy absent from the filed body", async () => {
+  const { fake } = await amend(standingP16, { own: false, before: planPhaseRecords });
+  const body = (await fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentPositionWithheld), body);
+  lacks(body, P16);
+});
+
+test("(30e) a late answer copying user-decisions.md is withheld, the copy absent from the filed body", async () => {
+  const late = lateScript(undefined, `Keep it, since ${P20}.`);
+  const r = await amendExit(late.options, { own: false, onProbe: late.onProbe, before: planPhaseRecords });
+  assert.ok(r.exit._tag === "Success" && r.exit.value._tag === "Filed", JSON.stringify(r.exit));
+  const body = (await r.fake.issues())[0]?.body ?? "";
+  assert.ok(body.includes(prompts.amendmentAnswerWithheld), body);
+  lacks(body, P20);
+});
+
+test("(30f) (30d) and (30e) with no token: unfiled.md lacks both copies and withholds the position and the answer", async () => {
+  const { probe } = await amend(standingP16, { own: false, filing: false, before: planPhaseRecords });
+  const unfiled = read(probe.dir, "amendment/unfiled.md");
+  assert.ok(unfiled.includes(prompts.amendmentPositionWithheld), unfiled);
+  lacks(unfiled, P16);
+  const late = lateScript(undefined, `Keep it, since ${P20}.`);
+  const r = await amendExit(late.options, { own: false, filing: false, onProbe: late.onProbe, before: planPhaseRecords });
+  const lateUnfiled = read(r.probe.dir, "amendment/unfiled.md");
+  assert.ok(lateUnfiled.includes(prompts.amendmentAnswerWithheld), lateUnfiled);
+  lacks(lateUnfiled, P20);
+});
+
+test("(30g) a suite log or a suite record whose read fails: Unprotected naming it, nothing opened", async () => {
+  for (const name of ["suite-1.log", "suite-1.json"]) {
+    const unread = (store: StoreShape): StoreShape => ({ ...store, readRecordSources: () => Effect.map(store.readRecordSources(), (rs) => rs.map((r) => (r.path === name ? { ...r, text: null } : r))) });
+    const { outcome, fake } = await amend({ steps: [drafted()], reviews: [{ issues: [] }], store: unread }, { own: false, before: planPhaseRecords });
+    assert.ok(outcome._tag === "Unprotected" && outcome.unreadable.includes(name), JSON.stringify(outcome));
+    assert.equal((await fake.opened()).length, 0);
+  }
+});
+
+test("(30h) a draft copying conversation.md alone is accepted with no repair turn and filed", async () => {
+  const { outcome, probe, fake } = await amend({ steps: [drafted(copying(P21))], reviews: [{ issues: [] }] }, { own: false, before: planPhaseRecords });
+  assert.equal(outcome._tag, "Filed");
+  assert.ok(!probe.planner.prompts.some((p) => p.includes("quotes the project's records")));
+  assert.ok(((await fake.issues())[0]?.body ?? "").includes(P21));
+});
+
+test("(30i) a draft copying a suite record's command or a counts file's part name is refused, repaired, and the copy never filed", async () => {
+  for (const phrase of [P22.replace("\t", " "), P23]) {
+    const { outcome, probe, fake } = await amend({ steps: [drafted({ ...DRAFT, reason: `Because ${phrase} matters.` }), drafted()], reviews: [{ issues: [] }] }, { own: false, before: planPhaseRecords });
+    assert.equal(outcome._tag, "Filed", phrase);
+    refusedQuoting(probe);
+    lacks((await fake.issues())[0]?.body ?? "", phrase);
+  }
+});
+
+// ---- Code review 4 (W4-R4-7-1): two answers of the same text, under two disputes, each recorded once ------------------
+
+/** D answered `1` during the loop, recorded by a boundary; E answered `1` after the final boundary, by the cleanup. */
+const sameTextScript = (cleanupStore?: (s: StoreShape) => StoreShape) => {
+  const reached = resolvable();
+  let probe: Probe | null = null;
+  let gated = false;
+  const twice = () => probe !== null && probe.ui.takes.filter((t) => t.text === "1").length >= 2;
+  const wrap = (store: StoreShape): StoreShape => ({
+    ...store,
+    checkpoint: (point) => {
+      if (gated || point.subject !== "amendment" || point.round !== 4) return store.checkpoint(point);
+      gated = true;
+      reached.resolve();
+      return Effect.andThen(Effect.promise(() => waitUntil(twice, "E's answer to be taken")), store.checkpoint(point));
+    },
+  });
+  const options: TestOptions = {
+    answers: [{ beside: "1" }, { beside: "1", when: () => reached.promise }],
+    config: { maxIdleRounds: 9 },
+    store: (s) => wrap(cleanupStore === undefined ? s : cleanupStore(s)),
+    steps: [drafted(), rejectBoth(), rejectBoth(), rejectBoth(), { output: { draft: APPLIED } }],
+    reviews: [both, both, both, { issues: [] }],
+  };
+  return { options, onProbe: (p: Probe) => void (probe = p) };
+};
+const assertEachOnce = (r: Readonly<{ probe: Probe }>) => {
+  const decisions = read(r.probe.dir, "user-decisions.md");
+  const blocks = decisions.split("\n\n").filter((b) => b.startsWith("Subject: "));
+  const blockOf = (id: string) => blocks.filter((b) => b.startsWith(`Subject: issue ${id},`));
+  assert.equal(blockOf("A-R1-1").length, 1, decisions);
+  assert.equal(blockOf("A-R1-2").length, 1, decisions);
+  assert.ok(!blockOf("A-R1-1")[0]!.includes(prompts.AMENDMENT_ANSWER_NOT_APPLIED), decisions);
+  assert.ok(blockOf("A-R1-2")[0]!.includes(prompts.AMENDMENT_ANSWER_NOT_APPLIED), decisions);
+  const conversation = read(r.probe.dir, "conversation.md");
+  const linesOf = (id: string) => conversation.split("\n").filter((l) => l.startsWith(`**User decision** on issue ${id},`));
+  assert.equal(linesOf("A-R1-1").length, 1, conversation);
+  assert.equal(linesOf("A-R1-2").length, 1, conversation);
+  assert.ok(!linesOf("A-R1-1")[0]!.includes(prompts.AMENDMENT_ANSWER_NOT_APPLIED) && linesOf("A-R1-2")[0]!.includes(prompts.AMENDMENT_ANSWER_NOT_APPLIED), conversation);
+  const log = JSON.parse(read(r.probe.dir, "amendment-log.json")) as { entries: { id: string; source: string }[] };
+  for (const id of ["A-R1-1", "A-R1-2"]) assert.equal(log.entries.filter((e) => e.source === "user" && e.id === id).length, 1, JSON.stringify(log.entries));
+};
+
+test("(31a) two disputes both answered 1, one at a boundary and one after the loop: each recorded once under its own id", async () => {
+  const s = sameTextScript();
+  const r = await amendExit(s.options, { onProbe: s.onProbe });
+  assert.ok(r.exit._tag === "Success", JSON.stringify(r.exit));
+  assertEachOnce(r);
+});
+
+test("(31b) as (31a), Stop task while the cleanup's first write of E is held, then released: each recorded once under its own id", async () => {
+  const held = resolvable();
+  const release = resolvable();
+  let done = false;
+  let reached = false;
+  void held.promise.then(() => (reached = true));
+  const holdE = (store: StoreShape): StoreShape => ({
+    ...store,
+    appendDecisionRecord: (event) =>
+      done || !event.decision.includes(prompts.AMENDMENT_ANSWER_NOT_APPLIED)
+        ? store.appendDecisionRecord(event)
+        : Effect.andThen(Effect.sync(() => { done = true; held.resolve(); }), Effect.andThen(Effect.promise(() => release.promise), store.appendDecisionRecord(event))),
+  });
+  const s = sameTextScript(holdE);
+  const r = await amendExit(s.options, { onProbe: s.onProbe, interruptWhen: () => reached, onInterrupt: release.resolve });
+  assert.ok(reached, "the cleanup's write of E was held");
+  assert.equal(r.exit._tag, "Failure");
+  assertEachOnce(r);
 });

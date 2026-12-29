@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, IDENTITIES_CHARACTER_LIMIT, type RecurringCorrections, type StandingObjection } from "../src/amendment.ts";
+import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, IDENTITIES_CHARACTER_LIMIT, quotesRecords, type RecurringCorrections, type StandingObjection } from "../src/amendment.ts";
 import { RECORDS_DIR, runRootOf } from "../src/artifacts.ts";
-import { AMENDMENT_HEADINGS, amendmentAnswerWithheld, amendmentPositionWithheld } from "../src/prompts.ts";
+import { AMENDMENT_HEADINGS, amendmentAnswerWithheld, amendmentIdWithheld, amendmentPositionWithheld } from "../src/prompts.ts";
 import type * as S from "../src/schema.ts";
 
 // Issue #296: the issue's text, its records directory, its rule and its marker from one RunRoot.
@@ -82,4 +82,19 @@ test("a field over its limit is cut to its limit exactly", () => {
     assert.ok(body.includes(`${c.repeat(1999)}…`), c);
     assert.ok(!body.includes(c.repeat(2000)), c);
   }
+});
+
+// Code review 4 of issue #296 (W4-R1-1-1): an id that quotes another project's records is withheld.
+const privatePhrase = "papaya quokka rhubarb saffron tamarind ugli vanilla walnut xigua yam zucchini acorn";
+test("in another project, a correction's or an objection's id quoting the records is withheld, and in Interloq's own shown", () => {
+  const corrections: RecurringCorrections = { corrections: [{ id: privatePhrase, review: 2, cycle: 1, problem: "p", rationale: "r" }, { id: "W2-R1-9", review: 2, cycle: 2, problem: "p", rationale: "r" }] };
+  const standing: readonly StandingObjection[] = [{ ...objection, id: privatePhrase }];
+  const other = amendmentIssueOf({ ...base, recurring: corrections, own: false, sources: [privatePhrase], agreed: false, standing });
+  assert.ok(!quotesRecords(other.body, [privatePhrase]), other.body);
+  assert.ok(other.body.includes(amendmentIdWithheld("correction", 1)), other.body);
+  assert.ok(other.body.includes(amendmentIdWithheld("objection", 1)), other.body);
+  assert.ok(other.body.includes("`W2-R1-9`"));
+  const own = amendmentIssueOf({ ...base, recurring: corrections, own: true, sources: [privatePhrase], agreed: false, standing });
+  assert.equal(own.body.split(privatePhrase).length - 1 >= 2, true, own.body);
+  assert.ok(!own.body.includes(amendmentIdWithheld("correction", 1)));
 });

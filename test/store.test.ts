@@ -1684,8 +1684,10 @@ test("readRecordSources lists each code review's and execution's records and rev
   const store = await storeOf(tempRepo());
   assert.deepEqual(await run(store.readRecordSources()), []);
   await run(store.init("task"));
-  // init writes reviewer-feedback.md empty; it is the only record a fresh run holds.
-  assert.deepEqual(await run(store.readRecordSources()), [{ path: "reviewer-feedback.md", format: "text", text: "" }]);
+  // init writes reviewer-feedback.md, user-decisions.md and every issue log empty; they are the records a fresh run holds.
+  const emptyLog = `${JSON.stringify({ version: 2, entries: [] }, null, 2)}\n`;
+  const freshLogs = ["issue-log.json", "update-log.json", "questions-log.json", "question-reading-log.json", "terms-log.json", "requirements-log.json", "decision-log.json", "verdict-log.json"].map((p) => ({ path: p, format: "json" as const, text: emptyLog }));
+  assert.deepEqual(await run(store.readRecordSources()), [{ path: "reviewer-feedback.md", format: "text", text: "" }, ...freshLogs, { path: "user-decisions.md", format: "text", text: "" }]);
   const review = path.join(store.dir, "work-review-2");
   fs.mkdirSync(review, { recursive: true });
   for (const [name, text] of [
@@ -1710,6 +1712,45 @@ test("readRecordSources lists each code review's and execution's records and rev
     { path: "execution-2/result.json", format: "json", text: "E" },
     { path: "execution-2/report-amendment.json", format: "json", text: "A" },
     { path: "reviewer-feedback.md", format: "text", text: "F" },
+    ...freshLogs,
+    { path: "user-decisions.md", format: "text", text: "" },
+  ]);
+});
+
+test("readRecordSources lists the plan-phase and refinement records after the code reviews' ones, and none of the excluded files", async () => {
+  const store = await storeOf(tempRepo());
+  await run(store.init("task"));
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(store.dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(store.dir, rel), text);
+  };
+  fs.writeFileSync(path.join(store.dir, "reviewer-feedback.md"), "F");
+  fs.writeFileSync(path.join(store.dir, "user-decisions.md"), "UD");
+  for (const [rel, text] of [
+    ["issue-log.json", "L-plan"], ["update-log.json", "L-update"], ["questions-log.json", "L-q"], ["question-reading-log.json", "L-qr"], ["terms-log.json", "L-t"],
+    ["requirements-log.json", "L-r"], ["decision-log.json", "L-d"], ["verdict-log.json", "L-v"], ["work-review-log.json", "L-work"], ["amendment-log.json", "L-amend"],
+    ["planning-2/cc-0.json", "P2"], ["planning-1/review-1.json", "P1R"], ["planning-1/cc-0.json", "P1C"], ["planning-1/notes.txt", "not json"],
+    ["question-review/round-1.json", "QR"], ["question-reading/review-1.json", "QRD"], ["terms-review/cc-1.json", "TR"], ["requirements-review/review-1.json", "RR"],
+    ["update-check/cc-1.json", "UC"], ["verdict-1/verdict.json", "V1"], ["decision-10/analysis.json", "D10"], ["decision-2/question.json", "D2"],
+    ["questions.json", "Q"], ["terms.json", "T"], ["issue-before.json", "IB"], ["issue.json", "I"], ["cited-issues.md", "CI"],
+    ["suite-2.log", "S2L"], ["suite-1.log", "S1L"], ["suite-1.json", "S1J"], ["suite-1-counts.json", "S1C"], ["suite-2.json", "S2J"],
+    ["invalid-replies/codex-2.json", "IR2"], ["invalid-replies/claude-1.json", "IR1"],
+    ["conversation.md", "excluded"], ["amendment/draft.json", "excluded"], ["usage.jsonl", "excluded"], ["checkpoint.json", "excluded"], ["baseline.json", "excluded"],
+    ["parked.json", "excluded"], ["plan.md", "excluded"], ["figures/a.svg", "excluded"], ["work-review-1/tree.json", "excluded"],
+  ] as const) put(rel, text);
+  const json = (p: string, text: string) => ({ path: p, format: "json" as const, text });
+  assert.deepEqual(await run(store.readRecordSources()), [
+    { path: "reviewer-feedback.md", format: "text", text: "F" },
+    json("issue-log.json", "L-plan"), json("update-log.json", "L-update"), json("questions-log.json", "L-q"), json("question-reading-log.json", "L-qr"), json("terms-log.json", "L-t"),
+    json("requirements-log.json", "L-r"), json("decision-log.json", "L-d"), json("verdict-log.json", "L-v"),
+    json("planning-1/cc-0.json", "P1C"), json("planning-1/review-1.json", "P1R"), json("planning-2/cc-0.json", "P2"),
+    json("question-review/round-1.json", "QR"), json("question-reading/review-1.json", "QRD"), json("terms-review/cc-1.json", "TR"), json("requirements-review/review-1.json", "RR"),
+    json("update-check/cc-1.json", "UC"), json("verdict-1/verdict.json", "V1"), json("decision-2/question.json", "D2"), json("decision-10/analysis.json", "D10"),
+    json("questions.json", "Q"), json("terms.json", "T"), json("issue-before.json", "IB"), json("issue.json", "I"), { path: "cited-issues.md", format: "text", text: "CI" },
+    { path: "suite-1.log", format: "text", text: "S1L" }, { path: "suite-2.log", format: "text", text: "S2L" },
+    json("suite-1.json", "S1J"), json("suite-1-counts.json", "S1C"), json("suite-2.json", "S2J"),
+    json("invalid-replies/claude-1.json", "IR1"), json("invalid-replies/codex-2.json", "IR2"),
+    { path: "user-decisions.md", format: "text", text: "UD" },
   ]);
 });
 

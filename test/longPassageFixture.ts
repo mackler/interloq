@@ -68,7 +68,12 @@ export const AMENDMENT_QUOTE_CPU_LIMIT_MS = 500;
 
 /**
  * The processor time the preparation of an amendment's quotation sources may take: a change record of one hunk of
- * 20,000 lines or of 5,000 hunks, and a quoter over such records and a JSON record of 2,000 strings (code review 3 of
- * issue #296, W3-R1-1): linear in the records' size.
+ * 20,000 lines or of 5,000 hunks, and a quoter over change records of one hunk of 15,000 lines, three hunks of 1,000 and
+ * 1,000 small hunks with a JSON record of 2,000 strings (code review 3 of issue #296, W3-R1-1): linear in the records'
+ * size. Set by issue #258's rule from the least of five warm runs measured on 29 Dec 2026 (code review 4, W4-R5-9-1),
+ * on a clock that read 399 MHz, throttled: (i) 55 ms, (ii) 87 ms, (iii) 590 ms, so five times the largest, rounded up
+ * to the next 100 ms. It exceeds the 2 s the plan allowed: a smaller (iii) fixture would no longer take the quadratic
+ * referenceDiffCodeTexts several seconds (3,884 ms over its 15,000-line hunk), and on a full-speed clock the margin is
+ * larger than the rule's.
  */
-export const AMENDMENT_SOURCES_CPU_LIMIT_MS = 500;
+export const AMENDMENT_SOURCES_CPU_LIMIT_MS = 3_000;

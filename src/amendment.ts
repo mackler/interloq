@@ -21,7 +21,8 @@ import {
   amendmentPositionWithheld,
   amendmentRecordsLine,
   amendmentRepairPrompt,
-  correctionIdentityLine,
+  amendmentIdWithheld,
+  correctionIdentityShown,
   QUESTION_RULES,
   type RuleDraftProblem,
 } from "./prompts.ts";
@@ -54,7 +55,6 @@ export const BODY_CHARACTER_LIMIT = 65_536;
 export const QUOTE_WORDS = 8;
 
 const words = (text: string): readonly string[] => text.toLowerCase().split(/\s+/u).filter((w) => w !== "");
-const runsOf = (ws: readonly string[]): readonly string[] => Array.from({ length: Math.max(0, ws.length - QUOTE_WORDS + 1) }, (_, i) => ws.slice(i, i + QUOTE_WORDS).join(" "));
 /** Every text field a log entry holds (code review 2, W2-R2-1): each is a source the issue may not quote. */
 export const logEntryTexts = (entry: S.LogEntry): readonly string[] => {
   const base = [entry.problem, entry.rationale];
@@ -99,17 +99,11 @@ export const diffCodeTexts = (diff: string): readonly string[] => {
   });
 };
 
-/**
- * Code review 3 (W3-R3-1): every string value of a JSON text, in document order, object keys excluded since they are
- * Interloq's field names; a text that does not parse is itself the one source. A loop over a work list, never plain
- * recursion, since the nesting depth is unbounded input.
- */
-export const jsonStrings = (text: string): readonly string[] => {
-  const parsed = parseJson("", text);
-  if (Result.isFailure(parsed)) return [text];
+/** Every string value of a parsed JSON value, in document order, keys excluded; a loop over a work list. */
+const stringValues = (root: unknown): readonly string[] => {
   const strings: string[] = [];
   // The values still to visit, the next one last, so the document's order is kept.
-  const pending: unknown[] = [parsed.success];
+  const pending: unknown[] = [root];
   while (pending.length > 0) {
     const value = pending.pop();
     if (typeof value === "string") strings.push(value);
@@ -122,18 +116,117 @@ export const jsonStrings = (text: string): readonly string[] => {
   return strings;
 };
 
+/**
+ * Code review 3 (W3-R3-1): every string value of a JSON text, in document order, object keys excluded since they are
+ * Interloq's field names; never plain recursion, since the nesting depth is unbounded input. Code review 4 (W4-R3-9-1):
+ * a text that is not one JSON value (a counts file in the line format, a malformed reply) gives the whole text, so a
+ * run across a line break is still a source's, and then each non-blank line's string values where it parses, or its
+ * own text where it does not, each text given once.
+ */
+export const jsonStrings = (text: string): readonly string[] => {
+  const parsed = parseJson("", text);
+  if (Result.isSuccess(parsed)) return stringValues(parsed.success);
+  const lines = text.split("\n").filter((line) => line.trim() !== "").flatMap((line) => {
+    const one = parseJson("", line);
+    return Result.isSuccess(one) ? stringValues(one.success) : [line];
+  });
+  return [...new Set([text, ...lines])];
+};
+
 /** Code review 3 (W3-R3-1): the texts of the records a quotation check reads, a record whose read failed giving none. */
 export const recordSourceTexts = (records: readonly RecordSource[]): readonly string[] =>
   records.flatMap((r) => (r.text === null ? [] : r.format === "diff" ? [r.text, ...diffCodeTexts(r.text)] : r.format === "json" ? jsonStrings(r.text) : [r.text]));
 
-/** Whether a text quotes the sources, its run set built once for every text it is asked about (code review 2, W2-R3-1-2). */
+/** Whether a text quotes the sources, its index built once for every text it is asked about (code review 2, W2-R3-1-2). */
 export type Quoter = (text: string) => boolean;
-export const quoterOf = (sources: readonly string[]): Quoter => {
-  // Each source's runs added in turn, never all of them through one array (code review 3, W3-R1-1).
-  const runs = new Set<string>();
-  for (const source of sources) for (const run of runsOf(words(source))) runs.add(run);
-  return (text) => runs.size > 0 && runsOf(words(text)).some((run) => runs.has(run));
+/** Two 26-bit hashes of a run's QUOTE_WORDS word ids, combined into one exact safe integer (code review 4, W4-R1-1-2). */
+const mix32 = (h: number): number => {
+  // Murmur3's finalizer, so every bit of the key depends on every id.
+  let x = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return (x ^ (x >>> 16)) >>> 0;
 };
+const runKey = (ids: Int32Array, start: number): number => {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9747b28c;
+  for (let k = start; k < start + QUOTE_WORDS; k++) {
+    h1 = Math.imul(h1 ^ ids[k]!, 0x01000193);
+    h2 = Math.imul(h2 ^ ids[k]!, 0x5bd1e995) + 0x6b43a9b5;
+  }
+  return (mix32(h1) & 0x3ffffff) * 0x4000000 + (mix32(h2) & 0x3ffffff);
+};
+/**
+ * Code review 4 (W4-R1-1-2): the quoter with the run key given, the seam a collision test uses. Each distinct word gets
+ * an integer id and the sources become one array of ids; each run is keyed by its ids' hash in an open-addressed table
+ * of typed arrays (its key and its start), so no run's string and no per-run object is built. A text's run is looked up
+ * by its key and compared id by id, so a collision never answers wrongly.
+ */
+export const quoterOfHashed = (sources: readonly string[], hash: (ids: Int32Array, start: number) => number): Quoter => {
+  const ids = new Map<string, number>();
+  const seen = new Set<string>();
+  const indexed = sources.filter((source) => {
+    // A source identical to one already indexed adds no run.
+    if (seen.has(source)) return false;
+    seen.add(source);
+    return true;
+  });
+  const sourceWords = indexed.map(words);
+  const flat = new Int32Array(sourceWords.reduce((n, ws) => n + ws.length, 0));
+  const runStarts: number[] = [];
+  let length = 0;
+  for (const ws of sourceWords) {
+    const start = length;
+    for (const w of ws) {
+      const known = ids.get(w);
+      const id = known ?? ids.size;
+      if (known === undefined) ids.set(w, id);
+      flat[length++] = id;
+    }
+    for (let i = start; i + QUOTE_WORDS <= length; i++) runStarts.push(i);
+  }
+  if (runStarts.length === 0) return () => false;
+  // A power of two at least twice the runs, so probing ends; a slot's start is held plus one, 0 marking it empty.
+  let size = 1;
+  while (size < runStarts.length * 2) size *= 2;
+  // The key's low bits (ToInt32 keeps them) pick its slot.
+  const mask = size - 1;
+  const keys = new Float64Array(size);
+  const starts = new Int32Array(size);
+  for (const start of runStarts) {
+    const key = hash(flat, start);
+    let slot = key & mask;
+    while (starts[slot] !== 0) slot = (slot + 1) & mask;
+    keys[slot] = key;
+    starts[slot] = start + 1;
+  }
+  return (text) => {
+    const ws = words(text);
+    const textIds = new Int32Array(ws.length);
+    // The number of consecutive known words ending at the current one: a word with no id ends every run through it.
+    let known = 0;
+    for (let i = 0; i < ws.length; i++) {
+      const id = ids.get(ws[i]!);
+      if (id === undefined) {
+        known = 0;
+        continue;
+      }
+      textIds[i] = id;
+      known++;
+      if (known < QUOTE_WORDS) continue;
+      const start = i - QUOTE_WORDS + 1;
+      const key = hash(textIds, start);
+      for (let slot = key & mask; starts[slot] !== 0; slot = (slot + 1) & mask) {
+        if (keys[slot] !== key) continue;
+        const candidate = starts[slot]! - 1;
+        let same = true;
+        for (let k = 0; k < QUOTE_WORDS && same; k++) same = flat[candidate + k] === textIds[start + k];
+        if (same) return true;
+      }
+    }
+    return false;
+  };
+};
+export const quoterOf = (sources: readonly string[]): Quoter => quoterOfHashed(sources, runKey);
 /** Whether a text holds a run of QUOTE_WORDS consecutive words of any source, whitespace and case aside. */
 export const quotesRecords = (text: string, sources: readonly string[]): boolean => quoterOf(sources)(text);
 
@@ -222,8 +315,14 @@ const withinOrOmitted = (lines: readonly string[], budget: number, omitted: (n: 
   return [...lines.slice(0, shown), omitted(lines.length - shown)];
 };
 
-const objectionLine = (o: StandingObjection, quotes: Quoter): string => {
-  const id = `\`${cut(o.id, ID_CHARACTER_LIMIT)}\``;
+/**
+ * Code review 4 (W4-R1-1-1): an id as the issue shows it: cut and in backticks, or withheld where the whole id, before
+ * it is cut, quotes the project's records.
+ */
+const shownId = (id: string, kind: "correction" | "objection", position: number, quotes: Quoter): string => (quotes(id) ? amendmentIdWithheld(kind, position) : `\`${cut(id, ID_CHARACTER_LIMIT)}\``);
+
+const objectionLine = (o: StandingObjection, position: number, quotes: Quoter): string => {
+  const id = shownId(o.id, "objection", position, quotes);
   const positions = [o.concern, o.remedy, o.plannerConcern, o.plannerRemedy].some(quotes)
     ? `- ${id}: ${amendmentPositionWithheld}`
     : `- ${id}: the reviewer's concern: ${cut(o.concern, POSITION_CHARACTER_LIMIT)}; its remedy: ${cut(o.remedy, POSITION_CHARACTER_LIMIT)}. The implementer's concern: ${cut(o.plannerConcern, POSITION_CHARACTER_LIMIT)}; its remedy: ${cut(o.plannerRemedy, POSITION_CHARACTER_LIMIT)}.`;
@@ -238,10 +337,10 @@ export const amendmentIssueOf = (input: AmendmentIssueInput): AmendmentIssue => 
   const quotes: Quoter = (t) => !input.own && quoter(t);
   const ruleName = input.draft.rule.kind === "existing" ? input.draft.rule.name : AMENDMENT_NO_RULE;
   const head = [amendmentRecordsLine(`${RECORDS_DIR}/${input.root}`), "", renderedDraft(input.draft), "", AMENDMENT_HEADINGS.corrections, ""];
-  const identities = input.recurring.corrections.map((c) => correctionIdentityLine({ ...c, id: cut(c.id, ID_CHARACTER_LIMIT) }).replace(/\r?\n/gu, " "));
+  const identities = input.recurring.corrections.map((c, i) => correctionIdentityShown(shownId(c.id, "correction", i + 1, quotes), c).replace(/\r?\n/gu, " "));
   const idLines = withinOrOmitted(identities, IDENTITIES_CHARACTER_LIMIT, amendmentMoreCorrections);
   const marker = ["", amendmentMarkerLine(key)];
-  const objections = input.agreed ? [] : input.standing.map((o) => objectionLine(o, quotes));
+  const objections = input.agreed ? [] : input.standing.map((o, i) => objectionLine(o, i + 1, quotes));
   const unagreedHead = input.agreed ? [] : ["", AMENDMENT_HEADINGS.unagreed, "", AMENDMENT_UNAGREED];
   const quoted = input.own ? input.recurring.corrections.map((c) => `- \`${cut(c.id, ID_CHARACTER_LIMIT)}\`: ${c.problem}\n  Accepted: ${c.rationale}`) : [];
   const quotedHead = quoted.length === 0 ? [] : ["", AMENDMENT_HEADINGS.quoted, ""];

@@ -309,13 +309,13 @@ export type WaitRecordKey = Brand.Branded<number, "WaitRecordKey">;
  */
 export type ConversationEntry = Brand.Branded<number, "ConversationEntry">;
 
+/** Code review 3 of issue #296: one record a quotation check reads, its path relative to the run's records directory, its text null where its read failed. */
+export type RecordSource = Readonly<{ path: string; format: "diff" | "json" | "text"; text: string | null }>;
+
 /**
  * The records in <project>/plan-review/ and the comparison of the project state: one domain operation per
  * artifact of src/artifacts.ts (finding 27, recommendation D). The path fields are read-only values for messages and tests.
  */
-/** Code review 3 of issue #296: one record a quotation check reads, its path relative to the run's records directory, its text null where its read failed. */
-export type RecordSource = Readonly<{ path: string; format: "diff" | "json" | "text"; text: string | null }>;
-
 export interface StoreShape {
   readonly project: ProjectPath;
   /** The run's records directory relative to plan-review/, as allocateRunRoot created it (issue #120). */

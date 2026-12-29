@@ -6174,7 +6174,9 @@ export const NO_PROJECT_QUOTES = "This run is in a project other than Interloq, 
 /** The quotation rule appended to an amendment's prompt where the run is not Interloq's own, with what else it covers. */
 const quotationRule = (own: boolean, also = ""): string => (own ? "" : `\n${NO_PROJECT_QUOTES}${also === "" ? "" : ` ${also}`}`);
 /** One recurring correction as the draft's prompt and the issue's body list it: its id, its code review and its cycle. */
-export const correctionIdentityLine = (c: RecurringCorrection): string => `- \`${c.id}\`, code review ${c.review}, cycle ${c.cycle}`;
+export const correctionIdentityLine = (c: RecurringCorrection): string => correctionIdentityShown(`\`${c.id}\``, c);
+/** Code review 4 of issue #296: the same line with the id as the issue shows it, quoted or withheld. */
+export const correctionIdentityShown = (shown: string, c: Readonly<{ review: number; cycle: number }>): string => `- ${shown}, code review ${c.review}, cycle ${c.cycle}`;
 /** The draft's own rule: what it returns, and how it names the rule. */
 const AMENDMENT_REPLY_RULE = (limit: number): string => `Return in 'draft':
 - 'rule': either kind 'existing', with 'name' the rule of src/prompts.ts that should have prevented the failure, named by its exported name (such as TEST_FIRST_RULE) or, for an entry of QUESTION_RULES, as QUESTION_RULES.<id>, and 'amended_wording' the rule as it should read; or kind 'none', where no rule of src/prompts.ts bears on the failure, with 'new_rule' the wording of the rule that should exist;
@@ -6265,6 +6267,8 @@ export const AMENDMENT_NO_BEHAVIORS = "None.";
 export const amendmentRecordsLine = (dir: string): string => `Drafted by Interloq when an implementation run was sent back. The run's records, which a test of the amendment can check it against, are in \`${dir}\`.`;
 export const AMENDMENT_UNAGREED = "The agents did not agree on this draft. The objections of the reviewer still standing, each with the implementer's position:";
 export const amendmentPositionWithheld = "Its positions quote the project's records and are in the run's records only.";
+/** Code review 4 of issue #296 (W4-R1-1-1): an id that quotes another project's records, by its list and its position from 1. */
+export const amendmentIdWithheld = (kind: "correction" | "objection", position: number): string => `${kind} ${position} (its id quotes the project's records and is in the run's records only)`;
 export const amendmentAnswerWithheld = "The developer answered it; the answer quotes the project's records and is in the run's records only.";
 export const amendmentMoreCorrections = (n: number): string => `- and ${n} more correction${n === 1 ? "" : "s"}, listed in ${pathOf({ kind: "log", subject: { work: 1 } })} of the run's records`;
 export const amendmentMoreObjections = (n: number): string => `- and ${n} more objection${n === 1 ? "" : "s"}, in ${AMENDMENT_LOG} of the run's records`;

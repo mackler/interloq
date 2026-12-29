@@ -5,7 +5,7 @@
 import { Cause, Clock, Effect, Exit, FileSystem, Layer, Option, Path, type PlatformError, Ref, Result, type Schema, Semaphore, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createHash } from "node:crypto";
-import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
+import { type Artifact, guardedRecord, implementationRootsOf, LOG_SUBJECTS, subjectDir, subjectOf, pathOf, RECORDS_DIR, recordsDirOf, reviewedFile, RUNS_DIR, type RunRoot, recordPath, type SubjectId, suffixedRoot } from "./artifacts.ts";
 import { describe, FileSystemError, GitError } from "./errors.ts";
 import { ExecOutcome, InPlaceCorrectionFile, ReportAmendmentFile, WorkReview, IssueBeforeFile, IssueFile, type LogEntry, PlanFile, type RecordedPlan, type UsageRecord } from "./schema.ts";
 import type { PhaseTestFirst } from "./stepRecord.ts";
@@ -1002,13 +1002,14 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
                 return m === null ? [] : [Number(m[1])];
               })
               .sort((a, b) => a - b);
-          const records: RecordSource[] = [];
-          /** Each artifact read on its own: an absent file skipped, one whose read failed with text null. */
-          const add = (artifact: Artifact, format: RecordSource["format"]) =>
+          /** The records listed, in order, each a path relative to the run's records directory; read at the end by one add. */
+          const entries: Readonly<{ path: string; format: RecordSource["format"] }>[] = [];
+          const listed = (artifact: Artifact, format: RecordSource["format"]) => void entries.push({ path: pathOf(artifact), format });
+          /** The names in a subdirectory of the records, in name order, none where it is absent. */
+          const namesIn = (sub: string) =>
             Effect.gen(function* () {
-              const file = at(artifact);
-              if (!(yield* Effect.orElseSucceed(exists(file), () => true))) return;
-              records.push({ path: pathOf(artifact), format, text: yield* Effect.orElseSucceed(readText(file), () => null) });
+              const full = path.join(dir, sub);
+              return (yield* exists(full)) ? [...(yield* list(full))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [];
             });
           for (const review of numbered(/^work-review-(\d+)$/u)) {
             const subject = { work: review };
@@ -1018,7 +1019,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
               return m === null ? [] : [Number(m[1])];
             });
             const diffs: readonly Artifact[] = [{ kind: "changes", phase: review }, { kind: "changesSince", phase: review }, ...batches.map((round): Artifact => ({ kind: "batchChange", phase: review, round }))];
-            for (const artifact of diffs) yield* add(artifact, "diff");
+            for (const artifact of diffs) listed(artifact, "diff");
             /** A JSON record's artifact by its name, or null; a name whose artifact's path differs from it is none. */
             const jsonArtifact = (name: string): Readonly<{ round: number; artifact: Artifact }> | null => {
               const patterns: readonly [RegExp, (m: RegExpExecArray) => Artifact][] = [
@@ -1044,13 +1045,40 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
                 return found === null ? [] : [{ name, ...found }];
               })
               .sort((a, b) => a.round - b.round || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-            for (const { artifact } of jsons) yield* add(artifact, "json");
+            for (const { artifact } of jsons) listed(artifact, "json");
           }
           for (const phase of numbered(/^execution-(\d+)$/u)) {
-            yield* add({ kind: "execution", phase }, "json");
-            yield* add({ kind: "reportAmendment", phase }, "json");
+            listed({ kind: "execution", phase }, "json");
+            listed({ kind: "reportAmendment", phase }, "json");
           }
-          yield* add({ kind: "feedback" }, "text");
+          listed({ kind: "feedback" }, "text");
+          // Code review 4 (W4-R3-9-1): the plan-phase and refinement records, every one that can hold the project's text;
+          // conversation.md, which renders them with Interloq's own lines, is not among them.
+          for (const subject of LOG_SUBJECTS) if (subject !== "amendment" && !(typeof subject === "object" && "work" in subject)) listed({ kind: "log", subject }, "json");
+          const subjectDirs: readonly string[] = [
+            ...numbered(/^planning-(\d+)$/u).map((plan) => subjectDir({ plan })),
+            ...(["questions", "questionReading", "terms", "requirements", "update"] as const).map(subjectDir),
+            ...numbered(/^verdict-(\d+)$/u).map((verdict) => subjectDir({ verdict })),
+            ...numbered(/^decision-(\d+)$/u).map((decision) => subjectDir({ decision })),
+          ];
+          for (const sub of subjectDirs) for (const name of yield* namesIn(sub)) if (name.endsWith(".json")) entries.push({ path: `${sub}/${name}`, format: "json" });
+          for (const kind of ["questions", "terms", "issueBefore", "issue"] as const) listed({ kind }, "json");
+          listed({ kind: "cited" }, "text");
+          const suites = [...new Set(numbered(/^suite-(\d+)(?:\.log|\.json|-counts\.json)$/u))];
+          for (const n of suites) listed({ kind: "suiteLog", n }, "text");
+          for (const n of suites) {
+            listed({ kind: "suiteRecord", n }, "json");
+            listed({ kind: "suiteCountsFile", n }, "json");
+          }
+          for (const name of yield* namesIn("invalid-replies")) entries.push({ path: `invalid-replies/${name}`, format: "json" });
+          listed({ kind: "decisions" }, "text");
+          const records: RecordSource[] = [];
+          // Each record read on its own: an absent file skipped, one whose read failed with text null.
+          for (const entry of entries) {
+            const file = path.join(dir, entry.path);
+            if (!(yield* Effect.orElseSucceed(exists(file), () => true))) continue;
+            records.push({ ...entry, text: yield* Effect.orElseSucceed(readText(file), () => null) });
+          }
           return records;
         }),
       readRequirementsText: () => exists(requirements).pipe(Effect.flatMap((present) => (present ? readText(requirements) : Effect.succeed(null)))),

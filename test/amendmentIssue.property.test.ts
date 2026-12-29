@@ -75,3 +75,37 @@ test("quoterOf(sources) answers every text as quotesRecords(text, sources) does"
     }),
   );
 });
+
+// Code review 4 of issue #296 (W4-R1-1-1): each id either a distinctive token or a run of a source's words.
+const sourceRun = fc.tuple(fc.array(token, { minLength: QUOTE_WORDS + 4, maxLength: 16 }), fc.nat()).map(([ws, start]) => {
+  const from = start % (ws.length - QUOTE_WORDS + 1);
+  return { source: ws.join(" "), id: ws.slice(from, from + QUOTE_WORDS + (start % 3)).join(" ") };
+});
+const idOf = fc.oneof(token.map((id) => ({ source: null as string | null, id })), sourceRun);
+const plainDraft: S.AmendmentDraft = { rule: { kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "Amended words." }, reason: "The rule let it through.", decided_behaviors: [] };
+const issueOfIds = (r: Parameters<typeof amendmentIssueOf>[0]["root"], cs: readonly { source: string | null; id: string }[], os: readonly { source: string | null; id: string }[]) => {
+  const sources = [...cs, ...os].flatMap((x) => (x.source === null ? [] : [x.source]));
+  const corrections = cs.map((c, i) => ({ id: c.id, review: 1, cycle: i, problem: "p", rationale: "r" }));
+  const standing = os.map((o) => ({ id: o.id, concern: "c", remedy: "m", plannerConcern: "pc", plannerRemedy: "pm", answer: null }));
+  return { sources, body: amendmentIssueOf({ root: r, draft: plainDraft, recurring: { corrections: corrections as [RecurringCorrection, ...RecurringCorrection[]] }, own: false, sources, agreed: false, standing }).body };
+};
+
+test("a run of another project's body holds no eight-word run of its records in any id", () => {
+  fc.assert(
+    fc.property(root, fc.array(idOf, { minLength: 1, maxLength: 60 }), fc.array(idOf, { maxLength: 30 }), (r, cs, os) => {
+      const { sources, body } = issueOfIds(r, cs, os);
+      assert.ok(!quotesRecords(body, sources), body);
+    }),
+    { numRuns: 60 },
+  );
+});
+
+test("every id that quotes nothing is shown, where every entry fits its section", () => {
+  fc.assert(
+    fc.property(root, fc.array(idOf, { minLength: 1, maxLength: 20 }), fc.array(idOf, { maxLength: 10 }), (r, cs, os) => {
+      const { body } = issueOfIds(r, cs, os);
+      for (const x of [...cs, ...os]) if (x.source === null) assert.ok(body.includes(`\`${x.id}\``), x.id);
+    }),
+    { numRuns: 60 },
+  );
+});

@@ -246,11 +246,11 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
     if (named === null || !(await underRecords(named))) return {};
     return { hookSpecificOutput: { hookEventName: pre.hook_event_name, permissionDecision: "deny", permissionDecisionReason: prompts.inPlaceRecordsDenied(store.root) } };
   };
-  /** The permission mode, hooks and permission callback of a planning call, by its capability (an exhaustive switch). */
   /** Issue #296: the directories a "readRules" call reads beside the project: the installed Interloq directory, unless it is the project. */
   const rulesRoot = plannerOptions.rulesRoot ?? null;
   const rulesDirectories: readonly string[] = rulesRoot === null || path.resolve(rulesRoot) === path.resolve(store.project) ? [] : [rulesRoot];
   const readingGuards = (directories: readonly string[]) => ({ permissionMode: "default" as const, hooks: [{ hooks: [denyAllButReading] }], permission: () => readProjectPermission, ...(directories.length === 0 ? {} : { additionalDirectories: [...directories] }) });
+  /** The permission mode, hooks and permission callback of a planning call, by its capability (an exhaustive switch). */
   const planningGuards = (capability: PlanningCapability, decider: DeciderShape): Readonly<{ permissionMode: Options["permissionMode"]; hooks: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]>; permission: (inCallback: InCallback) => CanUseTool; additionalDirectories?: string[] }> => {
     switch (capability) {
       case "readOnly":

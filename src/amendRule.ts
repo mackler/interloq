@@ -60,7 +60,10 @@ type ProjectSources = Readonly<{ texts: readonly string[]; unreadable: readonly 
  * The project's records a run of another project may not quote (requirements Q3), each read on its own: the
  * requirements, the plan's stage titles, step labels and step texts (code review 3, W3-R2-1), every text of the code
  * reviews' log, and every record of the run's code reviews and executions and reviewer-feedback.md through
- * `recordSourceTexts` (code reviews 2 and 3, W2-R2-1, W3-R3-1). An absent record contributes nothing; one whose read
+ * `recordSourceTexts` (code reviews 2 and 3, W2-R2-1, W3-R3-1), and since code review 4 (W4-R3-9-1) the other issue
+ * logs, the plan-phase and refinement subjects' records, the suite runs' logs, records and counts files,
+ * invalid-replies/ and user-decisions.md as it stands before the drafting call; conversation.md is not one, its project
+ * text being in the records it renders. An absent record contributes nothing; one whose read
  * failed is named in `unreadable`, and never takes another with it (code review 1, W1-R1-3-9).
  */
 const projectSources: Effect.Effect<ProjectSources, never, Store> = Effect.gen(function* () {
