@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
-import { planTexts, questionListTexts } from "../src/keptCorrections.ts";
+import { keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
+import { occursInTexts, planTexts, questionListTexts } from "../src/keptCorrections.ts";
 import type { SubjectId } from "../src/artifacts.ts";
 import * as S from "../src/schema.ts";
 import { Cause, Effect, Exit } from "effect";
@@ -186,10 +186,25 @@ test("(i) a re-raised issue rejected with its correction reworded and restated k
   assert.deepEqual(await keptOf(probe, "P1-R1-1"), ["make two retry attempts"]);
 });
 
+// Run #285's question list replayed: its list, its first reply (refused by the rules), then the replies given.
+const replay285 = async (later: readonly unknown[]) => {
+  const { layer, probe } = testLayer(tempRepo(), {
+    mode: "refinement",
+    steps: [{ output: { questions: questions285 } }, { output: reply1of285 }, ...later.map((output) => ({ output }))],
+    reviews: [review285 as never, { issues: [] }],
+  });
+  const exit = await Effect.runPromiseExit(Effect.gen(function* () {
+    yield* (yield* Store).init("task");
+    return yield* prepareQuestionList("task", "onRequest");
+  }).pipe(Effect.provide(layer)));
+  return { exit, probe };
+};
+
 // Issue #286 (decision Q1): the check of kept corrections has a repair turn of its own beside the shared validation's,
 // and its prompt names the closest text of the returned file for each passage not found.
-// Issue #297: run #285's own misquote ("the diff of the change …") is within its allowance and is now taken from the file
-// with no repair turn, so the replay's second reply misquotes further, beyond the allowance, to keep the repair turn.
+// Issue #297: its plan counted run #285's own misquote 6 edits from the question's text, but it is 2 edits from the
+// substring beginning inside "whole", so it is accepted (scenario (j2)), and (j) replays a farther misquote, beyond its
+// allowance, to keep the repair turn.
 test("(j) the replay of run #285: the rules' repair turn, then the kept-corrections repair naming the text with \"whole\", and no halt", async () => {
   const original = "the diff of the change (the list of every line the execution added or removed, kept in the file";
   const misquote = "the diff of a change (the list of each line the execution added or removed, kept in the file";
@@ -200,21 +215,29 @@ test("(j) the replay of run #285: the rules' repair turn, then the kept-correcti
   const exact = named.kind === "close" ? named.runs[0] : "";
   assert.match(exact, /whole diff of the change/);
   const repaired = { ...farther, correction_passages: farther.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === misquote ? exact : p)) })) };
-  const { layer, probe } = testLayer(tempRepo(), {
-    mode: "refinement",
-    steps: [{ output: { questions: questions285 } }, { output: reply1of285 }, { output: farther }, { output: repaired }],
-    reviews: [review285 as never, { issues: [] }],
-  });
-  const exit = await Effect.runPromiseExit(Effect.gen(function* () {
-    yield* (yield* Store).init("task");
-    return yield* prepareQuestionList("task", "onRequest");
-  }).pipe(Effect.provide(layer)));
+  const { exit, probe } = await replay285([farther, repaired]);
   assert.ok(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
   const expected = keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "Q-R1-3", passage: misquote }], texts);
   assert.ok(probe.planner.prompts.includes(expected), probe.planner.prompts.join("\n----\n").slice(-4000));
   assert.ok(expected.includes("the whole diff of the change"));
   assert.match(fs.readFileSync(path.join(probe.dir, "questions.json"), "utf8"), /whole diff of the change \(the list of every line/);
   assert.equal(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length, 2);
+});
+
+test("(j2) run #285's own reply: its misquote, 2 characters from the question's text, is taken from the file with no repair turn", async () => {
+  const original = "the diff of the change (the list of every line the execution added or removed, kept in the file";
+  const kept = original.slice(2);
+  const texts = questionListTexts(reply2of285.questions as unknown as readonly S.QuestionEntry[]);
+  const exactRepair = { ...reply2of285, correction_passages: reply2of285.correction_passages.map((e) => ({ id: e.id, passages: e.passages.map((p) => (p === original ? kept : p)) })) };
+  const { exit, probe } = await replay285([reply2of285, exactRepair]);
+  const repair = keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "Q-R1-3", passage: original }], texts);
+  assert.ok(!probe.planner.prompts.includes(repair));
+  assert.ok(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
+  assert.equal(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length, 1);
+  const passages = (await keptOf(probe, "Q-R1-3", "questions")) ?? [];
+  assert.ok(passages.includes(kept) && !passages.includes(original), JSON.stringify(passages));
+  assert.ok(occursInTexts(kept, texts));
+  assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(passageReplacedNote({ id: "Q-R1-3", named: original, kept, edits: 2 })));
 });
 
 const missingDisposition = (p: S.Plan) => answer([], [], p);
