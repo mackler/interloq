@@ -73,3 +73,11 @@ test("a 401 is refused, a 503 unreachable with its status, a 429 a rate limit, a
   assert.equal((await of(429))._tag, "TrackerRateLimited");
   for (const error of errors) assert.ok(!JSON.stringify(error).includes(SECRET) && !String(error).includes(SECRET));
 });
+
+test("find stops at the first page holding the key: a 503 on a later page is never requested", async () => {
+  const next = `${ISSUES}?page=2`;
+  const stub = makeStub((request): Answer => (request.url.searchParams.get("page") === "2" ? new Response("unavailable", { status: 503 }) : json([ghIssue(9, issue.body)], 200, { link: `<${next}>; rel="next"` })));
+  const found = await run(stub, (i) => i.find(key));
+  assert.ok(Result.isSuccess(found) && Option.isSome(found.success) && found.success.value.number === 9);
+  assert.equal(stub.sent().length, 1);
+});

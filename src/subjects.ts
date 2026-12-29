@@ -621,7 +621,7 @@ export const firstPlanValidation =
  * whole draft, which is saved as amendment/draft.json; a disagreement is put to the developer beside the run.
  * `sources`, the project's records a run of another project may not quote (requirements Q3), null in Interloq's own.
  */
-export function amendmentSubject(phase: number, own: boolean, sources: readonly string[] | null): Subject<S.AmendmentResponse, S.AmendmentApplied> {
+export function amendmentSubject(phase: number, own: boolean, sources: readonly string[] | null, interloqRoot: string): Subject<S.AmendmentResponse, S.AmendmentApplied> {
   const id: SubjectId = "amendment";
   const validation = amendmentValidation<S.AmendmentResponse>(own ? null : sources);
   const saveDraft = (output: { readonly draft: S.AmendmentDraft }) => Effect.flatMap(Store, (store) => store.saveAmendmentDraft(output.draft));
@@ -631,7 +631,7 @@ export function amendmentSubject(phase: number, own: boolean, sources: readonly 
     phase,
     heading: subjectHeading(id),
     fileLabel: "draft.json",
-    reviewPrompt: (root, round, thread) => prompts.amendmentReviewPrompt(root, round, thread, own),
+    reviewPrompt: (root, round, thread) => prompts.amendmentReviewPrompt(root, round, thread, own, interloqRoot),
     respond: {
       byPath: null,
       prompt: (root, round) => prompts.amendmentRespondPrompt(root, round, own),

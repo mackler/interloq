@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, IDENTITIES_CHARACTER_LIMIT, type RecurringCorrections, type StandingObjection } from "../src/amendment.ts";
 import { RECORDS_DIR, runRootOf } from "../src/artifacts.ts";
-import { amendmentAnswerWithheld, amendmentPositionWithheld } from "../src/prompts.ts";
+import { AMENDMENT_HEADINGS, amendmentAnswerWithheld, amendmentPositionWithheld } from "../src/prompts.ts";
 import type * as S from "../src/schema.ts";
 
 // Issue #296: the issue's text, its records directory, its rule and its marker from one RunRoot.
@@ -42,11 +42,44 @@ test("in another project, an objection or an answer copying the records is withh
   assert.ok(issue.body.includes(amendmentAnswerWithheld));
 });
 
+// The corrections' section: from its first identity line through the omission line, separators included.
+const correctionsSection = (body: string): string => {
+  const lines = body.split("\n");
+  const start = lines.indexOf(AMENDMENT_HEADINGS.corrections) + 2;
+  const end = lines.indexOf("", start);
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+};
+
 test("5,000 corrections with long ids are listed within the identities' limit, the rest named by one line", () => {
   const many: RecurringCorrections = { corrections: Array.from({ length: 5000 }, (_, i) => ({ id: `${i}-${"x".repeat(1000)}`, review: 2, cycle: i, problem: "p", rationale: "r" })) as unknown as RecurringCorrections["corrections"] };
   const issue = amendmentIssueOf({ ...base, recurring: many, own: false });
   assert.ok(issue.body.length <= 65_536);
   assert.match(issue.body, /more correction/);
-  const identities = issue.body.split("\n").filter((l) => l.startsWith("- `") && l.includes("code review"));
-  assert.ok(identities.join("\n").length <= IDENTITIES_CHARACTER_LIMIT);
+  const section = correctionsSection(issue.body);
+  assert.match(section, /more correction/);
+  assert.ok(section.length <= IDENTITIES_CHARACTER_LIMIT, String(section.length));
+});
+
+test("5,000 short corrections and their omission line stay within the identities' limit", () => {
+  const many = { corrections: Array.from({ length: 5000 }, () => ({ id: "W1-R1-1", review: 1, cycle: 1, problem: "p", rationale: "r" })) } as unknown as RecurringCorrections;
+  const section = correctionsSection(amendmentIssueOf({ ...base, recurring: many, own: false }).body);
+  assert.match(section, /more correction/);
+  assert.ok(section.length <= IDENTITIES_CHARACTER_LIMIT, String(section.length));
+});
+
+test("a field over its limit is cut to its limit exactly", () => {
+  const longId = "i".repeat(201);
+  const one = { corrections: [{ id: longId, review: 1, cycle: 1, problem: "p", rationale: "r" }] } as RecurringCorrections;
+  const ownBody = amendmentIssueOf({ ...base, recurring: one }).body;
+  const cutId = `${"i".repeat(199)}…`;
+  assert.ok(ownBody.includes(`\`${cutId}\``), "the identity line and the quoted line cut the id at 200");
+  assert.ok(!ownBody.includes("i".repeat(200)));
+  const over = (c: string) => c.repeat(2001);
+  const o: StandingObjection = { id: longId, concern: over("a"), remedy: over("b"), plannerConcern: over("c"), plannerRemedy: over("d"), answer: over("e") };
+  const body = amendmentIssueOf({ ...base, agreed: false, standing: [o] }).body;
+  assert.ok(body.includes(`\`${cutId}\``));
+  for (const c of ["a", "b", "c", "d", "e"]) {
+    assert.ok(body.includes(`${c.repeat(1999)}…`), c);
+    assert.ok(!body.includes(c.repeat(2000)), c);
+  }
 });

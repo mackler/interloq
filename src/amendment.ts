@@ -82,7 +82,7 @@ const draftFields = (draft: S.AmendmentDraft): readonly (readonly [Extract<RuleD
 /** The problems of a draft; `sources` the project's records where the run is in a project other than Interloq. */
 export const draftProblems = (draft: S.AmendmentDraft, sources: readonly string[] | null): readonly RuleDraftProblem[] => {
   const fields = draftFields(draft);
-  const unknown: readonly RuleDraftProblem[] = draft.rule.kind === "existing" && draft.rule.name.trim() !== "" && !RULE_NAMES.has(draft.rule.name.trim()) ? [{ kind: "unknownRule", name: draft.rule.name }] : [];
+  const unknown: readonly RuleDraftProblem[] = draft.rule.kind === "existing" && draft.rule.name.trim() !== "" && !RULE_NAMES.has(draft.rule.name) ? [{ kind: "unknownRule", name: draft.rule.name }] : [];
   const blank: readonly RuleDraftProblem[] = [...new Set(fields.filter(([, text]) => text.trim() === "").map(([field]) => field))].map((field) => ({ kind: "blank", field }));
   const length = renderedDraft(draft).length;
   const tooLong: readonly RuleDraftProblem[] = length > DRAFT_CHARACTER_LIMIT ? [{ kind: "tooLong", length }] : [];
@@ -124,12 +124,22 @@ export type AmendmentIssueInput = Readonly<{
   standing: readonly StandingObjection[];
 }>;
 
-const cut = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit)}…` : text);
+const cut = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 const sumLines = (lines: readonly string[]): number => lines.reduce((n, l) => n + l.length + 1, 0);
 /** The longest prefix of lines whose total fits the budget. */
 const prefixWithin = (lines: readonly string[], budget: number): number => {
   const fit = lines.reduce<Readonly<{ n: number; used: number; done: boolean }>>((acc, line) => (acc.done || acc.used + line.length + 1 > budget ? { ...acc, done: true } : { n: acc.n + 1, used: acc.used + line.length + 1, done: false }), { n: 0, used: 0, done: false });
   return fit.n;
+};
+
+/**
+ * The lines whole where they fit the budget; otherwise the longest prefix that fits beside the line naming the rest,
+ * the reserve the omission line's longest form, for all of them.
+ */
+const withinOrOmitted = (lines: readonly string[], budget: number, omitted: (n: number) => string): readonly string[] => {
+  if (sumLines(lines) <= budget) return lines;
+  const shown = prefixWithin(lines, budget - (omitted(lines.length).length + 1));
+  return [...lines.slice(0, shown), omitted(lines.length - shown)];
 };
 
 const objectionLine = (o: StandingObjection, own: boolean, sources: readonly string[]): string => {
@@ -148,17 +158,14 @@ export const amendmentIssueOf = (input: AmendmentIssueInput): AmendmentIssue => 
   const ruleName = input.draft.rule.kind === "existing" ? input.draft.rule.name : AMENDMENT_NO_RULE;
   const head = [amendmentRecordsLine(`${RECORDS_DIR}/${input.root}`), "", renderedDraft(input.draft), "", AMENDMENT_HEADINGS.corrections, ""];
   const identities = input.recurring.corrections.map((c) => correctionIdentityLine({ ...c, id: cut(c.id, ID_CHARACTER_LIMIT) }).replace(/\r?\n/gu, " "));
-  const shownIds = prefixWithin(identities, IDENTITIES_CHARACTER_LIMIT);
-  const idLines = shownIds === identities.length ? identities : [...identities.slice(0, shownIds), amendmentMoreCorrections(identities.length - shownIds)];
+  const idLines = withinOrOmitted(identities, IDENTITIES_CHARACTER_LIMIT, amendmentMoreCorrections);
   const marker = ["", amendmentMarkerLine(key)];
   const objections = input.agreed ? [] : input.standing.map((o) => objectionLine(o, input.own, input.sources));
   const unagreedHead = input.agreed ? [] : ["", AMENDMENT_HEADINGS.unagreed, "", AMENDMENT_UNAGREED];
   const quoted = input.own ? input.recurring.corrections.map((c) => `- \`${cut(c.id, ID_CHARACTER_LIMIT)}\`: ${c.problem}\n  Accepted: ${c.rationale}`) : [];
   const quotedHead = quoted.length === 0 ? [] : ["", AMENDMENT_HEADINGS.quoted, ""];
   const fixed = sumLines([...head, ...idLines, ...unagreedHead, ...marker]);
-  const moreReserve = amendmentMoreObjections(input.standing.length).length + 1;
-  const shownObjections = prefixWithin(objections, BODY_CHARACTER_LIMIT - fixed - moreReserve);
-  const objectionLines = shownObjections === objections.length ? objections : [...objections.slice(0, shownObjections), amendmentMoreObjections(objections.length - shownObjections)];
+  const objectionLines = withinOrOmitted(objections, BODY_CHARACTER_LIMIT - fixed, amendmentMoreObjections);
   const afterObjections = fixed + sumLines(objectionLines) + sumLines(quotedHead);
   const shownQuoted = prefixWithin(quoted, BODY_CHARACTER_LIMIT - afterObjections);
   const quotedLines = shownQuoted === 0 ? [] : [...quotedHead, ...quoted.slice(0, shownQuoted)];

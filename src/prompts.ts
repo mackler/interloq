@@ -6178,16 +6178,24 @@ const AMENDMENT_REPLY_RULE = (limit: number): string => `Return in 'draft':
 - 'decided_behaviors': each decided behavior of Interloq the amendment touches, as CLAUDE.md numbers them (such as "behavior 7"), or an empty list.
 None of these is blank, and the whole draft stays under ${limit} characters.`;
 
+/** Where Interloq's rules and decided behaviors are installed, which the draft and every review of it read. */
+const installedRulesSentence = (interloqRoot: string): string =>
+  `Interloq's rules are in ${interloqRoot}/src/prompts.ts, and its decided behaviors are the section "Behaviour that is decided and must not change without the developer's instruction" of ${interloqRoot}/CLAUDE.md. Read the parts of these files you need; do not modify any file.`;
+
 export function amendmentDraftPrompt(root: RunRoot, recurring: RecurringCorrections, interloqRoot: string, own: boolean): string {
   return `An implementation run of this project was sent back to refinement because its code reviews kept returning to planning for the previous revision's own work. Interloq's rules for refinement and planning, the prompt texts that its agents are given, should have prevented that. Draft an amendment of the rule that failed, which Interloq files as an issue for its developer; it changes nothing in effect.
 The run's records are in ${runDir(root)}/: its requirements.md, its plan.json, its work-review-<k>/ directories and its ${pathOf({ kind: "log", subject: { work: 1 } })}.
-Interloq's rules are in ${interloqRoot}/src/prompts.ts, and its decided behaviors are the section "Behaviour that is decided and must not change without the developer's instruction" of ${interloqRoot}/CLAUDE.md. Read the parts of these files you need; do not modify any file.
+${installedRulesSentence(interloqRoot)}
 The corrections that recurred, each with the code review and the cycle that accepted it:
 ${recurring.corrections.map((c) => `${correctionIdentityLine(c)}: ${c.problem}\n  Accepted: ${c.rationale}`).join("\n")}
 ${AMENDMENT_REPLY_RULE(AMENDMENT_DRAFT_CHARACTER_LIMIT)}${own ? "" : `\n${NO_PROJECT_QUOTES}`}`;
 }
 
-export function amendmentReviewPrompt(root: RunRoot, round: number, thread: ReviewThread, own: boolean): string {
+export function amendmentReviewPrompt(root: RunRoot, round: number, thread: ReviewThread, own: boolean, interloqRoot: string): string {
+  return `${amendmentReviewBody(root, round, thread, own)}\n${installedRulesSentence(interloqRoot)}`;
+}
+
+function amendmentReviewBody(root: RunRoot, round: number, thread: ReviewThread, own: boolean): string {
   return byThread(round, thread, AMENDMENT_LOG, root, () => laterRound(root, AMENDMENT_DRAFT, AMENDMENT_LOG, AMENDMENT_ID_PREFIX, round), () => `Claude Code, the planner, drafted an amendment of one of Interloq's rules, the prompt texts its agents are given, after an implementation run of this project was sent back because its code reviews kept returning to planning for the previous revision's own work. The draft is the field 'draft' of ${runDir(root)}/${AMENDMENT_DRAFT}; the run's records, its requirements.md, plan.json, work-review-<k>/ directories and code reviews' log, are in ${runDir(root)}/ and are the evidence. Do not modify any file.
 Raise an issue where the amended rule would not have prevented this case, as the records show it, and where it contradicts a decided behavior of Interloq or another of its rules. Put the rule or the part of the draft in the location field.${own ? "" : `\n${NO_PROJECT_QUOTES} Each issue's problem, ${CONCERN_FIELD} and ${REMEDY_FIELD} likewise.`}
 ${logRules(root, AMENDMENT_LOG, AMENDMENT_ID_PREFIX, round)}`);
@@ -6269,5 +6277,5 @@ export const amendmentStoppedLine = "The amendment of the rule was stopped and n
 export const amendmentHaltedLine = (path: string, text: string): string => `The amendment of the rule was not completed (${text}). The draft so far is in ${path}; nothing was filed, and the run still ends sent back.`;
 export const amendmentRecordFailedNote = "Interloq could not write its record of the filing, amendment/issue.json.";
 /** The note on a developer's answer to an amendment's dispute taken after its review ended: recorded, not applied. */
-export const AMENDMENT_ANSWER_NOT_APPLIED = "(Recorded after the review of the amendment ended; not applied to the draft, which was filed with this objection standing.)";
+export const AMENDMENT_ANSWER_NOT_APPLIED = "(Recorded after the review of the amendment ended; not applied to the draft.)";
 export const amendmentUnfiledFailedNote = (draftPath: string): string => `The issue's text could not be saved; the draft stands in ${draftPath}.`;

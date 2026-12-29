@@ -228,6 +228,17 @@ test("a lost comment response whose first listing fails and second succeeds: one
   assert.equal((await c.stored()).length, 1);
 });
 
+test("a lost comment response whose first listing fails and second finds the key says and records the landed line", async () => {
+  const t = await setup();
+  const write = commentWrite("r/verdict-1");
+  await Effect.runPromise(t.fake.failAfterNext("comment", unreached()));
+  await Effect.runPromise(t.fake.failNext("comments", unreached()));
+  await Effect.runPromise(writeWithRetry(t.fake.tracker, write, t.env));
+  const line = prompts.trackerWriteLandedLine("GitHub", prompts.trackerOperationText(write));
+  assert.ok(t.ui.said.includes(line));
+  assert.ok(t.held().some((r) => r.includes(line)));
+});
+
 test("a comment not applied is POSTed again only after a listing without its key", async () => {
   const t = await setup();
   const c = counting(t);

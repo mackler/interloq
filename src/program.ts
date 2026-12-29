@@ -683,7 +683,7 @@ const programWith = (
         const recurrence = wiring.sendBackRecurrence ?? end.recurrence;
         if (recurrence === null) return;
         const input = { recurrence, root: records.root, interloqRoot: wiring.interloqRoot ?? INSTALLED_ROOT, own: isOwnRepository(config.tracker) };
-        const amend = (issues: Option.Option<RuleIssuesShape>) => amendFailedRule({ recurring: input.recurrence, root: input.root, interloqRoot: input.interloqRoot, own: input.own }, issues).pipe(Effect.provide(context));
+        const amend = (issues: Option.Option<RuleIssuesShape>) => amendFailedRule({ recurring: input.recurrence, root: input.root, interloqRoot: input.interloqRoot, own: input.own, phase: end.phase }, issues).pipe(Effect.provide(context));
         const amendment = wiring.ruleIssues === undefined ? amend(Option.none()) : Effect.flatMap(RuleIssues, (shape) => amend(Option.some(shape))).pipe(Effect.provide(wiring.ruleIssues));
         const quittedBeside = Context.get(context, OpenQuestions).quitted;
         const done = yield* Effect.exit(restore(Effect.raceFirst(amendment, quittedBeside)));

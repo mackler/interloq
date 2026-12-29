@@ -14,6 +14,7 @@ import type { Platform } from "./platform.ts";
 import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, AmendmentDraftFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
 import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
+import type { DecisionEvent } from "./reviewState.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
 import { type CommitCheck, commitCheckOf, uncommittedPaths } from "./commitCheck.ts";
 import { decodeStatusV2, excluded, type StatusRecord, ancestorsOf, excludedIndexPaths, exclusionPaths, gitlinksOf, ignoredFrom, ignoreQueryOf, reachableExclusions, stagingPathspecs, temporaryNameOf, compareJournaled, type OwnWrite, type RecordsSnapshot, type Snapshot, type WorkingTreeEntry } from "./snapshot.ts";
@@ -241,6 +242,8 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
      */
     const conversationLock = yield* Semaphore.make(1);
     const converse = (markdown: string) => conversationLock.withPermits(1)(append(conversationFile, markdown));
+    /** The record half of a decision, user-decisions.md's entry (code review 1 of issue #296, W1-R1-1). */
+    const appendDecisionRecord = (event: DecisionEvent) => append(decisionsFile, renderDecision(event).record);
     /**
      * Issue #264 (W4-R2-1): each entry of conversation.md handed out, by its key: where it starts and its text there. Only
      * this store writes the run's conversation.md (the records guard); `converse` appends after every entry and moves
@@ -737,10 +740,9 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
       },
       saveLog,
       /** One decision event gives both the record line and the transcript line (finding 15). */
-      appendDecision: (event) => {
-        const lines = renderDecision(event);
-        return append(decisionsFile, lines.record).pipe(Effect.andThen(converse(lines.conversation)));
-      },
+      appendDecision: (event) => Effect.andThen(appendDecisionRecord(event), converse(renderDecision(event).conversation)),
+      appendDecisionRecord,
+      readConversation: () => exists(conversationFile).pipe(Effect.flatMap((present) => (present ? readText(conversationFile) : Effect.succeed("")))),
       recordFeedback: (subject, round, text) => append(feedbackFile, renderFeedback(subjectHeading(subject), round, text)),
       converse,
       converseEntry,
@@ -990,6 +992,7 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
           const read = (file: string) => exists(file).pipe(Effect.flatMap((present) => (present ? readText(file) : Effect.succeed(null))));
           return { requirements: yield* read(requirements), plan: yield* read(plan) };
         }),
+      readRequirementsText: () => exists(requirements).pipe(Effect.flatMap((present) => (present ? readText(requirements) : Effect.succeed(null)))),
       projectSnapshot: (): Effect.Effect<Snapshot, StoreError> =>
         Effect.gen(function* () {
           const records = (yield* statusRecords()).filter((r) => !excluded(r.path, ignorePaths));

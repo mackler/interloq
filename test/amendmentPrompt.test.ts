@@ -59,9 +59,30 @@ test("an accepted response keeps its dispositions and questions, composed with t
 test("the review and response prompts of another project forbid quoting its records, and Interloq's own do not", () => {
   const thread = "continued" as const;
   const quotes = /quot/;
-  assert.match(amendmentReviewPrompt(TEST_ROOT, 1, thread, false), quotes);
+  assert.match(amendmentReviewPrompt(TEST_ROOT, 1, thread, false, "/opt/interloq"), quotes);
   assert.match(amendmentRespondPrompt(TEST_ROOT, 1, false), quotes);
-  assert.doesNotMatch(amendmentReviewPrompt(TEST_ROOT, 1, thread, true), /nothing of the project's/);
+  assert.doesNotMatch(amendmentReviewPrompt(TEST_ROOT, 1, thread, true, "/opt/interloq"), /nothing of the project's/);
   assert.doesNotMatch(amendmentRespondPrompt(TEST_ROOT, 1, true), /nothing of the project's/);
-  assert.match(amendmentReviewPrompt(TEST_ROOT, 1, thread, true), /A-R1-/);
+  assert.match(amendmentReviewPrompt(TEST_ROOT, 1, thread, true, "/opt/interloq"), /A-R1-/);
+});
+
+test("a rule name padded with whitespace is refused as given, for the drafting reply, a response and an applied decision", () => {
+  for (const name of ["\nTEST_FIRST_RULE\n", " TEST_FIRST_RULE"]) {
+    const d = draftOf({ kind: "existing", name, amended_wording: "w" }).draft;
+    const response: S.AmendmentResponse = { dispositions: [], self_corrections: [], reviewer_feedback: "", questions_for_user: [], draft: d };
+    const results = [amendmentValidation<S.AmendmentReply>(null)({ draft: d }), amendmentValidation<S.AmendmentResponse>(null)(response), amendmentValidation<S.AmendmentApplied>(null)({ draft: d })];
+    for (const r of results) {
+      assert.deepEqual(kinds(r), ["unknownRule"], JSON.stringify(name));
+      assert.ok(Result.isFailure(r) && r.failure.repair.includes(name), JSON.stringify(name));
+    }
+  }
+});
+
+test("every review prompt of the amendment names Interloq's installed rules and decided behaviors", () => {
+  for (const own of [true, false])
+    for (const [round, thread] of [[1, "continued"], [2, "continued"], [3, "new"]] as const) {
+      const prompt = amendmentReviewPrompt(TEST_ROOT, round, thread, own, "/opt/interloq");
+      assert.ok(prompt.includes("/opt/interloq/src/prompts.ts"), `${round} ${thread} ${own}`);
+      assert.ok(prompt.includes("/opt/interloq/CLAUDE.md"), `${round} ${thread} ${own}`);
+    }
 });

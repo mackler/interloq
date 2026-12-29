@@ -2,25 +2,29 @@
 // session of its own, reviewed by Codex in rounds, and filed as an issue of Interloq's own repository, reconciled by its
 // marker; an Effect module over the run's services and the filing port. Nothing in the run changes: every failure but
 // the developer's stop is an outcome, said and written, and the run's ending is the caller's, unchanged.
-import { Effect, Option } from "effect";
+import { Effect, Option, Ref, Result } from "effect";
 import { amendmentIssueOf, type AmendmentIssue, amendmentValidation, type RecurringCorrections, type StandingObjection } from "./amendment.ts";
 import { recordPath, type RunRoot } from "./artifacts.ts";
 import { describe, type RunError, trackerFailureText, type UserStopped } from "./errors.ts";
 import * as prompts from "./prompts.ts";
 import { planningCall, reviewLoop, type LoopEnd } from "./review.ts";
-import { recordTaken } from "./run.ts";
 import { ASK } from "./retry.ts";
 import * as S from "./schema.ts";
-import { OpenQuestions, Planner, type RuleIssuesShape, type Services, Store, Ui } from "./services.ts";
+import { OpenQuestions, Planner, type RuleIssuesShape, type Services, Store, type StoreError, Ui } from "./services.ts";
 import { UNCHANGED } from "./sessionReplay.ts";
 import { amendmentSubject } from "./subjects.ts";
+import { appendUserDecision } from "./issueLog.ts";
+import type { Answered, Withdrawn } from "./openDisputes.ts";
+import { renderDecision } from "./render.ts";
+import type { DecisionEvent } from "./reviewState.ts";
 import { ISSUES_TOKEN_VARIABLE } from "./trackerConfig.ts";
 import { fileIssueWithRetry, type FilingOutcome, runTrackerEnv, unattendedTrackerEnv } from "./trackerRetry.ts";
 
 /** What became of the amendment: a filing's outcome, no token to file with, or a drafting or a filing that failed. */
 export type AmendmentOutcome = FilingOutcome | Readonly<{ _tag: "NoToken" }> | Readonly<{ _tag: "DraftFailed"; text: string }> | Readonly<{ _tag: "FilingFailed"; text: string }>;
 
-export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: RunRoot; interloqRoot: string; own: boolean }>;
+/** `phase`: the run's last phase, in which the verdict stood (code review 1, W1-R1-3-8). */
+export type AmendmentInput = Readonly<{ recurring: RecurringCorrections; root: RunRoot; interloqRoot: string; own: boolean; phase: number }>;
 
 /** A filing's failure other than the developer's stop, as the outcome FilingFailed; the stop is none, so the caller fails with it. */
 export const filingFailureOutcome = (error: RunError): Option.Option<AmendmentOutcome> => (error._tag === "UserStopped" ? Option.none() : Option.some({ _tag: "FilingFailed", text: describe(error) }));
@@ -29,10 +33,13 @@ export const filingFailureOutcome = (error: RunError): Option.Option<AmendmentOu
 type DraftFailed = Readonly<{ _tag: "AmendmentDraftFailed"; text: string }>;
 const draftFailed = (text: string): DraftFailed => ({ _tag: "AmendmentDraftFailed", text });
 
-/** The project's records a run of another project may not quote (requirements Q3); a record that cannot be read contributes nothing. */
+/**
+ * The project's records a run of another project may not quote (requirements Q3), each read on its own: a record that
+ * cannot be read contributes nothing, and never takes another with it (code review 1, W1-R1-3-9).
+ */
 const projectSources = Effect.gen(function* () {
   const store = yield* Store;
-  const requirements = (yield* Effect.orElseSucceed(store.readContext(), () => ({ requirements: null, plan: null }))).requirements;
+  const requirements = yield* Effect.orElseSucceed(store.readRequirementsText(), () => null);
   const plan = yield* Effect.orElseSucceed(store.loadPlan(), () => Option.none());
   const steps = Option.match(plan, { onNone: () => [], onSome: (p) => p.stages.flatMap((stage) => stage.steps.map((step) => step.text)) });
   const log = yield* Effect.orElseSucceed(store.loadLog({ work: 1 }), () => []);
@@ -57,6 +64,66 @@ const standingOf = (log: readonly S.LogEntry[], disputes: readonly Readonly<{ id
   return [...fromDisputes, ...afterProceed];
 };
 
+/** Where an answer taken after the review is written: user-decisions.md, conversation.md and the amendment's log. */
+type Destination = "record" | "transcript" | "log";
+type Collected = Readonly<{ batch: Withdrawn; written: readonly Readonly<{ index: number; destination: Destination }>[] }>;
+
+/**
+ * Code review 1 of issue #296 (W1-R1-1, W1-R1-3-4, W1-R1-3-5): the amendment's disputes withdrawn once and each answer
+ * the page accepted recorded, as not applied, on every exit of the phase. `collect` withdraws the disputes and keeps the
+ * batch in one uninterruptible step, and returns the kept batch afterwards, so it never withdraws twice; `record`
+ * attempts each write not yet made, each with its progress in one uninterruptible region, and reconciles a write that
+ * failed by reading what it writes, so a write that landed is never made again. It returns the first failure, if any.
+ */
+const answersRecorder = Effect.gen(function* () {
+  const store = yield* Store;
+  const openQuestions = yield* OpenQuestions;
+  const collected = yield* Ref.make<Collected | null>(null);
+  const collect: Effect.Effect<Withdrawn> = Effect.flatMap(Ref.get(collected), (c) =>
+    c !== null ? Effect.succeed(c.batch) : Effect.uninterruptible(Effect.tap(openQuestions.withdrawWhere("amendment"), (batch) => Ref.set(collected, { batch, written: [] }))),
+  );
+  const isWritten = (index: number, destination: Destination) => Effect.map(Ref.get(collected), (c) => c !== null && c.written.some((w) => w.index === index && w.destination === destination));
+  const mark = (index: number, destination: Destination) => Ref.update(collected, (c) => (c === null ? c : { ...c, written: [...c.written, { index, destination }] }));
+  /** One write and its progress, uninterruptibly; a failed write counts as made where `landed` finds it. */
+  const attempt = (index: number, destination: Destination, write: Effect.Effect<void, StoreError>, landed: Effect.Effect<boolean>): Effect.Effect<StoreError | null> =>
+    Effect.uninterruptible(
+      Effect.flatMap(Effect.result(write), (r): Effect.Effect<StoreError | null> =>
+        Result.isSuccess(r) ? Effect.as(mark(index, destination), null) : Effect.flatMap(landed, (yes) => (yes ? Effect.as(mark(index, destination), null) : Effect.succeed(r.failure))),
+      ),
+    );
+  const count = (line: string) => Effect.match(store.readConversation(), { onFailure: () => null, onSuccess: (text) => text.split(line).length - 1 });
+  const one = (a: Answered, index: number): Effect.Effect<readonly StoreError[]> =>
+    Effect.gen(function* () {
+      const decision = `${a.text} ${prompts.AMENDMENT_ANSWER_NOT_APPLIED}`;
+      const event: DecisionEvent = { subject: a.dispute.recordSubject, id: a.dispute.id, decision, phase: a.dispute.phase, round: a.dispute.round };
+      const lines = renderDecision(event);
+      const record = (yield* isWritten(index, "record"))
+        ? null
+        : yield* attempt(index, "record", store.appendDecisionRecord(event), Effect.map(Effect.orElseSucceed(store.readUserDecisions(), () => ""), (text) => text.includes(lines.record)));
+      const transcript =
+        !(yield* isWritten(index, "record")) || (yield* isWritten(index, "transcript"))
+          ? null
+          : yield* Effect.uninterruptible(
+              Effect.flatMap(count(lines.conversation), (before) => attempt(index, "transcript", store.converse(lines.conversation), Effect.map(count(lines.conversation), (after) => before !== null && after !== null && after > before))),
+            );
+      const id = a.dispute.id;
+      const log =
+        id === null || (yield* isWritten(index, "log"))
+          ? null
+          : yield* attempt(
+              index,
+              "log",
+              Effect.flatMap(store.loadLog(a.dispute.subject), (entries) =>
+                entries.some((e) => e.source === "user" && e.id === id && e.rationale === decision) ? Effect.void : store.saveLog(a.dispute.subject, appendUserDecision(entries, id, decision, a.dispute.phase, a.dispute.round)),
+              ),
+              Effect.succeed(false),
+            );
+      return [record, transcript, log].filter((e): e is StoreError => e !== null);
+    });
+  const record: Effect.Effect<StoreError | null> = Effect.flatMap(collect, (batch) => Effect.map(Effect.forEach(batch.answered, one), (failures) => failures.flat()[0] ?? null));
+  return { collect, record };
+});
+
 /** The issue's title and body as amendment/unfiled.md holds them. */
 const unfiledText = (issue: AmendmentIssue): string => `# ${issue.title}\n\n${issue.body}\n`;
 
@@ -68,9 +135,10 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
     const line = (text: string) => Effect.andThen(ui.say(text), Effect.ignore(store.converse(`${text}\n\n`)));
     const draftPath = recordPath(input.root, { kind: "amendmentDraft" });
     const unfiledPath = recordPath(input.root, { kind: "amendmentUnfiled" });
-    const phase = Math.max(...input.recurring.corrections.map((c) => c.review));
+    const phase = input.phase;
     const failed = (e: RunError | DraftFailed): Effect.Effect<never, UserStopped | DraftFailed> => (e._tag === "UserStopped" ? Effect.fail(e) : Effect.fail(e._tag === "AmendmentDraftFailed" ? e : draftFailed(describe(e))));
 
+    const answers = yield* answersRecorder;
     const drafted = yield* Effect.result(
       Effect.gen(function* () {
         const sources = input.own ? null : yield* projectSources;
@@ -79,17 +147,19 @@ export const amendFailedRule = (input: AmendmentInput, issues: Option.Option<Rul
         return yield* Effect.gen(function* () {
           const call = yield* planningCall(prompts.amendmentDraftPrompt(input.root, input.recurring, input.interloqRoot, input.own), S.AmendmentReply, "planning", "readRules", amendmentValidation<S.AmendmentReply>(sources), null, ASK, UNCHANGED);
           yield* store.saveAmendmentDraft(call.output.draft);
-          const end = yield* reviewLoop(amendmentSubject(phase, input.own, sources));
-          const withdrawn = yield* (yield* OpenQuestions).withdrawWhere("amendment");
+          const end = yield* reviewLoop(amendmentSubject(phase, input.own, sources, input.interloqRoot));
+          const withdrawn = yield* answers.collect;
           // Each answer taken is recorded before its entry is turned into an objection, marked as not applied to the draft.
-          yield* recordTaken(withdrawn.answered, prompts.AMENDMENT_ANSWER_NOT_APPLIED);
+          const unrecorded = yield* answers.record;
+          if (unrecorded !== null) return yield* Effect.fail(unrecorded);
           const log = yield* store.loadLog("amendment");
           const disputes = [...withdrawn.withdrawn.map((d) => ({ id: d.id, reviewer: d.reviewer, planner: d.planner, answer: null })), ...withdrawn.answered.map((a) => ({ id: a.dispute.id, reviewer: a.dispute.reviewer, planner: a.dispute.planner, answer: a.text }))];
           const standing = standingOf(log, disputes, end);
           const draft = yield* store.loadAmendmentDraft();
           return amendmentIssueOf({ root: input.root, draft, recurring: input.recurring, own: input.own, sources: sources ?? [], agreed: end.result === "converged" && disputes.length === 0, standing });
         }).pipe(Effect.provideService(Planner, planner));
-      }).pipe(Effect.catch(failed)),
+        // On every exit, a failure, a defect, Stop task and a q answer included: the disputes closed, the answers recorded.
+      }).pipe(Effect.onExit(() => Effect.asVoid(answers.record)), Effect.catch(failed)),
     );
     if (drafted._tag === "Failure") {
       if (drafted.failure._tag === "UserStopped") return yield* Effect.fail(drafted.failure);

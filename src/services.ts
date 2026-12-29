@@ -449,6 +449,10 @@ export interface StoreShape {
   saveLog(subject: SubjectId, log: readonly LogEntry[]): Effect.Effect<void, StoreError>;
   /** One decision of the user: the line in user-decisions.md and the transcript line derive from the one event. */
   appendDecision(event: DecisionEvent): Effect.Effect<void, StoreError>;
+  /** Code review 1 of issue #296 (W1-R1-1): the record half of appendDecision alone, user-decisions.md's entry. */
+  appendDecisionRecord(event: DecisionEvent): Effect.Effect<void, StoreError>;
+  /** Code review 1 of issue #296 (W1-R1-1): the text of the run's conversation.md, "" where it is absent. */
+  readConversation(): Effect.Effect<string, StoreError>;
   recordFeedback(subject: SubjectId, round: number, text: string): Effect.Effect<void, StoreError>;
   converse(markdown: string): Effect.Effect<void, StoreError>;
   /**
@@ -562,6 +566,8 @@ export interface StoreShape {
   saveChoice(decision: number, choice: Choice): Effect.Effect<void, StoreError>;
   /** The texts of requirements.md and plan.md, null where one does not exist: the context of a decision (decision Q3). */
   readContext(): Effect.Effect<Readonly<{ requirements: string | null; plan: string | null }>, StoreError>;
+  /** Code review 1 of issue #296 (W1-R1-3-9): the text of the run's requirements.md alone, null where it is absent. */
+  readRequirementsText(): Effect.Effect<string | null, StoreError>;
   /** Replaces plan-review/checkpoint.json atomically with the last committed transition (Q6). */
   checkpoint(point: CheckpointPoint): Effect.Effect<void, StoreError>;
 }

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import { Result } from "effect";
-import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, amendmentValidation, QUOTE_WORDS, type RecurringCorrection, type StandingObjection } from "../src/amendment.ts";
+import { amendmentIssueOf, amendmentKeyIn, amendmentKeyOf, amendmentValidation, IDENTITIES_CHARACTER_LIMIT, QUOTE_WORDS, type RecurringCorrection, type StandingObjection } from "../src/amendment.ts";
 import { runRootOf } from "../src/artifacts.ts";
+import { AMENDMENT_HEADINGS } from "../src/prompts.ts";
 import type * as S from "../src/schema.ts";
 
 // Issue #296: for any root, valid draft, corrections and objections: the marker reads back, the body fits a GitHub issue,
@@ -45,6 +46,21 @@ test("a run of another project's body holds no problem, rationale or eight-word 
         for (let i = 0; i + QUOTE_WORDS <= words.length; i++) assert.ok(!body.includes(words.slice(i, i + QUOTE_WORDS).join(" ")), source);
         for (const word of words) assert.ok(!body.includes(word), word);
       }
+    }),
+    { numRuns: 60 },
+  );
+});
+
+test("the corrections' section never exceeds the identities' limit", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 6000 }), fc.integer({ min: 1, max: 1500 }), fc.boolean(), (n, idLength, own) => {
+      const cs = Array.from({ length: n }, (_, i) => ({ id: `${i}${"y".repeat(idLength)}`, review: 1, cycle: i % 100, problem: "p", rationale: "r" }));
+      const body = amendmentIssueOf({ root: runRootOf("implementation", "1", "2026-01-01T00:00:00.000Z"), draft: { rule: { kind: "none", new_rule: "x" }, reason: "r", decided_behaviors: [] }, recurring: { corrections: cs as [RecurringCorrection, ...RecurringCorrection[]] }, own, sources: [], agreed: true, standing: [] }).body;
+      const lines = body.split("\n");
+      const start = lines.indexOf(AMENDMENT_HEADINGS.corrections) + 2;
+      const end = lines.indexOf("", start);
+      const section = lines.slice(start, end === -1 ? lines.length : end).join("\n");
+      assert.ok(section.length <= IDENTITIES_CHARACTER_LIMIT, String(section.length));
     }),
     { numRuns: 60 },
   );

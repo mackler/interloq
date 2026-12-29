@@ -6,7 +6,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { amendmentKeyIn, RULE_ISSUES_REPOSITORY } from "./amendment.ts";
 import { TrackerBodyInvalid } from "./errors.ts";
-import { pagesOf, sendWith, type Target } from "./github.ts";
+import { firstInPages, sendWith, type Target } from "./github.ts";
 import { GithubIssue, isPullRequest } from "./githubIssues.ts";
 import { type FiledIssue, RuleIssues, type RuleIssuesShape } from "./services.ts";
 import { itemUrlFrom } from "./tracker.ts";
@@ -24,7 +24,6 @@ export const githubRuleIssues = (token: GithubToken): Layer.Layer<RuleIssues, ne
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const send = sendWith(client, token);
-      const pages = pagesOf(send, decodeIssues, "issues");
       const shape: RuleIssuesShape = {
         open: (issue) =>
           Effect.flatMap(send(HttpClientRequest.post(ISSUES_URL).pipe(HttpClientRequest.bodyJsonUnsafe({ title: issue.title, body: issue.body })), target), ({ json }) => {
@@ -32,8 +31,9 @@ export const githubRuleIssues = (token: GithubToken): Layer.Layer<RuleIssues, ne
             return Result.isFailure(decoded) ? Effect.fail(new TrackerBodyInvalid({ id: target.what, message: `GitHub's answer is not an issue: ${decoded.failure.message}` })) : Effect.succeed(filedOf(decoded.success));
           }),
         find: (key) =>
-          Effect.map(pages(HttpClientRequest.get(ISSUES_URL).pipe(HttpClientRequest.setUrlParams({ state: "all", per_page: "100" })), target, []), (issues) =>
-            Option.map(Option.fromNullishOr(issues.find((issue) => !isPullRequest(issue) && issue.body !== null && amendmentKeyIn(issue.body) === key)), filedOf),
+          Effect.map(
+            firstInPages(send, decodeIssues, "issues", (issue: GithubIssue) => !isPullRequest(issue) && issue.body !== null && amendmentKeyIn(issue.body) === key)(HttpClientRequest.get(ISSUES_URL).pipe(HttpClientRequest.setUrlParams({ state: "all", per_page: "100" })), target),
+            Option.map(filedOf),
           ),
       };
       return shape;

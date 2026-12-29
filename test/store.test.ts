@@ -1671,3 +1671,33 @@ test("issue #300: batchChangeRecord is journaled, so the records guard around it
   assert.ok(compareRecords(before, after).length > 0, "the diff file is a guarded record");
   assert.deepEqual(compareJournaled(before, await run(store.ownWritesSince(mark)), after), []);
 });
+
+test("readRequirementsText reads the run's requirements.md, and null where it is absent", async () => {
+  const store = await storeOf(tempRepo());
+  await run(store.init("task"));
+  assert.equal(await run(store.readRequirementsText()), null);
+  fs.writeFileSync(path.join(store.dir, "requirements.md"), "the requirements\n");
+  assert.equal(await run(store.readRequirementsText()), "the requirements\n");
+});
+
+test("appendDecisionRecord appends the record to user-decisions.md alone, and appendDecision still writes both", async () => {
+  const store = await storeOf(tempRepo());
+  await run(store.init("task"));
+  const read = (name: string) => (fs.existsSync(path.join(store.dir, name)) ? fs.readFileSync(path.join(store.dir, name), "utf8") : "");
+  const before = read("conversation.md");
+  await run(store.appendDecisionRecord({ subject: "the subject", id: null, decision: "only the record", phase: 1, round: 1 }));
+  assert.ok(read("user-decisions.md").includes("Decision: only the record"));
+  assert.equal(read("conversation.md"), before);
+  await run(store.appendDecision({ subject: "the subject", id: null, decision: "both halves", phase: 1, round: 1 }));
+  assert.ok(read("user-decisions.md").includes("Decision: both halves"));
+  assert.ok(read("conversation.md").includes("both halves"));
+});
+
+test("readConversation reads conversation.md, and \"\" where it is absent", async () => {
+  const store = await storeOf(tempRepo());
+  assert.equal(await run(store.readConversation()), "");
+  await run(store.init("task"));
+  await run(store.converse("a line\n\n"));
+  assert.equal(await run(store.readConversation()), fs.readFileSync(path.join(store.dir, "conversation.md"), "utf8"));
+  assert.ok((await run(store.readConversation())).includes("a line"));
+});

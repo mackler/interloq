@@ -90,19 +90,46 @@ export const sendWith =
       return { json, link: response.headers["link"] };
     });
 
+type Send = (request: HttpClientRequest.HttpClientRequest, target: Target) => Effect.Effect<Answer, TrackerError>;
+type Decode<A> = (json: unknown) => Result.Result<readonly A[], Readonly<{ message: string }>>;
+
+/** One page of a listing: its elements decoded, and the next page's URL. */
+const pageOf =
+  <A>(send: Send, decode: Decode<A>, what: string) =>
+  (request: HttpClientRequest.HttpClientRequest, target: Target): Effect.Effect<Readonly<{ items: readonly A[]; next: Option.Option<string> }>, TrackerError> =>
+    Effect.flatMap(send(request, target), ({ json, link }) => {
+      const decoded = decode(json);
+      return Result.isFailure(decoded)
+        ? Effect.fail(new TrackerBodyInvalid({ id: named(target), message: `GitHub's answer is not a list of ${what}: ${decoded.failure.message}` }))
+        : Effect.succeed({ items: decoded.success, next: nextPage(link) });
+    });
+
 /**
  * Every page of a listing, following each answer's Link header until there is none; each page decoded by `decode`, its
  * failure naming `what`. Issue #296: shared with the filing's search of src/ruleIssues.ts.
  */
-export const pagesOf = <A>(send: (request: HttpClientRequest.HttpClientRequest, target: Target) => Effect.Effect<Answer, TrackerError>, decode: (json: unknown) => Result.Result<readonly A[], Readonly<{ message: string }>>, what: string) => {
+export const pagesOf = <A>(send: Send, decode: Decode<A>, what: string) => {
+  const page = pageOf(send, decode, what);
   const pages = (request: HttpClientRequest.HttpClientRequest, target: Target, before: readonly A[]): Effect.Effect<readonly A[], TrackerError> =>
-    Effect.flatMap(send(request, target), ({ json, link }): Effect.Effect<readonly A[], TrackerError> => {
-      const decoded = decode(json);
-      if (Result.isFailure(decoded)) return Effect.fail(new TrackerBodyInvalid({ id: named(target), message: `GitHub's answer is not a list of ${what}: ${decoded.failure.message}` }));
-      const all = [...before, ...decoded.success];
-      return Option.match(nextPage(link), { onNone: () => Effect.succeed(all), onSome: (url) => pages(HttpClientRequest.get(url), target, all) });
+    Effect.flatMap(page(request, target), ({ items, next }): Effect.Effect<readonly A[], TrackerError> => {
+      const all = [...before, ...items];
+      return Option.match(next, { onNone: () => Effect.succeed(all), onSome: (url) => pages(HttpClientRequest.get(url), target, all) });
     });
   return pages;
+};
+
+/**
+ * The first element of a listing that `matches`, its pages requested in order and none after the page holding it
+ * (code review 1 of issue #296, W1-R1-2-1: a failure of a later page never hides a match already read).
+ */
+export const firstInPages = <A>(send: Send, decode: Decode<A>, what: string, matches: (a: A) => boolean) => {
+  const page = pageOf(send, decode, what);
+  const first = (request: HttpClientRequest.HttpClientRequest, target: Target): Effect.Effect<Option.Option<A>, TrackerError> =>
+    Effect.flatMap(page(request, target), ({ items, next }): Effect.Effect<Option.Option<A>, TrackerError> => {
+      const found = items.find(matches);
+      return found !== undefined ? Effect.succeed(Option.some(found)) : Option.match(next, { onNone: () => Effect.succeed(Option.none()), onSome: (url) => first(HttpClientRequest.get(url), target) });
+    });
+  return first;
 };
 
 export const githubTracker = (config: GithubTrackerConfig, token: GithubToken): Effect.Effect<TrackerShape, never, HttpClient.HttpClient> =>

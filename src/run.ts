@@ -237,7 +237,7 @@ export const implementationRun = (task: string, item: ItemId, requirements: Refi
     const ended = yield* implementationPhases(task, requirements !== null, checks, start);
     // Issue #186: a verdict that stood sends the item back, its work parked, instead of setting it implemented.
     // Issue #296: a verdict's send-back has no recurring corrections; #295's send-back answer is the one that gives them.
-    if (ended._tag === "NotRefined") return { _tag: "SentBack", verdict: ended.verdict, recurrence: null, ...(yield* sendBack(item, ended.verdict, ended.missing)) } as const;
+    if (ended._tag === "NotRefined") return { _tag: "SentBack", verdict: ended.verdict, phase: ended.phase, recurrence: null, ...(yield* sendBack(item, ended.verdict, ended.missing)) } as const;
     yield* writeStep(tracker, { kind: "setState", item, state: stateAtEnd("implementation") }, env, "setImplemented", null);
     return ended;
   });
@@ -484,13 +484,13 @@ const processEndedStop = (ended: PhaseProcessEnded, records: StepRecords): S.Exe
 });
 
 /** How the implementation phases ended (issue #186): the run finished, or a verdict that the item is not refined stood. */
-export type PhasesEnd = Readonly<{ _tag: "Finished"; phases: number }> | Readonly<{ _tag: "NotRefined"; missing: string; verdict: number }>;
+export type PhasesEnd = Readonly<{ _tag: "Finished"; phases: number }> | Readonly<{ _tag: "NotRefined"; missing: string; verdict: number; /** Code review 1 of issue #296 (W1-R1-3-8): the phase in which the verdict stood. */ phase: number }>;
 /** How an implementation run ended when it did not halt: finished, or its item sent back to refinement (issue #186). */
 /**
  * Issue #296: a send-back's `recurrence`, the corrections that met #295's measure, from which Interloq drafts an amendment
  * of the rule that failed; null where the send-back is a verdict's (issue #186).
  */
-export type ImplementationEnd = Readonly<{ _tag: "Finished"; phases: number }> | (Readonly<{ _tag: "SentBack"; verdict: number; recurrence: RecurringCorrections | null }> & SentBack);
+export type ImplementationEnd = Readonly<{ _tag: "Finished"; phases: number }> | (Readonly<{ _tag: "SentBack"; verdict: number; phase: number; recurrence: RecurringCorrections | null }> & SentBack);
 
 /** A cause of the run's first planning call, whose reply may be the verdict (issue #186), or null for a revision. */
 const firstCauseOf = (cause: PlanningCause): FirstPlanCause | null => {
@@ -909,7 +909,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
           const judged = yield* reviewLoop(verdictSubject(n, k, phase, { _tag: "FirstPlan" }, withRequirements));
           if (judged.result !== "revise") {
             yield* sayAndWrite(verdictStandsLine(n));
-            return { _tag: "NotRefined", missing: (yield* store.loadVerdict(n)).missing, verdict: n, loop: judged } as const;
+            return { _tag: "NotRefined", missing: (yield* store.loadVerdict(n)).missing, verdict: n, phase: k, loop: judged } as const;
           }
           yield* sayAndWrite(verdictWithdrawnLine(n));
           // Issue #285: a new session is given the phase's opening before this request.
@@ -938,7 +938,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
       yield* ui.notify({ _tag: "PhaseEnded", phase: { kind: "planning", n: k }, result: reviewed.loop.result });
       if (reviewed._tag === "NotRefined") {
         yield* sentBack;
-        return { _tag: "NotRefined", missing: reviewed.missing, verdict: reviewed.verdict } as const;
+        return { _tag: "NotRefined", missing: reviewed.missing, verdict: reviewed.verdict, phase: reviewed.phase } as const;
       }
 
       // Execution phase K.
@@ -1007,7 +1007,7 @@ const implementationPhases = (task: string, withRequirements: boolean, checks: S
         if (judged.result !== "revise") {
           yield* sayAndWrite(verdictStandsLine(n));
           yield* sentBack;
-          return { _tag: "NotRefined", missing: (yield* store.loadVerdict(n)).missing, verdict: n } as const;
+          return { _tag: "NotRefined", missing: (yield* store.loadVerdict(n)).missing, verdict: n, phase: k } as const;
         }
         yield* sayAndWrite(verdictWithdrawnLine(n));
         previous = { _tag: "VerdictWithdrawn", verdict: n };

@@ -9,9 +9,12 @@ import { test } from "node:test";
 import { Effect, Fiber, Result } from "effect";
 import { amendmentKeyIn, type RecurringCorrections } from "../src/amendment.ts";
 import { RUNS_DIR } from "../src/artifacts.ts";
+import { exitCodeOfEnding } from "../src/ending.ts";
+import { keyOf } from "../src/itemComments.ts";
 import type { Conclusion } from "../src/program.ts";
 import { program, type Wiring } from "../src/program.ts";
-import { decodeServer } from "../src/protocol.ts";
+import { decodeServer, type Stamped } from "../src/protocol.ts";
+import { emptyRun, foldEvent } from "../web/src/state.ts";
 import * as prompts from "../src/prompts.ts";
 import type { UiEvent } from "../src/uiEvents.ts";
 import { waitUntil } from "./eventWait.ts";
@@ -43,6 +46,16 @@ test("(a) a send-back with recurring corrections drafts, reviews and files one a
   const item = (await Effect.runPromise(probe.tracker!.items)).find((i) => i.id === scriptedItem.id)!;
   assert.equal(item.state, "unrefined");
   assert.equal(observed.at(-1)?.ending._tag, "SentBack");
+  // S15: the verdict stood in planning phase 1, so the amendment's records and its cycle on the page are phase 1's.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(probe.dir, "checkpoint.json"), "utf8")).phase, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(probe.dir, "amendment", "round-1.json"), "utf8")).phase, 1);
+  const run = probe.ui.notified.reduce((view, event) => foldEvent(view, { time: "2026-12-29T00:00:00.000Z", event: { _tag: "Notified", event } } as Stamped), emptyRun(1));
+  const holding = run.timeline.filter((e) => e.groups.some((g) => g.subject === "amendment"));
+  assert.deepEqual(holding.map((e) => e.phase), [{ kind: "planning", n: 1 }]);
+  // S18: the send-back's comment is on the item, and the ending the run concluded is the send-back.
+  const comments = item.comments ?? [];
+  assert.ok(comments.some((c) => c.body.includes(MISSING) && keyOf(c.body) !== null), JSON.stringify(comments));
+  assert.equal(exitCodeOfEnding(observed.at(-1)!.ending), 0);
 });
 
 const gatedDraft = (gate: Promise<void>, reached: () => void): PlanningStep => ({ output: { draft: DRAFT }, onCall: reached, gate: () => gate });
@@ -57,6 +70,8 @@ test("(b) Stop task during the drafting call files nothing, says the amendment s
   assert.equal((await fake.opened()).length, 0);
   assert.ok(conversationOf(probe.dir).includes(prompts.amendmentStoppedLine));
   assert.equal(observed.at(-1)?.ending._tag, "SentBack");
+  // S18: the code the conclusion derives is the send-back's 0, not an interruption's 130.
+  assert.equal(exitCodeOfEnding(observed.at(-1)!.ending), 0);
 });
 
 test("(d) without the seam no drafting call is made and nothing is filed: the send-back of issue #186 unchanged", async () => {
@@ -83,7 +98,7 @@ test("(e) with no filing, unfiled.md is written and the ending is sent back with
 });
 
 test("(f) every event the amendment's loop emitted decodes in the page", async () => {
-  const { probe, wiring } = setup({ steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
+  const { probe, wiring, observed } = setup({ steps: [...verdictStands.steps!, { output: { draft: DRAFT } }], reviews: [{ issues: [] }, { issues: [] }] }, (w) => w);
   await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
   const ofAmendment = probe.ui.notified.filter((e: UiEvent) => "subject" in e && e.subject === "amendment");
   assert.ok(ofAmendment.length > 0);
@@ -91,6 +106,22 @@ test("(f) every event the amendment's loop emitted decodes in the page", async (
     const decoded = decodeServer(JSON.stringify({ type: "event", run: 1, seq, time: "2026-12-29T00:00:00.000Z", event: { _tag: "Notified", event } }));
     assert.ok(Result.isSuccess(decoded), Result.isFailure(decoded) ? decoded.failure : "");
   }
+  // S18: the whole run, its Started, every event notified and the Ended the manager publishes from the conclusion, each
+  // decoded as the page decodes it and folded by the page's reducer from an empty run.
+  const ending = observed.at(-1)!.ending;
+  const sequence = [
+    { _tag: "Started", project: probe.project, location: probe.project, task: "t", mode: "implementation", item: { id: scriptedItem.id, title: scriptedItem.title } },
+    ...probe.ui.notified.map((event) => ({ _tag: "Notified", event })),
+    { _tag: "Ended", code: exitCodeOfEnding(ending), ending },
+  ];
+  const run = sequence.reduce((view, event, seq) => {
+    const decoded = decodeServer(JSON.stringify({ type: "event", run: 1, seq, time: "2026-12-29T00:00:00.000Z", event }));
+    assert.ok(Result.isSuccess(decoded) && decoded.success.type === "event", Result.isFailure(decoded) ? decoded.failure : "");
+    const message = decoded.success as Extract<typeof decoded.success, { type: "event" }>;
+    return foldEvent(view, { time: message.time, event: message.event });
+  }, emptyRun(1));
+  assert.deepEqual(run.timeline.filter((e) => e.groups.some((g) => g.subject === "amendment")).map((e) => e.phase), [{ kind: "planning", n: 1 }]);
+  assert.equal(run.ended?.ending._tag, "SentBack");
 });
 
 const raised = { issues: [{ id: "A-R1-1", severity: "major", location: "the rule", problem: "It would not have prevented the case.", evidence: "e", concern: "c", remedy: "r" }] } as never;
@@ -107,4 +138,32 @@ test("(c) a q answer to an amendment's dispute beside the run stops the amendmen
   assert.equal((await fake.opened()).length, 0);
   assert.ok(conversationOf(probe.dir).includes(prompts.amendmentStoppedLine));
   assert.equal(observed.at(-1)?.ending._tag, "SentBack");
+});
+
+test("(17d) a q answer to E while a response is held after D was answered: the amendment stopped, nothing filed, sent back with 0, D recorded", async () => {
+  const D_ANSWER = "Follow the reviewer on A-R1-1, here and now.";
+  const both = { issues: ["A-R1-1", "A-R1-2"].map((id) => ({ id, severity: "major", location: "the rule", problem: `It would not have prevented the case (${id}).`, evidence: "e", concern: "c", remedy: "r" })) } as never;
+  const rejectBoth = { output: { dispositions: ["A-R1-1", "A-R1-2"].map((id) => ({ id, action: "rejected", rationale: "no", duplicate_of: "", reverses: "", concern: "c", remedy: "r", resolution: null })), self_corrections: [], reviewer_feedback: "", questions_for_user: [], draft: DRAFT } };
+  const reached = resolvable();
+  let probeRef: { ui: { takes: readonly { text: string }[] } } | null = null;
+  const dTaken = () => probeRef !== null && probeRef.ui.takes.some((t) => t.text === D_ANSWER);
+  const { probe, fake, observed, wiring } = setup(
+    {
+      answers: [{ beside: D_ANSWER, when: () => reached.promise }, { beside: "q", when: () => waitUntil(dTaken, "D's answer to be taken") }],
+      config: { maxIdleRounds: 9 },
+      steps: [...verdictStands.steps!, { output: { draft: DRAFT } }, rejectBoth, rejectBoth, rejectBoth, { ...rejectBoth, onCall: reached.resolve, gate: () => new Promise<void>(() => {}) }],
+      reviews: [{ issues: [] }, both, both, both, both, { issues: [] }],
+    },
+    (w) => w,
+  );
+  probeRef = probe;
+  const code = await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring)));
+  assert.equal(code, 0);
+  assert.equal((await fake.opened()).length, 0);
+  assert.ok(conversationOf(probe.dir).includes(prompts.amendmentStoppedLine));
+  assert.equal(observed.at(-1)?.ending._tag, "SentBack");
+  const noted = `${D_ANSWER} ${prompts.AMENDMENT_ANSWER_NOT_APPLIED}`;
+  assert.equal(fs.readFileSync(path.join(probe.dir, "user-decisions.md"), "utf8").split(`Decision: ${noted}`).length - 1, 1);
+  const log = JSON.parse(fs.readFileSync(path.join(probe.dir, "amendment-log.json"), "utf8")) as { entries: { id: string; source: string; rationale: string }[] };
+  assert.equal(log.entries.filter((e) => e.source === "user" && e.id === "A-R1-1" && e.rationale === noted).length, 1);
 });
