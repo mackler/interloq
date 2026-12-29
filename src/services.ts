@@ -576,7 +576,15 @@ export interface StoreShape {
    * reviews and executions an issue filed from another project may not quote, and reviewer-feedback.md: each
    * work-review-<k>/'s change records (format diff), then its in-place batches, raw replies, part replies and round
    * records (format json), each execution-<k>/'s result.json and report-amendment.json (json), and reviewer-feedback.md
-   * (text). An absent file is skipped; one whose read failed has text null; the listing's own failure is the StoreError.
+   * (text). Then, since code review 4 (W4-R3-9-1): the issue logs of LOG_SUBJECTS other than the code reviews'
+   * (work-review-log.json, read through loadLog) and the amendment's (json); every .json file directly in the plan-phase
+   * and refinement subject directories, planning-<k>/, question-review/, question-reading/, terms-review/,
+   * requirements-review/, update-check/, verdict-<n>/ and decision-<k>/, in that order and in name order (json);
+   * questions.json, terms.json, issue-before.json and issue.json (json) and cited-issues.md (text); each suite-<n>.log
+   * (text), then each suite-<n>.json and suite-<n>-counts.json (json); every file of invalid-replies/ (json); and
+   * user-decisions.md (text). conversation.md, amendment/, amendment-log.json, usage.jsonl, checkpoint.json,
+   * baseline.json, parked.json, plan.md, figures/ and every tree.json are not among them. An absent file is skipped; one
+   * whose read failed has text null; the listing's own failure is the StoreError.
    */
   readRecordSources(): Effect.Effect<readonly RecordSource[], StoreError>;
   /** Replaces plan-review/checkpoint.json atomically with the last committed transition (Q6). */

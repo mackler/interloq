@@ -227,6 +227,32 @@ test("property: with every run colliding, quoterOfHashed still answers as the re
   fc.assert(fc.property(fc.array(smallText, { maxLength: 4 }), smallText, (sources, text) => assert.equal(quoterOfHashed(sources, () => 0)(text), referenceQuotes(text, sources))), { numRuns: 500 });
 });
 
+// ---- Code review 5 (W5-R1-1): each distinct eight-word run stored once ------------------------------------------------
+// Sizes kept: 60,000 words in all for each case, against the quadratic insertion measured as S52's first failure.
+
+test("(iv) the quoter over one source of 60,000 repeated words is built and asked within the bound", () => {
+  const { first, leastMs } = measured(() => quoterOf(["repeat ".repeat(60_000)])("a draft that copies nothing of the records at all here"), 1);
+  assert.equal(first, false);
+  assert.ok(leastMs <= AMENDMENT_SOURCES_CPU_LIMIT_MS, `${leastMs} ms`);
+});
+
+test("(v) the quoter over two distinct sources sharing 30,000 repeated words each is built and asked within the bound", () => {
+  const sources = ["alpha " + "repeat ".repeat(30_000), "bravo " + "repeat ".repeat(30_000)];
+  const { first, leastMs } = measured(() => {
+    const quoter = quoterOf(sources);
+    return [quoter("repeat ".repeat(8)), quoter("a draft that copies nothing of the records at all here")] as const;
+  }, 1);
+  assert.deepEqual(first, [true, false]);
+  assert.ok(leastMs <= AMENDMENT_SOURCES_CPU_LIMIT_MS, `${leastMs} ms`);
+});
+
+test("with every run colliding, a repeated run skipped at insertion still leaves each distinct run found exactly", () => {
+  const quoter = quoterOfHashed(["a b c d e f g h a b c d e f g h a b c d e f g h", "a b c d e f g i"], () => 0);
+  assert.equal(quoter("a b c d e f g i"), true);
+  assert.equal(quoter("b c d e f g h a"), true);
+  assert.equal(quoter("a b c d e f g j"), false);
+});
+
 // ---- Code review 4 (W4-R3-9-1): a text that is not one JSON value read whole and line by line -------------------------
 
 const EIGHT = "alpha bravo charlie delta echo foxtrot golf hotel";

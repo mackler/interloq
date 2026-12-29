@@ -139,13 +139,13 @@ export const recordSourceTexts = (records: readonly RecordSource[]): readonly st
 
 /** Whether a text quotes the sources, its index built once for every text it is asked about (code review 2, W2-R3-1-2). */
 export type Quoter = (text: string) => boolean;
-/** Two 26-bit hashes of a run's QUOTE_WORDS word ids, combined into one exact safe integer (code review 4, W4-R1-1-2). */
+/** Murmur3's finalizer, so every bit of the key depends on every id. */
 const mix32 = (h: number): number => {
-  // Murmur3's finalizer, so every bit of the key depends on every id.
   let x = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
   x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
   return (x ^ (x >>> 16)) >>> 0;
 };
+/** Two 26-bit hashes of a run's QUOTE_WORDS word ids, combined into one exact safe integer (code review 4, W4-R1-1-2). */
 const runKey = (ids: Int32Array, start: number): number => {
   let h1 = 0x811c9dc5;
   let h2 = 0x9747b28c;
@@ -155,11 +155,17 @@ const runKey = (ids: Int32Array, start: number): number => {
   }
   return (mix32(h1) & 0x3ffffff) * 0x4000000 + (mix32(h2) & 0x3ffffff);
 };
+/** Whether the QUOTE_WORDS ids from aStart in a equal those from bStart in b, id by id. */
+const sameRun = (a: Int32Array, aStart: number, b: Int32Array, bStart: number): boolean => {
+  for (let k = 0; k < QUOTE_WORDS; k++) if (a[aStart + k] !== b[bStart + k]) return false;
+  return true;
+};
 /**
  * Code review 4 (W4-R1-1-2): the quoter with the run key given, the seam a collision test uses. Each distinct word gets
  * an integer id and the sources become one array of ids; each run is keyed by its ids' hash in an open-addressed table
  * of typed arrays (its key and its start), so no run's string and no per-run object is built. A text's run is looked up
- * by its key and compared id by id, so a collision never answers wrongly.
+ * by its key and compared id by id, so a collision never answers wrongly. Each distinct run is stored once, an identical
+ * run's insertion skipped after an exact comparison (code review 5, W5-R1-1).
  */
 export const quoterOfHashed = (sources: readonly string[], hash: (ids: Int32Array, start: number) => number): Quoter => {
   const ids = new Map<string, number>();
@@ -195,7 +201,14 @@ export const quoterOfHashed = (sources: readonly string[], hash: (ids: Int32Arra
   for (const start of runStarts) {
     const key = hash(flat, start);
     let slot = key & mask;
-    while (starts[slot] !== 0) slot = (slot + 1) & mask;
+    let stored = false;
+    for (; starts[slot] !== 0; slot = (slot + 1) & mask) {
+      if (keys[slot] === key && sameRun(flat, starts[slot]! - 1, flat, start)) {
+        stored = true;
+        break;
+      }
+    }
+    if (stored) continue;
     keys[slot] = key;
     starts[slot] = start + 1;
   }
@@ -216,11 +229,7 @@ export const quoterOfHashed = (sources: readonly string[], hash: (ids: Int32Arra
       const start = i - QUOTE_WORDS + 1;
       const key = hash(textIds, start);
       for (let slot = key & mask; starts[slot] !== 0; slot = (slot + 1) & mask) {
-        if (keys[slot] !== key) continue;
-        const candidate = starts[slot]! - 1;
-        let same = true;
-        for (let k = 0; k < QUOTE_WORDS && same; k++) same = flat[candidate + k] === textIds[start + k];
-        if (same) return true;
+        if (keys[slot] === key && sameRun(flat, starts[slot]! - 1, textIds, start)) return true;
       }
     }
     return false;
