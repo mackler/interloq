@@ -26,6 +26,8 @@ export type RenderableQuestions = Readonly<{
 export const subjectHeading = (subject: SubjectId): string =>
   subject === "update"
     ? "Bring Up to Date"
+    : subject === "amendment"
+    ? "Amendment of a rule"
     : subject === "questions"
     ? "Question review"
     : subject === "questionReading"

@@ -62,7 +62,48 @@ const clientFailure = (error: HttpClientError.HttpClientError, method: string, t
 };
 
 /** One answer of GitHub: its JSON and the next page's URL. */
-type Answer = Readonly<{ json: unknown; link: string | undefined }>;
+export type Answer = Readonly<{ json: unknown; link: string | undefined }>;
+
+/** A request with GitHub's headers and the bearer token (issue #296: shared with the filing of src/ruleIssues.ts). */
+export const authorized =
+  (token: GithubToken) =>
+  (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest =>
+    request.pipe(
+      HttpClientRequest.bearerToken(token),
+      HttpClientRequest.setHeader("accept", "application/vnd.github+json"),
+      HttpClientRequest.setHeader("x-github-api-version", "2022-11-28"),
+      HttpClientRequest.setHeader("user-agent", "Interloq"),
+    );
+
+/**
+ * Sends a request and maps every failure once: the network, a refused token, a missing item, any other status, a body
+ * that is not JSON. The status is mapped before the body is read, so TrackerBodyInvalid means the server answered 2xx.
+ */
+export const sendWith =
+  (client: HttpClient.HttpClient, token: GithubToken) =>
+  (request: HttpClientRequest.HttpClientRequest, target: Target): Effect.Effect<Answer, TrackerError> =>
+    Effect.gen(function* () {
+      const response: HttpClientResponse.HttpClientResponse = yield* Effect.mapError(client.execute(authorized(token)(request)), (error) => clientFailure(error, request.method, target));
+      const refused = statusFailure(response.status, request.method, target, response.headers);
+      if (refused !== null) return yield* Effect.fail(refused);
+      const json = yield* Effect.mapError(response.json, () => new TrackerBodyInvalid({ id: named(target), message: "GitHub's answer is not JSON" }));
+      return { json, link: response.headers["link"] };
+    });
+
+/**
+ * Every page of a listing, following each answer's Link header until there is none; each page decoded by `decode`, its
+ * failure naming `what`. Issue #296: shared with the filing's search of src/ruleIssues.ts.
+ */
+export const pagesOf = <A>(send: (request: HttpClientRequest.HttpClientRequest, target: Target) => Effect.Effect<Answer, TrackerError>, decode: (json: unknown) => Result.Result<readonly A[], Readonly<{ message: string }>>, what: string) => {
+  const pages = (request: HttpClientRequest.HttpClientRequest, target: Target, before: readonly A[]): Effect.Effect<readonly A[], TrackerError> =>
+    Effect.flatMap(send(request, target), ({ json, link }): Effect.Effect<readonly A[], TrackerError> => {
+      const decoded = decode(json);
+      if (Result.isFailure(decoded)) return Effect.fail(new TrackerBodyInvalid({ id: named(target), message: `GitHub's answer is not a list of ${what}: ${decoded.failure.message}` }));
+      const all = [...before, ...decoded.success];
+      return Option.match(nextPage(link), { onNone: () => Effect.succeed(all), onSome: (url) => pages(HttpClientRequest.get(url), target, all) });
+    });
+  return pages;
+};
 
 export const githubTracker = (config: GithubTrackerConfig, token: GithubToken): Effect.Effect<TrackerShape, never, HttpClient.HttpClient> =>
   Effect.gen(function* () {
@@ -71,37 +112,10 @@ export const githubTracker = (config: GithubTrackerConfig, token: GithubToken): 
     const stages = stageLabelsOfConfig(config);
     const noObsoleteLabel = (id: ItemId): TrackerBodyInvalid => new TrackerBodyInvalid({ id, message: NO_OBSOLETE_LABEL_TEXT });
     const issuesUrl = `${API}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/issues`;
-    const authorized = (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest =>
-      request.pipe(
-        HttpClientRequest.bearerToken(token),
-        HttpClientRequest.setHeader("accept", "application/vnd.github+json"),
-        HttpClientRequest.setHeader("x-github-api-version", "2022-11-28"),
-        HttpClientRequest.setHeader("user-agent", "Interloq"),
-      );
+    const send = sendWith(client, token);
 
-    /** Sends a request and maps every failure once: the network, a refused token, a missing item, any other status, a body that is not JSON. */
-    const send = (request: HttpClientRequest.HttpClientRequest, target: Target): Effect.Effect<Answer, TrackerError> =>
-      Effect.gen(function* () {
-        const response: HttpClientResponse.HttpClientResponse = yield* Effect.mapError(client.execute(authorized(request)), (error) => clientFailure(error, request.method, target));
-        const refused = statusFailure(response.status, request.method, target, response.headers);
-        if (refused !== null) return yield* Effect.fail(refused);
-        const json = yield* Effect.mapError(response.json, () => new TrackerBodyInvalid({ id: named(target), message: "GitHub's answer is not JSON" }));
-        return { json, link: response.headers["link"] };
-      });
-
-    /** Every page of a listing, following each answer's Link header until there is none; each page decoded by `decode`, its failure naming `what`. */
-    const pagesOf = <A>(decode: (json: unknown) => Result.Result<readonly A[], Readonly<{ message: string }>>, what: string) => {
-      const pages = (request: HttpClientRequest.HttpClientRequest, target: Target, before: readonly A[]): Effect.Effect<readonly A[], TrackerError> =>
-        Effect.flatMap(send(request, target), ({ json, link }): Effect.Effect<readonly A[], TrackerError> => {
-          const decoded = decode(json);
-          if (Result.isFailure(decoded)) return Effect.fail(new TrackerBodyInvalid({ id: named(target), message: `GitHub's answer is not a list of ${what}: ${decoded.failure.message}` }));
-          const all = [...before, ...decoded.success];
-          return Option.match(nextPage(link), { onNone: () => Effect.succeed(all), onSome: (url) => pages(HttpClientRequest.get(url), target, all) });
-        });
-      return pages;
-    };
-    const pages = pagesOf(decodeIssues, "issues");
-    const commentPages = pagesOf(decodeComments, "comments");
+    const pages = pagesOf(send, decodeIssues, "issues");
+    const commentPages = pagesOf(send, decodeComments, "comments");
 
     /** An issue as an item; a pull request is none, and an issue with no state or two is its typed failure. */
     const itemOfIssue = (issue: GithubIssue, id: string): Result.Result<TrackerItem, TrackerError> =>
@@ -204,7 +218,7 @@ export const githubTracker = (config: GithubTrackerConfig, token: GithubToken): 
           const target: Target = { kind: "item", id };
           const gone = (status: number): boolean => status === 404 || status === 410;
           return Effect.flatMap(
-            Effect.catch(client.execute(authorized(request)), (error) =>
+            Effect.catch(client.execute(authorized(token)(request)), (error) =>
               error.reason._tag === "StatusCodeError" && gone(error.reason.response.status) ? Effect.succeed(null) : Effect.fail(clientFailure(error, request.method, target)),
             ),
             (response): Effect.Effect<void, TrackerError> => {

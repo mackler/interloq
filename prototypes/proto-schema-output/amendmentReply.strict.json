@@ -1,0 +1,75 @@
+{
+  "type": "object",
+  "properties": {
+    "draft": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "existing"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "amended_wording": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "amended_wording"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                },
+                "new_rule": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "new_rule"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "decided_behaviors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "rule",
+        "reason",
+        "decided_behaviors"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "draft"
+  ],
+  "additionalProperties": false
+}

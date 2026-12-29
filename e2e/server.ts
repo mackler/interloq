@@ -14,6 +14,8 @@
 // whose request for a question's terms, asked on request, waits until an answer given beside it interrupts it.
 // PORT is the port.
 
+import type { RecurringCorrections } from "../src/amendment.ts";
+import { makeFakeRuleIssues } from "../test/fakeRuleIssues.ts";
 import { Effect, Result } from "effect";
 import { HttpServer } from "effect/http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -28,7 +30,7 @@ import type { OutputEvent, ProcessKey } from "../src/liveOutput.ts";
 import { E2E_ITEMS, PREPARED_ITEM } from "./ports.ts";
 import { NoTracker } from "../src/errors.ts";
 import type { RunMode } from "../src/runMode.ts";
-import { askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOptions, tempRepo, testWiring, trackerAccessOf, questionOf, entryOf, para, ack, summaryReply, codexRetryTextAt } from "../test/helpers.ts";
+import { notRefined, askedInPlanReview, fakeTrackerOf, finished, issue, respond, type TestOptions, tempRepo, testWiring, trackerAccessOf, questionOf, entryOf, para, ack, summaryReply, codexRetryTextAt } from "../test/helpers.ts";
 import { DEFAULT_SETTINGS, OFF_SETTINGS } from "../src/chain.ts";
 import { type CommandReport, encodeSuiteLine, SUITE_LINE_VERSION, type SuiteLine } from "../src/testCounts.ts";
 import { FIGURE_NARROW, FIGURE_WIDE } from "./figures.ts";
@@ -523,6 +525,15 @@ SCENARIOS.repeatedLimitWait = {
   reviews: [{ issues: [], failure: REPEATED_REFUSAL }, { issues: [], failure: REPEATED_REFUSAL }, { issues: [] }, { issues: [] }],
   execs: [finished],
 };
+// Issue #296: an implementation run whose verdict that the item is not refined stands, sent back with two recurring
+// corrections given by the test seam in place of #295's answer, its amendment drafted, reviewed with no issue and filed
+// in the fake repository of issues.
+SCENARIOS.amendment = {
+  steps: [{ output: notRefined("The requirements leave the retention period open.") }, { output: { draft: { rule: { kind: "existing", name: "TEST_FIRST_RULE", amended_wording: "Amended." }, reason: "It let the case through.", decided_behaviors: [] } } }],
+  reviews: [{ issues: [] }, { issues: [] }],
+};
+const AMENDMENT_RECURRENCE: RecurringCorrections = { corrections: [{ id: "W2-R1-1", review: 2, cycle: 1, problem: "p2", rationale: "r2" }, { id: "W3-R1-1", review: 3, cycle: 1, problem: "p3", rationale: "r3" }] };
+const amendmentIssues = makeFakeRuleIssues();
 // The layout server of the same run (L51b).
 SCENARIOS.longLimitWaitRepeated = SCENARIOS.repeatedLimitWait;
 SCENARIOS.liveOutputQuestion = askedInPlanReview({
@@ -658,7 +669,8 @@ const main = Effect.gen(function* () {
     const { wiring, probe } = testWiring(repo, { ...scenarioOf(mode), tracker });
     // W4-R1-S35-1: a step part's turn that announces its call (callEvents) announces it on the page's Ui.
     probe.reviewer.ui = ui;
-    return { ...wiring, ui: Effect.succeed(ui) };
+    const amending = name === "amendment" ? { sendBackRecurrence: AMENDMENT_RECURRENCE, ruleIssues: amendmentIssues.layer } : {};
+    return { ...wiring, ...amending, ui: Effect.succeed(ui) };
   }, repo, [], `e2e-${name}`, access, name === "chain" || name === "chainQueue" ? DEFAULT_SETTINGS : OFF_SETTINGS);
   // W1-R1-4: the unchangedPause scenario's held review is released when a run answers one of its questions beside it.
   if (name === "unchangedPause") {

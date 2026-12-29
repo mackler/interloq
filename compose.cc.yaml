@@ -25,7 +25,9 @@ services:
       - CLAUDE_CODE_OAUTH_TOKEN
       # Optional, passed through from the host: a fine-grained GitHub token limited to this repository
       # with Issues read and write, so that the assistant in this container can file an issue directly.
-      # Nothing in the program reads it. Absent, the variable is simply empty.
+      # Since issue #296 the program reads it too, through src/trackerLive.ts alone, to file the amendment
+      # of a rule that failed as an issue in mackler/interloq. Absent, the variable is simply empty, and
+      # the amendment is written to the run's records instead.
       - INTERLOQ_ISSUES_TOKEN
       # The program's own tracker credential (issue #120): a fine-grained GitHub token limited to the
       # project's repository with Issues read and write, which src/trackerLive.ts reads and passes to the

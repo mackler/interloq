@@ -132,3 +132,17 @@ test("the in-place record's path, and both correction records guarded", () => {
   assert.equal(guardedRecord("work-review-1/in-place-2.json"), true);
   assert.equal(guardedRecord(pathOf({ kind: "reportAmendment", phase: 1 })), true);
 });
+
+// Issue #296: the amendment of a rule that failed, its rounds, log, draft and filing record in amendment/.
+test("the amendment subject: directory, log, reviewed file, its two records, and the inverse of the directory name", () => {
+  assert.equal(subjectDir("amendment"), "amendment");
+  assert.equal(subjectOf(subjectDir("amendment")), "amendment");
+  assert.equal(pathOf({ kind: "log", subject: "amendment" }), "amendment-log.json");
+  assert.equal(pathOf({ kind: "review", subject: "amendment", round: 1 }), "amendment/review-1.json");
+  assert.deepEqual(reviewedFile("amendment"), { kind: "amendmentDraft" });
+  assert.equal(pathOf({ kind: "amendmentDraft" }), "amendment/draft.json");
+  assert.equal(pathOf({ kind: "amendmentFiling" }), "amendment/issue.json");
+  assert.equal(pathOf({ kind: "amendmentUnfiled" }), "amendment/unfiled.md");
+  for (const kind of ["amendmentDraft", "amendmentFiling"] as const) assert.ok(guardedRecord(pathOf({ kind })), kind);
+  assert.ok(LOG_SUBJECTS.includes("amendment"), "LOG_SUBJECTS lacks the amendment log");
+});

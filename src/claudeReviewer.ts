@@ -8,7 +8,8 @@ import { makeClaudePlannerWith } from "./claude.ts";
 import { ClaudeCallFailed, ClaudeSessionTooLong, describe, ReviewSessionTooLong } from "./errors.ts";
 import * as prompts from "./prompts.ts";
 import type { ClaudeReviewerSetting } from "./schema.ts";
-import { Decider, type DeciderShape, type PlannerShape, REVIEW_PURPOSE, type ReviewSession, type RunConfig, type Sdk, type Store, type Ui } from "./services.ts";
+import type { SubjectId } from "./artifacts.ts";
+import { Decider, type DeciderShape, type PlannerShape, type PlanningCapability, REVIEW_PURPOSE, type ReviewSession, type RunConfig, type Sdk, type Store, type Ui } from "./services.ts";
 
 /**
  * The Decider of a reviewer's turn. The "readProject" permission callback denies every request without asking, so
@@ -22,14 +23,14 @@ export const decidesNothing: DeciderShape = {
 };
 
 /** One session over a fresh planner: the role sentence before every prompt; a refusal as too long after its first turn is ReviewSessionTooLong. */
-const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Effect.Effect<ReviewSession> =>
+const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting, capability: PlanningCapability): Effect.Effect<ReviewSession> =>
   Ref.make(0).pipe(
     Effect.map((answered): ReviewSession => ({
       agent: "claudeReviewer",
       model: setting.model,
       review: (prompt, schema) =>
         Effect.gen(function* () {
-          const result = yield* planner.planning(`${prompts.CLAUDE_REVIEWER_ROLE}\n\n${prompt}`, schema, REVIEW_PURPOSE, "readProject").pipe(
+          const result = yield* planner.planning(`${prompts.CLAUDE_REVIEWER_ROLE}\n\n${prompt}`, schema, REVIEW_PURPOSE, capability).pipe(
             Effect.provideService(Decider, decidesNothing),
             Effect.catch((e) =>
               Effect.gen(function* () {
@@ -59,8 +60,14 @@ const sessionOver = (planner: PlannerShape, setting: ClaudeReviewerSetting): Eff
     })),
   );
 
-/** The starter of the Claude Code reviewer's sessions: each start a new Claude Code session. */
-export const makeClaudeReviewerSessions = (setting: ClaudeReviewerSetting): Effect.Effect<Effect.Effect<ReviewSession>, never, Sdk | Ui | Store | RunConfig> =>
-  makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, agent: "claudeReviewer", model: setting.model, effort: setting.effort }).pipe(
-    Effect.map((planner) => planner.fresh.pipe(Effect.flatMap((fresh) => sessionOver(fresh, setting)))),
+/**
+ * The starter of the Claude Code reviewer's sessions by a loop's subject: each start a new Claude Code session. Issue
+ * #296: a session of the amendment reads the installed Interloq directory beside the project ("readRules"), every
+ * other subject's the project alone.
+ */
+export const makeClaudeReviewerSessionsFor = (setting: ClaudeReviewerSetting, rulesRoot: string | null = null): Effect.Effect<(subject: SubjectId | null) => Effect.Effect<ReviewSession>, never, Sdk | Ui | Store | RunConfig> =>
+  makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, agent: "claudeReviewer", model: setting.model, effort: setting.effort, rulesRoot }).pipe(
+    Effect.map((planner) => (subject: SubjectId | null) => planner.fresh.pipe(Effect.flatMap((fresh) => sessionOver(fresh, setting, subject === "amendment" ? "readRules" : "readProject")))),
   );
+/** The starter of the Claude Code reviewer's sessions of a subject other than the amendment. */
+export const makeClaudeReviewerSessions = (setting: ClaudeReviewerSetting): Effect.Effect<Effect.Effect<ReviewSession>, never, Sdk | Ui | Store | RunConfig> => Effect.map(makeClaudeReviewerSessionsFor(setting), (startFor) => startFor(null));

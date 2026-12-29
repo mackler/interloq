@@ -51,6 +51,7 @@ import { countOfKind, foreseenPhases as foreseen, type Iteration, iterationsOf, 
 import { SUITE_TAIL_LINES, type SuiteResult, type SuiteStop, suiteOutcomeOf, suiteStatusOf, suiteVerdictOf, tailLines } from "./suite.ts";
 import { firstPlanValidation, planField, planSubject, planValidation, requirementsSubject, savePlan, verdictSubject, workSubject } from "./subjects.ts";
 import { type SentBack, sendBack } from "./sendBack.ts";
+import type { RecurringCorrections } from "./amendment.ts";
 
 /**
  * A refinement run (issue #120, the developer's decision of 8 Oct 2026): the question phase and nothing after it. It sets no
@@ -235,7 +236,8 @@ export const implementationRun = (task: string, item: ItemId, requirements: Refi
     const start: PlanStart = yield* planStartOf(earlier);
     const ended = yield* implementationPhases(task, requirements !== null, checks, start);
     // Issue #186: a verdict that stood sends the item back, its work parked, instead of setting it implemented.
-    if (ended._tag === "NotRefined") return { _tag: "SentBack", verdict: ended.verdict, ...(yield* sendBack(item, ended.verdict, ended.missing)) } as const;
+    // Issue #296: a verdict's send-back has no recurring corrections; #295's send-back answer is the one that gives them.
+    if (ended._tag === "NotRefined") return { _tag: "SentBack", verdict: ended.verdict, recurrence: null, ...(yield* sendBack(item, ended.verdict, ended.missing)) } as const;
     yield* writeStep(tracker, { kind: "setState", item, state: stateAtEnd("implementation") }, env, "setImplemented", null);
     return ended;
   });
@@ -295,7 +297,7 @@ const reconciledCause = (cause: PlanningCause, answered: readonly Answered[]): P
  * subject's issue log as the developer's decision, so no later loop over that log puts the dispute to him again (issue
  * #38's W1-R1-2, for an answer given after its loop); whether any applies (Codex's position).
  */
-const recordTaken = (answered: readonly Answered[], note = ""): Effect.Effect<boolean, StoreError, Ui | Store> =>
+export const recordTaken = (answered: readonly Answered[], note = ""): Effect.Effect<boolean, StoreError, Ui | Store> =>
   Effect.gen(function* () {
     const store = yield* Store;
     for (const a of answered) {
@@ -484,7 +486,11 @@ const processEndedStop = (ended: PhaseProcessEnded, records: StepRecords): S.Exe
 /** How the implementation phases ended (issue #186): the run finished, or a verdict that the item is not refined stood. */
 export type PhasesEnd = Readonly<{ _tag: "Finished"; phases: number }> | Readonly<{ _tag: "NotRefined"; missing: string; verdict: number }>;
 /** How an implementation run ended when it did not halt: finished, or its item sent back to refinement (issue #186). */
-export type ImplementationEnd = Readonly<{ _tag: "Finished"; phases: number }> | (Readonly<{ _tag: "SentBack"; verdict: number }> & SentBack);
+/**
+ * Issue #296: a send-back's `recurrence`, the corrections that met #295's measure, from which Interloq drafts an amendment
+ * of the rule that failed; null where the send-back is a verdict's (issue #186).
+ */
+export type ImplementationEnd = Readonly<{ _tag: "Finished"; phases: number }> | (Readonly<{ _tag: "SentBack"; verdict: number; recurrence: RecurringCorrections | null }> & SentBack);
 
 /** A cause of the run's first planning call, whose reply may be the verdict (issue #186), or null for a revision. */
 const firstCauseOf = (cause: PlanningCause): FirstPlanCause | null => {

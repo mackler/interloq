@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HookCallback, HookJSONOutput, Options, PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk";
 import { Effect, Exit, Layer, Schema } from "effect";
-import { decidesNothing, makeClaudeReviewerSessions } from "../src/claudeReviewer.ts";
+import { decidesNothing, makeClaudeReviewerSessions, makeClaudeReviewerSessionsFor } from "../src/claudeReviewer.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import { RunConfig, RunKind, Sdk, Store, type StoreShape, Ui } from "../src/services.ts";
@@ -146,4 +146,21 @@ test("decidesNothing carries its agent", async () => {
     assert.equal((e as unknown as { agent: string }).agent, "claudeReviewer");
     assert.equal((e as unknown as { message: string }).message, prompts.REVIEWER_DECIDES_NOTHING);
   }
+});
+
+// Issue #296 (S10): a Claude Code reviewer's sessions of the amendment read the installed Interloq directory; every
+// other subject's read the project alone.
+test("a session of the amendment runs its turn with readRules and the rules root, one of the plan with readProject and none", async () => {
+  const made = await Effect.runPromise(makeStore(tempRepo(), TEST_ROOT, []).pipe(Effect.provide(platformLayer)));
+  await Effect.runPromise(made.init("task"));
+  const sdk = new FakeSdk([reviewed("r-1"), reviewed("r-2")], []);
+  const deps = Layer.mergeAll(Layer.succeed(Store, made), Layer.succeed(Ui, new ScriptedUi([])), Layer.succeed(Sdk, sdk), Layer.succeed(RunConfig, S.defaultConfig), Layer.succeed(RunKind, { mode: "implementation" }));
+  const startFor = await Effect.runPromise(makeClaudeReviewerSessionsFor(SETTING, "/opt/interloq").pipe(Effect.provide(deps)));
+  await Effect.runPromise(Effect.flatMap(startFor("amendment"), (s) => s.review("review the draft", S.Review)));
+  await Effect.runPromise(Effect.flatMap(startFor({ plan: 1 }), (s) => s.review("review the plan", S.Review)));
+  const [amendment, plan] = sdk.calls;
+  assert.deepEqual(amendment!.options.additionalDirectories, ["/opt/interloq"]);
+  assert.equal(await decision(amendment!.options, "Write"), "deny");
+  assert.equal(await decision(amendment!.options, "Read"), undefined);
+  assert.equal(plan!.options.additionalDirectories, undefined);
 });

@@ -124,6 +124,17 @@ export const AnalysisFile = Schema.Struct({ version: V2, analysis: S.DecisionAna
 export const VerdictRecord = Schema.Struct({ missing: Schema.String, phase: PhaseRecord, origin: Schema.Literals(["firstPlan", "execution"]) });
 export type VerdictRecord = typeof VerdictRecord.Type;
 export const VerdictFile = Schema.Struct({ version: V2, verdict: VerdictRecord });
+/** amendment/draft.json (issue #296): the draft of an amendment of a rule as it now stands, the amendment subject's reviewed file. */
+export const AmendmentDraftFile = Schema.Struct({ version: V2, draft: S.AmendmentDraft });
+/** amendment/issue.json (issue #296): Interloq's record of the filing: its outcome, the issue's number and page, and why. */
+export const AmendmentFilingRecord = Schema.Struct({
+  outcome: Schema.Literals(["Filed", "AlreadyFiled", "Unconfirmed", "NotFiled", "NoToken", "DraftFailed", "FilingFailed"]),
+  number: Schema.NullOr(Schema.Number),
+  url: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+});
+export type AmendmentFilingRecord = typeof AmendmentFilingRecord.Type;
+export const AmendmentFilingFile = Schema.Struct({ version: V2, ...AmendmentFilingRecord.fields });
 /** plan-review/terms.json (S17): the explanations of the agreed questions' terms. */
 export const TermsFile = Schema.Struct({ version: V2, entries: Schema.Array(S.TermsEntry) });
 /** decision-<k>/chosen.json (decision Q4): the user's answer after the analysis, and the option it chose (null for free text). */

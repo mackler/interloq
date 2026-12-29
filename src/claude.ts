@@ -125,7 +125,8 @@ export const claudeEnv = (inherited: Readonly<Record<string, string | undefined>
  * Issue #276: `agent`, the agent the planner's calls are named by (a Claude Code reviewer's are `claudeReviewer`);
  * `model`, the model passed in place of the configured `claudeModel`; `effort`, the Agent SDK's reasoning effort, none by default.
  */
-export type ClaudePlannerOptions = Readonly<{ backgroundBoundMs: number; agent?: ClaudeAgent; model?: string | null; effort?: ReviewerEffort | null }>;
+/** Issue #296: `rulesRoot`, the installed Interloq directory a "readRules" call may read beside the project, or none. */
+export type ClaudePlannerOptions = Readonly<{ backgroundBoundMs: number; agent?: ClaudeAgent; model?: string | null; effort?: ReviewerEffort | null; rulesRoot?: string | null }>;
 export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Effect.Effect<PlannerShape, never, Sdk | Ui | Store | RunConfig> => Effect.gen(function* () {
   const sdk = yield* Sdk;
   const ui = yield* Ui;
@@ -246,12 +247,18 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
     return { hookSpecificOutput: { hookEventName: pre.hook_event_name, permissionDecision: "deny", permissionDecisionReason: prompts.inPlaceRecordsDenied(store.root) } };
   };
   /** The permission mode, hooks and permission callback of a planning call, by its capability (an exhaustive switch). */
-  const planningGuards = (capability: PlanningCapability, decider: DeciderShape): Readonly<{ permissionMode: Options["permissionMode"]; hooks: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]>; permission: (inCallback: InCallback) => CanUseTool }> => {
+  /** Issue #296: the directories a "readRules" call reads beside the project: the installed Interloq directory, unless it is the project. */
+  const rulesRoot = plannerOptions.rulesRoot ?? null;
+  const rulesDirectories: readonly string[] = rulesRoot === null || path.resolve(rulesRoot) === path.resolve(store.project) ? [] : [rulesRoot];
+  const readingGuards = (directories: readonly string[]) => ({ permissionMode: "default" as const, hooks: [{ hooks: [denyAllButReading] }], permission: () => readProjectPermission, ...(directories.length === 0 ? {} : { additionalDirectories: [...directories] }) });
+  const planningGuards = (capability: PlanningCapability, decider: DeciderShape): Readonly<{ permissionMode: Options["permissionMode"]; hooks: NonNullable<NonNullable<Options["hooks"]>["PreToolUse"]>; permission: (inCallback: InCallback) => CanUseTool; additionalDirectories?: string[] }> => {
     switch (capability) {
       case "readOnly":
         return { permissionMode: "default", hooks: [{ hooks: [denyAllButOutput] }], permission: () => readOnlyPermission };
       case "readProject":
-        return { permissionMode: "default", hooks: [{ hooks: [denyAllButReading] }], permission: () => readProjectPermission };
+        return readingGuards([]);
+      case "readRules":
+        return readingGuards(rulesDirectories);
       case "records":
         return { permissionMode: "default", hooks: [{ matcher: EDIT_TOOLS.join("|"), hooks: [restrictEdits] }], permission: planningPermission(decider) };
       case "inPlace":
@@ -604,7 +611,7 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
           prompt,
           purpose,
           purpose === "clarification" ? "tools" : "none",
-          { permissionMode: guards.permissionMode, outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) }, hooks: { PreToolUse: guards.hooks } },
+          { permissionMode: guards.permissionMode, outputFormat: { type: "json_schema", schema: agentJsonSchema(schema) }, hooks: { PreToolUse: guards.hooks }, ...(guards.additionalDirectories === undefined ? {} : { additionalDirectories: guards.additionalDirectories }) },
           guards.permission,
         );
         if (outcome.error !== null) {
@@ -717,3 +724,5 @@ export const makeClaudePlannerWith = (plannerOptions: ClaudePlannerOptions): Eff
 export const makeClaudePlanner: Effect.Effect<PlannerShape, never, Sdk | Ui | Store | RunConfig> = makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS });
 
 export const claudePlannerLayer: Layer.Layer<Planner, never, Sdk | Ui | Store | RunConfig> = Layer.effect(Planner, makeClaudePlanner);
+/** Issue #296: the planner whose "readRules" calls read `rulesRoot`, the installed Interloq directory, beside the project. */
+export const claudePlannerLayerWith = (rulesRoot: string | null): Layer.Layer<Planner, never, Sdk | Ui | Store | RunConfig> => Layer.effect(Planner, makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, rulesRoot }));

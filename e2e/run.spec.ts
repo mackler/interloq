@@ -1455,3 +1455,18 @@ test.describe("the tests of the repeatedLimitWait server, in order", () => {
     await toHaveEnded(page, "Completed", WHOLE_RUN_END_MS);
   });
 });
+
+test.describe("the tests of the amendment server, in order", () => {
+  test.describe.configure({ mode: "default" });
+  // Issue #296: a run sent back with recurring corrections drafts, reviews and files an amendment of the rule that
+  // failed before its ending is recorded; the page reads every event of the amendment's loop and shows its cycle.
+  test("(45) a send-back's amendment is reviewed on the rail and the run ends sent back, every frame read", async ({ page }) => {
+    test.setTimeout(RUN_SPEC_WHOLE_RUN_TEST_TIMEOUT_MS);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await startFromTab(page, url("amendment"), "implementation");
+    await toHaveEnded(page, "SentBack", WHOLE_RUN_END_MS);
+    // The verdict's review and the amendment's review, each converged in one cycle with no correction.
+    await expect(rail(page).getByText(loopSummary(1, 0, "converged"), { exact: true })).toHaveCount(2);
+    await expect(page.getByText(/could not be read|unreadable/i)).toHaveCount(0);
+  });
+});

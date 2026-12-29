@@ -5,7 +5,7 @@
 // the server halts every run in progress with its record, tells every tab it is ending, and ends with exit code 1,
 // by itself or at a hard deadline; the user starts it again with bin/ilcli web.
 
-import { Effect, Fiber, FileSystem, Layer } from "effect";
+import { Effect, Fiber, FileSystem, Layer, Option, Result } from "effect";
 import { HttpServer } from "effect/http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -13,12 +13,12 @@ import * as fs from "node:fs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { claudePlannerLayer } from "./claude.ts";
+import { claudePlannerLayerWith } from "./claude.ts";
 import { identify, parseMountinfo } from "./hostDir.ts";
-import { reviewerLayer } from "./reviewers.ts";
+import { reviewerLayerWith } from "./reviewers.ts";
 import { platformLayer } from "./platform.ts";
 import type { Wiring } from "./program.ts";
-import { liveTracker } from "./trackerLive.ts";
+import { liveRuleIssues, liveTracker } from "./trackerLive.ts";
 import { makeRunManager, SERVER_FAULT_GRACE_MS, SERVER_FAULT_INTERRUPT_MS } from "./runManager.ts";
 import { ServerFault } from "./errors.ts";
 import { firstProcessFault } from "./processFault.ts";
@@ -43,15 +43,21 @@ if (!fs.existsSync(indexFile)) {
 }
 
 const sdk = liveSdk();
+/** Issue #296: the installed Interloq directory, two levels above this module, whose rules an amendment reads. */
+const interloqRoot = fileURLToPath(new URL("..", import.meta.url));
+/** Issue #296: the filing of an amendment's issue, none where INTERLOQ_ISSUES_TOKEN is not set. */
+const ruleIssues = Result.getSuccess(liveRuleIssues());
 /** The live wiring of a run, with the run's web Ui. */
 const wiringOf = (ui: UiShape): Wiring => ({
   ui: Effect.succeed(ui),
   platform: platformLayer,
   sdk,
-  agents: Layer.mergeAll(claudePlannerLayer, reviewerLayer),
+  agents: Layer.mergeAll(claudePlannerLayerWith(interloqRoot), reviewerLayerWith(interloqRoot)),
   sharedConfig: fileURLToPath(new URL("../config.json", import.meta.url)),
   tracker: liveTracker,
   suite: suiteRunner(process.env),
+  interloqRoot,
+  ...Option.match(ruleIssues, { onNone: () => ({}), onSome: (layer) => ({ ruleIssues: layer }) }),
 });
 
 /** This start of the server (finding 12 of docs/gui-review.md): run and prompt numbers restart, the incarnation does not. */

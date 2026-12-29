@@ -9,11 +9,13 @@ import { CheckCommandInvalid, ConfigInvalid, DecisionFormatUnreadable, describe,
 import { heldTrackerEnv, noTrackerQuestion, readCommentsWithRetry, readWithRetry, type TrackerRetryEnv, writeWithRetry } from "./trackerRetry.ts";
 import { itemReturnOf, type Parking, type ReturnFacts, type RunEnding } from "./itemReturn.ts";
 import { lateFindings } from "./lateFindings.ts";
-import { abandonAfterSendBackLine, abandonedRecord, lateFindingsLine, blankItemText, defectRecord, haltRecord, itemNotReturnedLine, itemReturnedLine, itemStartedLine, runTimeText, TRANSPORT_ANSWERS, serverFaultRecord, sessionsLine, sectionMalformedText, taskFinishedLine } from "./prompts.ts";
+import { amendmentStoppedLine, abandonAfterSendBackLine, abandonedRecord, lateFindingsLine, blankItemText, defectRecord, haltRecord, itemNotReturnedLine, itemReturnedLine, itemStartedLine, runTimeText, TRANSPORT_ANSWERS, serverFaultRecord, sessionsLine, sectionMalformedText, taskFinishedLine } from "./prompts.ts";
 import { type ImplementationEnd, implementationRun, type RefinementEnd, type RefinementSource, refinementRun, run, type UsedPreparation } from "./run.ts";
 import { preparationOf } from "./preparedComments.ts";
+import { isOwnRepository, type RecurringCorrections } from "./amendment.ts";
+import { amendFailedRule } from "./amendRule.ts";
 import type { AgentSdk } from "./sdk.ts";
-import { OpenQuestions, type OpenQuestionsShape, Planner, type Reviewer, RunConfig, RunKind, Sdk, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, Tracker, type TrackerError, type TrackerShape, Ui, type UiShape } from "./services.ts";
+import { OpenQuestions, type OpenQuestionsShape, Planner, type Reviewer, RuleIssues, type RuleIssuesShape, RunConfig, RunKind, Sdk, Store, type StoreShape, SuiteRunner, type SuiteRunnerShape, Tracker, type TrackerError, type TrackerShape, Ui, type UiShape } from "./services.ts";
 import { type Config, finalCommandsOf, NO_STEP_CHECKS, type StepChecks, stepChecksOf, type TermsMode } from "./schema.ts";
 import { type CompletedWork, type ConcludedEnding, exitCodeOfEnding, type ItemReturn, type ReturnCheck } from "./ending.ts";
 import { fileOf, loadSourcedConfig } from "./config.ts";
@@ -29,6 +31,9 @@ import type { ItemComment, ItemId, TrackerItem } from "./tracker.ts";
 import { refinementTaskText } from "./itemComments.ts";
 import { listedState, type RunMode } from "./runMode.ts";
 import { type ItemText, itemTextOfItem, readRefinement, type Refinement, type SectionMalformed } from "./refinement.ts";
+
+/** Issue #296: the installed Interloq directory, two levels above this module, where the wiring names none. */
+const INSTALLED_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** What the program is wired to: the Ui, the platform, the SDKs and the agents. */
 export type Wiring = Readonly<{
@@ -54,6 +59,18 @@ export type Wiring = Readonly<{
   openQuestions?: (openQuestions: OpenQuestionsShape) => OpenQuestionsShape;
   /** Issue #44: a test's observation of the run's conclusion, called once it is concluded; none live. */
   observeConclusion?: (conclusion: Conclusion) => Effect.Effect<void>;
+  /**
+   * Issue #296: the filing of an amendment's issue in Interloq's repository (live: liveRuleIssues), absent where
+   * INTERLOQ_ISSUES_TOKEN is not set, in which case the amendment is written to the run's records and not filed.
+   */
+  ruleIssues?: Layer.Layer<RuleIssues>;
+  /** Issue #296: the installed Interloq directory whose rules the amendment reads (live: two levels above src/web.ts). */
+  interloqRoot?: string;
+  /**
+   * Issue #296: a test's seam standing in for #295's send-back answer: where set, a send-back's recurring corrections
+   * are these; none live, so the amendment is unreachable in a real run until #295 supplies them.
+   */
+  sendBackRecurrence?: RecurringCorrections;
 }>;
 
 /**
@@ -656,6 +673,25 @@ const programWith = (
             Effect.provide(context),
             Effect.map((end) => ({ mode: "implementation", end }) as const),
           );
+    /**
+     * Issue #296: at a send-back with recurring corrections, the amendment of the rule that failed, before the ending is
+     * recorded: interruptible (Stop task) and raced with a q answer beside the run, either of which stops it alone with
+     * its line; whatever becomes of it, the run's ending is the send-back's.
+     */
+    const withAmendment = (end: Extract<ImplementationEnd, { _tag: "SentBack" }>, restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const recurrence = wiring.sendBackRecurrence ?? end.recurrence;
+        if (recurrence === null) return;
+        const input = { recurrence, root: records.root, interloqRoot: wiring.interloqRoot ?? INSTALLED_ROOT, own: isOwnRepository(config.tracker) };
+        const amend = (issues: Option.Option<RuleIssuesShape>) => amendFailedRule({ recurring: input.recurrence, root: input.root, interloqRoot: input.interloqRoot, own: input.own }, issues).pipe(Effect.provide(context));
+        const amendment = wiring.ruleIssues === undefined ? amend(Option.none()) : Effect.flatMap(RuleIssues, (shape) => amend(Option.some(shape))).pipe(Effect.provide(wiring.ruleIssues));
+        const quittedBeside = Context.get(context, OpenQuestions).quitted;
+        const done = yield* Effect.exit(restore(Effect.raceFirst(amendment, quittedBeside)));
+        if (Exit.isFailure(done)) {
+          yield* ui.say(amendmentStoppedLine);
+          yield* records.converse(`${amendmentStoppedLine}\n\n`).pipe(Effect.ignore);
+        }
+      });
     // The race with the server's fault is inside onInterrupt, so a body ended by the fault does not say INTERRUPTED;
     // only an interruption of the whole run (Stop task) does. W2-R1-1 of issue #192: the body alone is interruptible;
     // everything after it (the item's return, the records of the ending, what is said) runs uninterruptibly, so a Stop
@@ -667,6 +703,8 @@ const programWith = (
         const quitted = Context.get(context, OpenQuestions).quitted;
         const exit = yield* restore(Effect.raceFirst(Effect.raceFirst(body, quitted), fault)).pipe(Effect.onInterrupt(() => interruptedFromOutside), Effect.exit);
         if (Exit.isSuccess(exit)) {
+          const ended = exit.value;
+          if (ended.mode === "implementation" && ended.end._tag === "SentBack") yield* withAmendment(ended.end, restore);
           if (exit.value.mode === "implementation") {
             const end = exit.value.end;
             yield* measureLine(records);

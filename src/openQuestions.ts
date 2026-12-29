@@ -53,6 +53,7 @@ export const makeOpenQuestions: Effect.Effect<OpenQuestionsShape, never, Scope.S
     takeAfterLoop: step(R.takenAfterLoop),
     withdrawOwned: (owner) => withdrawing((r) => R.withdrawnOwned(r, owner)),
     withdrawAll: withdrawing(R.withdrawnAll),
+    withdrawWhere: (subject) => withdrawing((r) => R.withdrawnWhere(r, subject)),
     quit: (e) => Effect.asVoid(Deferred.fail(ended, e)),
     fail: (e) => Effect.asVoid(Deferred.fail(ended, e)),
     quitted: Deferred.await(ended),

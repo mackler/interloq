@@ -938,3 +938,11 @@ test("CorrectionsMade round-trips and refuses a non-integer round; a Corrections
   const legacyFrame = { type: "event", run: 1, seq: 0, time: T, event: { _tag: "Notified", event: legacy } };
   assert.deepEqual(decoded(decodeServer(JSON.stringify(legacyFrame))), { ...legacyFrame, event: { _tag: "Notified", event: { ...legacy, outcomeFollows: false } } });
 });
+
+// Issue #296: the amendment's review loop's events decode in the page.
+test("a ReviewReceived and a LoopFinished of the subject amendment decode", () => {
+  for (const event of [{ _tag: "ReviewReceived", subject: "amendment", round: 1, review: { issues: [] }, counted: 0 }, { _tag: "LoopFinished", subject: "amendment", result: "converged" }]) {
+    const decoded = decodeServer(JSON.stringify({ type: "event", run: 1, seq: 0, time: "2026-12-29T00:00:00.000Z", event: { _tag: "Notified", event } }));
+    assert.ok(Result.isSuccess(decoded), Result.isFailure(decoded) ? decoded.failure : "");
+  }
+});

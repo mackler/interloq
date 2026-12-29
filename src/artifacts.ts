@@ -9,12 +9,12 @@ import type { RunMode } from "./runMode.ts";
  * A reviewed subject: the question list, the requirements, the plan of one planning phase, the work of one execution
  * phase (the work review), or the analysis of decision k (decision support, numbered across the run).
  */
-export type SubjectId = "update" | "questions" | "questionReading" | "terms" | "requirements" | Readonly<{ plan: number }> | Readonly<{ work: number }> | Readonly<{ decision: number }> | Readonly<{ verdict: number }>;
+export type SubjectId = "update" | "amendment" | "questions" | "questionReading" | "terms" | "requirements" | Readonly<{ plan: number }> | Readonly<{ work: number }> | Readonly<{ decision: number }> | Readonly<{ verdict: number }>;
 /**
  * A subject whose phase follows from its identity; a decision's phase is where it took place, which its identity does
  * not say, and so is a verdict's (issue #186: numbered across the run, given at a planning phase or an execution phase).
  */
-export type PhasedSubject = Exclude<SubjectId, Readonly<{ decision: number }> | Readonly<{ verdict: number }>>;
+export type PhasedSubject = Exclude<SubjectId, Readonly<{ decision: number }> | Readonly<{ verdict: number }> | "amendment">;
 
 export type Artifact =
   | Readonly<{ kind: "conversation" | "decisions" | "feedback" | "usage" | "questions" | "terms" | "requirements" | "plan" | "planFile" | "checkpoint" | "config" | "parked" | "issue" | "issueBefore" | "cited" }>
@@ -56,6 +56,12 @@ export type Artifact =
   | Readonly<{ kind: "decisionQuestion" | "analysis" | "analysisWrite" | "chosen"; decision: number }>
   /** Issue #186: verdict n, Claude Code's verdict that the item is not refined, the verdict subject's reviewed file. */
   | Readonly<{ kind: "verdict"; verdict: number }>
+  /**
+   * Issue #296: amendment/draft.json, the draft of an amendment of a rule that failed (the amendment subject's reviewed
+   * file), amendment/issue.json, Interloq's record of its filing, and amendment/unfiled.md, the issue's title and body
+   * where it could not be filed or confirmed.
+   */
+  | Readonly<{ kind: "amendmentDraft" | "amendmentFiling" | "amendmentUnfiled" }>
   /** Issue #98: an option's picture, figures/<sha256 of its markup>.svg, which conversation.md links. */
   | Readonly<{ kind: "figure"; figure: Figure }>;
 
@@ -111,6 +117,8 @@ export const phaseOf = (subject: PhasedSubject): number => (typeof subject !== "
 export const subjectDir = (subject: SubjectId): string =>
   subject === "update"
     ? "update-check"
+    : subject === "amendment"
+    ? "amendment"
     : subject === "questions"
     ? "question-review"
     : subject === "questionReading"
@@ -133,6 +141,7 @@ const DECISION_DIR = /^decision-([1-9][0-9]*)$/;
 /** The subject of a subdirectory name, or null for a name that is not one. */
 export const subjectOf = (dirName: string): SubjectId | null => {
   if (dirName === "update-check") return "update";
+  if (dirName === "amendment") return "amendment";
   if (dirName === "question-review") return "questions";
   if (dirName === "question-reading") return "questionReading";
   if (dirName === "terms-review") return "terms";
@@ -150,6 +159,8 @@ export const subjectOf = (dirName: string): SubjectId | null => {
 export const reviewedFile = (subject: SubjectId): Artifact =>
   subject === "update"
     ? { kind: "issue" }
+    : subject === "amendment"
+    ? { kind: "amendmentDraft" }
     : subject === "questions" || subject === "terms" || subject === "requirements"
     ? { kind: subject }
     : subject === "questionReading"
@@ -192,6 +203,8 @@ export const pathOf = (artifact: Artifact): string => {
     case "log":
       return artifact.subject === "update"
         ? "update-log.json"
+        : artifact.subject === "amendment"
+        ? "amendment-log.json"
         : artifact.subject === "questions"
         ? "questions-log.json"
         : artifact.subject === "questionReading"
@@ -253,6 +266,12 @@ export const pathOf = (artifact: Artifact): string => {
       return `decision-${artifact.decision}/chosen.json`;
     case "verdict":
       return `verdict-${artifact.verdict}/verdict.json`;
+    case "amendmentDraft":
+      return "amendment/draft.json";
+    case "amendmentFiling":
+      return "amendment/issue.json";
+    case "amendmentUnfiled":
+      return "amendment/unfiled.md";
     case "figure":
       // The one source of the path, which the record's link uses too (figureMarkdown of src/render.ts).
       return figureFileOf(artifact.figure);
@@ -260,8 +279,8 @@ export const pathOf = (artifact: Artifact): string => {
       return FIXED[artifact.kind];
   }
 };
-/** The nine issue logs (one subject of each; issue #186 adds the verdicts', issue #216 the update's, issue #166 the question reading's). */
-export const LOG_SUBJECTS: readonly SubjectId[] = [{ plan: 1 }, "update", "questions", "questionReading", "terms", "requirements", { work: 1 }, { decision: 1 }, { verdict: 1 }];
+/** The ten issue logs (one subject of each; issue #186 adds the verdicts', issue #216 the update's, issue #166 the question reading's, issue #296 the amendment's). */
+export const LOG_SUBJECTS: readonly SubjectId[] = [{ plan: 1 }, "update", "questions", "questionReading", "terms", "requirements", { work: 1 }, { decision: 1 }, { verdict: 1 }, "amendment"];
 
 /**
  * Whether a path relative to a run's records directory is a record that a read-only call must leave unchanged (finding

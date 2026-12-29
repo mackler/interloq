@@ -388,6 +388,27 @@ export type PlanOnly = typeof PlanOnly.Type;
 export const VerdictResponse = Schema.Struct({ ...plannerResponseFields, missing: Schema.String });
 export type VerdictResponse = typeof VerdictResponse.Type;
 
+// Issue #296: an amendment of the rule of src/prompts.ts that should have prevented a run's recurring corrections, or a
+// new rule where none exists, with its reason and the decided behaviors it touches. Plain strings, no minItems: the
+// program's validation (src/amendment.ts) refuses blank values, with the repair turn of behavior 10.
+export const AmendedRule = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("existing"), name: Schema.String, amended_wording: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("none"), new_rule: Schema.String }),
+]);
+export type AmendedRule = typeof AmendedRule.Type;
+export const AmendmentDraft = Schema.Struct({ rule: AmendedRule, reason: Schema.String, decided_behaviors: Schema.Array(Schema.String) });
+export type AmendmentDraft = typeof AmendmentDraft.Type;
+const amendmentDraftField = { draft: AmendmentDraft };
+/** The drafting call's reply. */
+export const AmendmentReply = Schema.Struct(amendmentDraftField);
+export type AmendmentReply = typeof AmendmentReply.Type;
+/** The response to a review of the draft, the whole draft returned every time. */
+export const AmendmentResponse = Schema.Struct({ ...plannerResponseFields, ...amendmentDraftField });
+export type AmendmentResponse = typeof AmendmentResponse.Type;
+/** The application of the developer's decisions to the draft. */
+export const AmendmentApplied = Schema.Struct(amendmentDraftField);
+export type AmendmentApplied = typeof AmendmentApplied.Type;
+
 /** What the program records of a step (G-R1-2): reported started or done by report_step, unfinished when a call ended with it started. */
 export const StepStatus = Schema.Literals(["pending", "started", "done", "unfinished"]);
 export const RecordedStep = Schema.Struct({ ...PlanStep.fields, status: StepStatus });
@@ -502,7 +523,7 @@ export const DecisionResponse = Schema.Struct({ ...plannerResponseFields, ...cor
  * decodes it, src/uiEvents.ts types it). Its order is the decoder's: a response with more fields comes before the
  * planner's, which every other one extends.
  */
-export const LoopResponse = Schema.Union([QuestionListResponse, TermsResponse, DecisionResponse, PlanResponse, WorkResponse, UpdateResponse, VerdictResponse, RequirementsResponse, PlannerResponse]);
+export const LoopResponse = Schema.Union([QuestionListResponse, TermsResponse, DecisionResponse, PlanResponse, WorkResponse, UpdateResponse, VerdictResponse, AmendmentResponse, RequirementsResponse, PlannerResponse]);
 export type LoopResponse = typeof LoopResponse.Type;
 /** The output of applying the user's decisions to an analysis. */
 export const DecisionApplied = Schema.Struct({ analysis: DecisionAnalysis });

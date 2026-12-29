@@ -79,7 +79,8 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    */
   respondSession: RespondSession;
   /** The call that applies the user's decisions; its prompt does not depend on the round. */
-  applyDecisions: Readonly<{ prompt: (root: RunRoot) => string; schema: Schema.Decoder<D>; after: ((output: D) => Effect.Effect<void, RunError, Store | Ui>) | null; validate: ValidationSource<D> }>;
+  /** Issue #296: `capability`, the application's capability, "records" where absent. */
+  applyDecisions: Readonly<{ prompt: (root: RunRoot) => string; schema: Schema.Decoder<D>; after: ((output: D) => Effect.Effect<void, RunError, Store | Ui>) | null; validate: ValidationSource<D>; capability?: PlanningCapability }>;
   /**
    * Issue #267: at a review with no counted issue of a collecting review whose every pending correction both agents
    * stated `records`, the amendment of the execution's report that applies them, with the cycle at whose end the batch is
@@ -530,7 +531,7 @@ export const applyDecisions = <R extends PlannerResponse, D>(subject: Subject<R,
   Effect.gen(function* () {
     // Issue #285: a held subject's refusal halts; every other is replayed from its session's opening.
     const replay = subject.respondSession === "held" ? HALTS : yield* phaseReplay;
-    const call = yield* planningCall(subject.applyDecisions.prompt((yield* Store).root), subject.applyDecisions.schema, "planning", "records", yield* resolveValidation(subject.applyDecisions.validate), null, ASK, replay);
+    const call = yield* planningCall(subject.applyDecisions.prompt((yield* Store).root), subject.applyDecisions.schema, "planning", subject.applyDecisions.capability ?? "records", yield* resolveValidation(subject.applyDecisions.validate), null, ASK, replay);
     if (subject.applyDecisions.after !== null) yield* subject.applyDecisions.after(call.output);
   });
 
@@ -628,8 +629,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     /** One part a cycle: its raw reply in review-<n>.json and its restart line naming no part, as before issue #252. */
     const single = partPrompts.length === 1;
     type PartThread = Readonly<{ part: prompts.ReviewPart; prompt: ReviewPartPrompt["prompt"]; shortened: ReviewPartPrompt["shortened"]; key: string; session: Ref.Ref<ReviewSession>; inputs: Ref.Ref<readonly (number | null)[]> }>;
+    /** Issue #296: the reviewer's sessions for this loop's subject, where its sessions differ by subject. */
+    const startSession = reviewer.startFor === undefined ? reviewer.startPhase : reviewer.startFor(id);
+    const fallbackSession = reviewer.fallbackFor === undefined ? reviewer.fallback : reviewer.fallbackFor === null ? null : reviewer.fallbackFor(id);
     const parts: PartThread[] = [];
-    for (const p of partPrompts) parts.push({ part: p.part, prompt: p.prompt, shortened: p.shortened, key: prompts.reviewPartKey(p.part), session: yield* Ref.make(yield* reviewer.startPhase), inputs: yield* Ref.make<readonly (number | null)[]>([]) });
+    for (const p of partPrompts) parts.push({ part: p.part, prompt: p.prompt, shortened: p.shortened, key: prompts.reviewPartKey(p.part), session: yield* Ref.make(yield* startSession), inputs: yield* Ref.make<readonly (number | null)[]>([]) });
     /**
      * The document this loop last showed (issue #86). It is shown before every review, so a loop's first proposal is on
      * the page before Codex's first review and the diff shown is the one Codex reviews, and after every step that may
@@ -675,7 +679,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const announced = yield* Ref.make(false);
     /** A new session from the reviewer this loop now uses: the fallback once the loop fell back, the configured one before. */
     const newSession = Effect.gen(function* () {
-      return (yield* Ref.get(fellBack)) && reviewer.fallback !== null ? yield* reviewer.fallback : yield* reviewer.startPhase;
+      return (yield* Ref.get(fellBack)) && fallbackSession !== null ? yield* fallbackSession : yield* startSession;
     });
     /**
      * Issue #276: moves a part onto a fallback session, its inputs counted afresh. `declined` is Codex's message where
@@ -686,10 +690,10 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      */
     const toFallback = (part: PartThread, round: number, declined: string | null) =>
       Effect.gen(function* () {
-        if (reviewer.fallback === null) return;
+        if (fallbackSession === null) return;
         const announce = declined !== null && !(yield* Ref.getAndSet(announced, true));
         yield* Ref.set(fellBack, true);
-        const session = yield* reviewer.fallback;
+        const session = yield* fallbackSession;
         yield* Ref.set(part.session, session);
         yield* Ref.set(part.inputs, []);
         if (announce) {
@@ -723,7 +727,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         const projectBefore = yield* store.projectSnapshot();
         // Issue #276: the records guard of a read-only call over a turn a Claude Code reviewer makes (behavior 3); taken
         // wherever a fallback may take the turn over within this call.
-        const recordsGuarded = reviewer.fallback !== null || (yield* Ref.get(thread.session)).agent !== "codex";
+        const recordsGuarded = fallbackSession !== null || (yield* Ref.get(thread.session)).agent !== "codex";
         const recordsBefore = recordsGuarded ? yield* store.recordsBaseline() : null;
         const fileBefore = yield* store.fileHash(id);
         // The bytes of the reviewed artifact too: a work review's fileHash is recomputed from the project and
@@ -775,7 +779,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
         /** Whether an attempt of this logical turn was made. */
         const attempted = yield* Ref.make(false);
         /** Whether the loop fell back to the fallback reviewer, through this part or another. */
-        const fallenBack = Ref.get(fellBack).pipe(Effect.map((fell) => fell && reviewer.fallback !== null));
+        const fallenBack = Ref.get(fellBack).pipe(Effect.map((fell) => fell && fallbackSession !== null));
         const turn: Effect.Effect<ReviewReply, Exclude<Effect.Error<ReturnType<ReviewSession["review"]>>, CodexThreadNotResumable | CodexContextFull | ReviewSessionTooLong> | Effect.Error<typeof check>> = Effect.suspend(() =>
           Effect.gen(function* () {
             const repeated = yield* Ref.getAndSet(attempted, true);
@@ -787,7 +791,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               const failure = reply.failure;
               // Issue #276 (requirements Q1): Codex declined for a limit and a fallback reviewer is configured: the turn
               // is made again at once on a fallback session, with the round's new-thread prompt, inside this attempt.
-              if (failure._tag === "UsageLimited" && session.agent === "codex" && reviewer.fallback !== null) {
+              if (failure._tag === "UsageLimited" && session.agent === "codex" && fallbackSession !== null) {
                 yield* movedToFallback(failure.message);
                 return yield* turn;
               }
@@ -806,7 +810,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
               if (failure._tag === "CodexContextFull") {
                 const heldEarlier = failure.thread !== null;
                 const refusals = yield* Ref.get(firstRefusals);
-                const step = contextFullStep({ heldEarlier, firstRefusals: refusals, shortenable: thread.shortened !== null, fallback: reviewer.fallback !== null });
+                const step = contextFullStep({ heldEarlier, firstRefusals: refusals, shortenable: thread.shortened !== null, fallback: fallbackSession !== null });
                 if (!heldEarlier) yield* Ref.set(firstRefusals, refusals + 1);
                 if (step === "halt") return yield* Effect.fail(new CodexCallFailed({ message: prompts.contextFullHaltText(failure.message, refusals + 1) }));
                 const line = prompts.contextFullLine(heading, round, failure.thread, failure.message, step, shownPart);

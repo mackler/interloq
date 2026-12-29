@@ -65,3 +65,5 @@ export const takenAfterLoop = (r: Registry): readonly [readonly Answered[], Regi
 export const withdrawnOwned = (r: Registry, owner: DisputeOwner): readonly [Withdrawn, Registry] => withdrawing(r, owns(owner));
 /** Every dispute withdrawn (the run's end, a send-back), the same way. */
 export const withdrawnAll = (r: Registry): readonly [Withdrawn, Registry] => withdrawing(r, () => true);
+/** Issue #296: every entry of one subject's disputes, open or answered, removed in one step (the amendment's, at its end). */
+export const withdrawnWhere = (r: Registry, subject: SubjectId): readonly [Withdrawn, Registry] => withdrawing(r, (e) => JSON.stringify(e.dispute.subject) === JSON.stringify(subject));

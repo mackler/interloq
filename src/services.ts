@@ -10,7 +10,7 @@ import type { AgentUnreachable, ClaudeCallFailed, ClaudeSessionTooLong, CodexCal
 import type { RunRoot, SubjectId } from "./artifacts.ts";
 import type { Figure } from "./figure.ts";
 import type { RunMode } from "./runMode.ts";
-import type { Baseline, CheckpointPoint, RoundRecord, VerdictRecord } from "./records.ts";
+import type { AmendmentFilingRecord, Baseline, CheckpointPoint, RoundRecord, VerdictRecord } from "./records.ts";
 import type { EarlierPlan } from "./earlierPlan.ts";
 import type { PhaseTestFirst } from "./stepRecord.ts";
 import type { DecisionEvent } from "./reviewState.ts";
@@ -25,7 +25,9 @@ import type { ContextRequest } from "./prompts.ts";
 import type { ContextWritten } from "./question.ts";
 import type { LimitWait, LimitWaitBegan, CallFailure, RateLimitNotice, UsageLine, UsageLines } from "./usage.ts";
 import type { AgentSdk } from "./sdk.ts";
-import type { CitedItem, CommentId, ItemComment, ItemId, ItemState, TrackerItem } from "./tracker.ts";
+import type { CitedItem, CommentId, ItemComment, ItemId, ItemState, ItemUrl, TrackerItem } from "./tracker.ts";
+import type { AmendmentIssue } from "./amendment.ts";
+import type { CommentKey } from "./itemComments.ts";
 import type { ItemText, Refinement } from "./refinement.ts";
 import type { Change, OwnWrite, RecordsSnapshot, Snapshot } from "./snapshot.ts";
 import type { OutputEvent } from "./liveOutput.ts";
@@ -152,7 +154,11 @@ export type PlanningResult = Readonly<{ output: unknown; costUsd: number | null;
  * "inPlace" may edit the project, run commands and commit, under the execution's permission mode, and may neither edit
  * the run's records nor ask (the code review's corrections made in place, issue #269).
  */
-export type PlanningCapability = "records" | "readOnly" | "readProject" | "inPlace";
+/**
+ * Issue #296: "readRules" is "readProject" with the installed Interloq directory readable beside the project (the SDK's
+ * additionalDirectories), for the calls of the amendment of a rule alone, which read Interloq's own rules.
+ */
+export type PlanningCapability = "records" | "readOnly" | "readProject" | "readRules" | "inPlace";
 /** Issue #285: what a new session is given in place of a refused execution request's text (`sent`). */
 export type ExecRenewal = (sent: string) => string;
 export interface PlannerShape {
@@ -203,6 +209,13 @@ export interface ReviewerShape {
    * review Codex declines for a limit; null where none is configured.
    */
   readonly fallback: Effect.Effect<ReviewSession, ReviewerStartError> | null;
+  /**
+   * Issue #296: a session started for a loop's subject, where the reviewer's sessions differ by subject (a Claude Code
+   * reviewer's sessions of the amendment read the installed Interloq directory); startPhase where absent.
+   */
+  readonly startFor?: (subject: SubjectId) => Effect.Effect<ReviewSession, ReviewerStartError>;
+  /** Issue #296: the fallback's session started for a loop's subject; fallback where absent. */
+  readonly fallbackFor?: ((subject: SubjectId) => Effect.Effect<ReviewSession, ReviewerStartError>) | null;
 }
 export class Reviewer extends Context.Service<Reviewer, ReviewerShape>()("plan-review/Reviewer") {}
 
@@ -250,6 +263,19 @@ export interface TrackerShape {
   deleteComment(id: ItemId, comment: CommentId): Effect.Effect<void, TrackerError>;
 }
 export class Tracker extends Context.Service<Tracker, TrackerShape>()("plan-review/Tracker") {}
+
+/** Issue #296: an issue filed in Interloq's repository, its number and its page. */
+export type FiledIssue = Readonly<{ number: number; url: ItemUrl | null }>;
+/**
+ * Issue #296: the filing of an amendment of a rule as an issue of Interloq's own repository (requirements Q1), beside
+ * the services and not one of them, as Tracker is not. `open` is not idempotent; `find` is the issue whose marker
+ * carries the key, by which a filing whose answer was lost is reconciled.
+ */
+export interface RuleIssuesShape {
+  open(issue: AmendmentIssue): Effect.Effect<FiledIssue, TrackerError>;
+  find(key: CommentKey): Effect.Effect<Option.Option<FiledIssue>, TrackerError>;
+}
+export class RuleIssues extends Context.Service<RuleIssues, RuleIssuesShape>()("plan-review/RuleIssues") {}
 
 /**
  * Issue #162 (requirements G-R1-1, F1): the runner of the project's whole suite after the review of the work finds nothing left to correct. A port
@@ -525,6 +551,13 @@ export interface StoreShape {
   /** Issue #186: verdict n as it now stands, its reviewed file (`verdict-<n>/verdict.json`). */
   saveVerdict(verdict: number, record: VerdictRecord): Effect.Effect<void, StoreError>;
   loadVerdict(verdict: number): Effect.Effect<VerdictRecord, StoreError>;
+  /** Issue #296: amendment/draft.json, the draft of an amendment of a rule, the amendment subject's reviewed file. */
+  saveAmendmentDraft(draft: SchemaModule.AmendmentDraft): Effect.Effect<void, StoreError>;
+  loadAmendmentDraft(): Effect.Effect<SchemaModule.AmendmentDraft, StoreError>;
+  /** Issue #296: amendment/issue.json, Interloq's record of the filing of the amendment's issue. */
+  saveAmendmentFiling(record: AmendmentFilingRecord): Effect.Effect<void, StoreError>;
+  /** Issue #296: amendment/unfiled.md, the issue's title and body where it could not be filed or confirmed. */
+  saveUnfiledAmendment(markdown: string): Effect.Effect<void, StoreError>;
   /** The user's choice after decision k (`decision-<k>/chosen.json`, decision Q4). */
   saveChoice(decision: number, choice: Choice): Effect.Effect<void, StoreError>;
   /** The texts of requirements.md and plan.md, null where one does not exist: the context of a decision (decision Q3). */
@@ -602,6 +635,8 @@ export type OpenQuestionsShape = Readonly<{
   withdrawOwned: (owner: DisputeOwner) => Effect.Effect<Withdrawn>;
   /** The same for every dispute (the run's end, a send-back). */
   withdrawAll: Effect.Effect<Withdrawn>;
+  /** Issue #296: one subject's disputes, open or answered, removed in one step, then their producers interrupted. */
+  withdrawWhere: (subject: SubjectId) => Effect.Effect<Withdrawn>;
   /** A question beside the run answered "q" or "/quit". */
   quit: (e: UserStopped) => Effect.Effect<void>;
   /** A beside question's producer that failed. */

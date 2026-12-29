@@ -412,3 +412,16 @@ test("S14: withCycleNote appends the note after a blank line, and leaves the pro
   assert.equal(withCycleNote("repair", null), "repair");
   assert.equal(withCycleNote("repair", "the note"), "repair\n\nthe note");
 });
+
+// Issue #296 (S10): the application of the developer's decisions takes the subject's capability, "records" where absent.
+import { applyDecisions } from "../src/review.ts";
+import { verdictSubject } from "../src/subjects.ts";
+test("an application of decisions is made with the subject's capability, or records where it names none", async () => {
+  const base = verdictSubject(1, 1, { kind: "planning", n: 1 }, { _tag: "FirstPlan" }, false);
+  for (const [capability, expected] of [[undefined, "records"], ["readRules", "readRules"]] as const) {
+    const { layer, probe } = testLayer(tempRepo(), { steps: [{ output: { plan: { stages: [] } } }] });
+    const subject = { ...base, applyDecisions: { ...base.applyDecisions, ...(capability === undefined ? {} : { capability }) } };
+    await Effect.runPromise(Effect.flatMap(Store, (store) => store.init("task")).pipe(Effect.andThen(applyDecisions(subject)), Effect.provide(layer)));
+    assert.deepEqual(probe.planner.capabilities, [expected]);
+  }
+});

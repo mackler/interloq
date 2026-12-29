@@ -30,6 +30,7 @@ import { analysisTexts, planTexts, questionListTexts, termsTexts } from "./keptC
 import { type ReviewedTree, Store, Ui } from "./services.ts";
 import type { VerdictRecord } from "./records.ts";
 import { verdictResponseValidation, verdictValidation } from "./verdictValidation.ts";
+import { amendmentValidation, renderedDraft } from "./amendment.ts";
 import { issueApplyValidation, issueUpdateValidation, protectionAfterDecisions, protectionAfterResponse } from "./issueUpdate.ts";
 
 /** Records the list as questions.json after normalisation: an invalid list halts, and a dropped default is noted in the conversation. */
@@ -613,3 +614,48 @@ export const firstPlanValidation =
     if (reply.kind === "plan") return Result.map(planValidation(root, previous)(reply.plan), ({ value, notes }) => ({ value: { reply: { ...reply, plan: value } }, notes }));
     return Result.map(verdictValidation<S.NotRefinedVerdict>()(reply), ({ value, notes }) => ({ value: { reply: value }, notes }));
   };
+
+/**
+ * Issue #296: the amendment of a rule that failed to prevent a run's recurring corrections, reviewed by Codex in rounds.
+ * Its responses continue the drafting call's session, read the installed Interloq directory ("readRules"), and return the
+ * whole draft, which is saved as amendment/draft.json; a disagreement is put to the developer beside the run.
+ * `sources`, the project's records a run of another project may not quote (requirements Q3), null in Interloq's own.
+ */
+export function amendmentSubject(phase: number, own: boolean, sources: readonly string[] | null): Subject<S.AmendmentResponse, S.AmendmentApplied> {
+  const id: SubjectId = "amendment";
+  const validation = amendmentValidation<S.AmendmentResponse>(own ? null : sources);
+  const saveDraft = (output: { readonly draft: S.AmendmentDraft }) => Effect.flatMap(Store, (store) => store.saveAmendmentDraft(output.draft));
+  return {
+    id,
+    respondSession: "continued",
+    phase,
+    heading: subjectHeading(id),
+    fileLabel: "draft.json",
+    reviewPrompt: (root, round, thread) => prompts.amendmentReviewPrompt(root, round, thread, own),
+    respond: {
+      byPath: null,
+      prompt: (root, round) => prompts.amendmentRespondPrompt(root, round, own),
+      schema: S.AmendmentResponse,
+      after: saveDraft,
+      capability: "readRules",
+      validate: bothValidations(userQuestionsValidation<S.AmendmentResponse>(), validation),
+    },
+    applyDecisions: { prompt: (root) => prompts.amendmentApplyDecisionsPrompt(root), schema: S.AmendmentApplied, after: saveDraft, validate: amendmentValidation<S.AmendmentApplied>(own ? null : sources), capability: "readRules" },
+    amend: null,
+    amendRecords: null,
+    correctInPlace: null,
+    reviewNote: null,
+    batchPart: null,
+    refreshAfterBatch: null,
+    proceed: "File the draft as it stands",
+    onAcceptance: "continue",
+    leaveOnDecision: false,
+    onUnchanged: "corrective",
+    disputesSettledBy: "user",
+    reviewSchema: S.Review,
+    reviewParts: null,
+    prepare: null,
+    keepsCorrections: null,
+    document: Effect.map(Effect.flatMap(Store, (store) => store.loadAmendmentDraft()), (draft): ShownDocument => ({ _tag: "Markdown", text: renderedDraft(draft) })),
+  };
+}

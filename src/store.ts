@@ -11,7 +11,7 @@ import { ExecOutcome, InPlaceCorrectionFile, ReportAmendmentFile, WorkReview, Is
 import type { PhaseTestFirst } from "./stepRecord.ts";
 import { renderPlanMarkdown } from "./plan.ts";
 import type { Platform } from "./platform.ts";
-import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
+import { AnalysisFile, Baseline, ReviewedTreeFile, RoundFile, type RoundRecord, TermsFile, VerdictFile, AmendmentDraftFile, type CheckpointPoint, questionsFile, type WaitingNote, readLog, readQuestions, readUsage, serializeReply, VERSION } from "./records.ts";
 import { renderDecision, renderFeedback, subjectHeading } from "./render.ts";
 import { type ConversationEntry, type ProjectPath, type RawReplyKind, type RecordPath, Store, type StoreError, type StoreShape, type WaitRecordKey } from "./services.ts";
 import type { CodeReviewRecord } from "./lateFindings.ts";
@@ -977,6 +977,13 @@ export const makeStore = (projectDir: string, root: RunRoot, ignorePaths: readon
         const file = at({ kind: "verdict", verdict });
         return readText(file).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(file, VerdictFile, text))), Effect.map((f) => f.verdict));
       },
+      saveAmendmentDraft: (draft) => saveRecord({ kind: "amendmentDraft" }, { version: VERSION, draft }),
+      loadAmendmentDraft: () => {
+        const file = at({ kind: "amendmentDraft" });
+        return readText(file).pipe(Effect.flatMap((text) => Effect.fromResult(decodeText(file, AmendmentDraftFile, text))), Effect.map((f) => f.draft));
+      },
+      saveAmendmentFiling: (record) => saveRecord({ kind: "amendmentFiling" }, { version: VERSION, ...record }),
+      saveUnfiledAmendment: (markdown) => writeRecordText(at({ kind: "amendmentUnfiled" }), markdown.replace(/\n$/u, "")),
       saveChoice: (decision, choice) => saveRecord({ kind: "chosen", decision }, { version: VERSION, decision, answer: choice.answer, option: choice.option }),
       readContext: () =>
         Effect.gen(function* () {

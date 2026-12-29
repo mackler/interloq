@@ -2505,3 +2505,18 @@ test("callFailure's Claude Code errors carry its agent (carries its agent)", () 
   const implementer = callFailure("x", { ...base, apiStatus: 401, assistantError: "authentication_failed" });
   assert.equal(implementer._tag === "ClaudeCallFailed" ? implementer.agent : null, "claude");
 });
+
+// Issue #296 (S10): the amendment's calls read the installed Interloq directory as well as the project, and nothing more.
+test("a readRules call adds the installed Interloq directory and reads only; readProject and a rules root that is the project add none", async () => {
+  const fake = await planner([messages(init(), success({})), messages(init(), success({})), messages(init(), success({}))]);
+  const withRoot = (rulesRoot: string | null) => run(makeClaudePlannerWith({ backgroundBoundMs: prompts.BACKGROUND_WAIT_BOUND_MS, rulesRoot }).pipe(Effect.provide(fake.deps)));
+  await run((await withRoot("/opt/interloq")).planning("draft the amendment", schema, "planning", "readRules"));
+  const options = fake.sdk.calls[0].options;
+  assert.deepEqual(options.additionalDirectories, ["/opt/interloq"]);
+  assert.equal(decision(await runHook(options, "Read", { file_path: "/opt/interloq/src/prompts.ts" })), undefined);
+  for (const tool of ["Write", "Edit", "Bash"]) assert.equal(decision(await runHook(options, tool, { file_path: "/opt/interloq/src/prompts.ts", command: "ls" })), "deny", tool);
+  await run((await withRoot("/opt/interloq")).planning("explain", schema, "context", "readProject"));
+  assert.equal(fake.sdk.calls[1].options.additionalDirectories, undefined);
+  await run((await withRoot(fake.project)).planning("draft", schema, "planning", "readRules"));
+  assert.equal(fake.sdk.calls[2].options.additionalDirectories, undefined);
+});

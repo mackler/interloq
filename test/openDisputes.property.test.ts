@@ -156,3 +156,25 @@ test("property: an answer applies exactly where it is not Claude Code's position
     }),
   );
 });
+
+// Issue #296: the amendment's disputes withdrawn by their subject in one step, an answered one returned with its answer.
+test("property: withdrawnWhere removes exactly the subject's entries, open or answered, the answered with their answers, and leaves the rest", () => {
+  const subjects = ["amendment", { plan: 1 }, "questions"] as const;
+  fc.assert(
+    fc.property(fc.array(fc.record({ subject: fc.integer({ min: 0, max: 2 }), answer: fc.option(fc.constantFrom(...TEXTS), { nil: null }) }), { maxLength: 8 }), (entries) => {
+      let reg: R.Registry = R.EMPTY_REGISTRY;
+      entries.forEach((e, i) => {
+        [, reg] = R.opened(reg, { ...dispute(i), subject: subjects[e.subject]! });
+        if (e.answer !== null) [, reg] = R.answered(reg, keyOf(i), e.answer);
+      });
+      const [w, next] = R.withdrawnWhere(reg, "amendment");
+      const ofAmendment = entries.flatMap((e, i) => (e.subject === 0 ? [i] : []));
+      assert.deepEqual([...w.withdrawn.map((d) => d.key), ...w.answered.map((a) => a.dispute.key)].sort(), ofAmendment.map(keyOf).sort());
+      for (const a of w.answered) assert.equal(a.text, entries[Number(a.dispute.key.slice(-1))]!.answer);
+      assert.equal(next.length, entries.length - ofAmendment.length);
+      assert.ok(next.every((e) => e.dispute.subject !== "amendment"));
+      assert.equal(R.answered(next, keyOf(ofAmendment[0] ?? 99), prompts.REVIEWER_POSITION)[0], "tooLate");
+    }),
+    { numRuns: 200, seed: 296 },
+  );
+});

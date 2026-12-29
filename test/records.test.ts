@@ -116,12 +116,16 @@ test("readCheckpoint requires the logs for started, not baseline.json, and reads
     assert.ok(exit._tag === "Failure", "the checkpoint was accepted");
     return String(exit.cause);
   };
-  for (const log of ["issue-log.json", "questions-log.json", "question-reading-log.json", "terms-log.json", "requirements-log.json", "work-review-log.json", "decision-log.json", "verdict-log.json", "update-log.json"]) put(log, { version: 2, entries: [] });
+  for (const log of ["issue-log.json", "questions-log.json", "question-reading-log.json", "terms-log.json", "requirements-log.json", "work-review-log.json", "decision-log.json", "verdict-log.json", "update-log.json", "amendment-log.json"]) put(log, { version: 2, entries: [] });
   put("checkpoint.json", { version: 2, subject: "init", phase: 0, round: 0, stage: "started", time: "t" });
   assert.equal((await read())._tag, "Success");
   fs.rmSync(path.join(dir, "work-review-log.json"));
   assert.match(await failure(), /work-review-log\.json/);
   put("work-review-log.json", { version: 2, entries: [] });
+  // Issue #296: the amendment's log is one of the logs a started checkpoint requires.
+  fs.rmSync(path.join(dir, "amendment-log.json"));
+  assert.match(await failure(), /amendment-log\.json/);
+  put("amendment-log.json", { version: 2, entries: [] });
 
   const reviewRecord = { issues: [] };
   put("work-review-1/review-1.json", reviewRecord);

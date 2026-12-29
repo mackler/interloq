@@ -16,7 +16,9 @@ import { attachedOf, type QuestionOrigin } from "./question.ts";
 import { type ItemText, type Refinement, readRefinement, withoutRefinement } from "./refinement.ts";
 import { backoffDelays } from "./retry.ts";
 import type { Config } from "./schema.ts";
-import { type Decider, RunConfig, Store, type TrackerError, type TrackerShape, Ui, type UiShape } from "./services.ts";
+import { type Decider, type FiledIssue, type RuleIssuesShape, RunConfig, Store, type TrackerError, type TrackerShape, Ui, type UiShape } from "./services.ts";
+import type { AmendmentIssue } from "./amendment.ts";
+import { TrackerUnreachable as TrackerUnreachableError } from "./errors.ts";
 import { keyOf } from "./itemComments.ts";
 import type { CitedItem, CommentId, ItemComment, ItemId, ItemState, TrackerItem } from "./tracker.ts";
 
@@ -32,7 +34,7 @@ export type TrackerWrite =
   | Readonly<{ kind: "writeText"; item: ItemId; text: ItemText }>;
 
 /** A request of a run to its tracker: the first read of its item, the read of its comments (issue #186), or one of its writes. */
-export type TrackerOperation = Readonly<{ kind: "read"; item: ItemId }> | Readonly<{ kind: "comments"; item: ItemId }> | Readonly<{ kind: "readCited"; item: ItemId }> | TrackerWrite;
+export type TrackerOperation = Readonly<{ kind: "read"; item: ItemId }> | Readonly<{ kind: "comments"; item: ItemId }> | Readonly<{ kind: "readCited"; item: ItemId }> | TrackerWrite | Readonly<{ kind: "fileIssue" }>;
 
 export type TrackerRetrySettings = Pick<Config, "maxTrackerRetries" | "trackerRetryDelaySeconds">;
 
@@ -317,31 +319,63 @@ const writeAttempt = (tracker: TrackerShape, write: RepeatableWrite, env: Tracke
 type CommentPhase = "posting" | "reconciling";
 
 /**
- * One attempt at a comment write, by its phase. Posting: a POST, and after a retryable failure a listing at once. A
- * listing that finds the key ends the write done; one without it returns to posting (the POST in the same attempt when
- * the attempt began reconciling, after the backoff otherwise); a listing that fails stays reconciling, so the write lists
- * again and never POSTs until a successful listing has shown the key absent. Retry again resumes in the phase it was in.
+ * Issue #296: one attempt at a write that is not idempotent, by its phase, shared by a comment (issue #186) and the
+ * filing of an amendment's issue. Posting: `send`, and after a failure `ambiguous` reports as possibly applied, a
+ * `probe` at once. A probe that finds the write ends it done (`already`); one without it returns to posting (the send
+ * in the same attempt when the attempt began reconciling, after the backoff otherwise, `retryAs` the failure the
+ * backoff repeats); a probe that fails stays reconciling, so the write probes again and never sends until a successful
+ * probe has shown it absent. Retry again resumes in the phase it was in.
  */
-const commentAttempt = (tracker: TrackerShape, write: Extract<TrackerWrite, { kind: "comment" }>, env: TrackerRetryEnv, phase: Ref.Ref<CommentPhase>): Effect.Effect<Attempted<void>, AttemptFailed | RunError> => {
-  const done: Attempted<void> = { value: undefined, landed: null };
-  /** The listing after `error`, the failure that sent the write to reconciling, or null when the attempt began there. */
-  const reconcile = (error: TrackerUnreachable | null): Effect.Effect<Attempted<void>, AttemptFailed | RunError> =>
-    Effect.flatMap(Effect.result(tracker.comments(write.item)), (listed): Effect.Effect<Attempted<void>, AttemptFailed | RunError> => {
-      // Issue #219 (P1-R1-1): a listing refused for the rate limit fails with that refusal, which is waited out, the
-      // write still reconciling, so it never POSTs again before a listing shows its key absent.
-      if (Result.isFailure(listed)) return Effect.andThen(Ref.set(phase, "reconciling"), Effect.fail(attemptFailed(listed.failure._tag === "TrackerRateLimited" ? listed.failure : (error ?? listed.failure), UNCHECKED)));
-      const outcome = commentLanded(write.key, listed.success);
-      if (Result.isFailure(outcome)) return Effect.andThen(Ref.set(phase, "posting"), error === null ? post : Effect.fail(attemptFailed(error, { kind: "held", held: outcome.failure })));
-      if (error === null) return Effect.succeed(done);
-      const line = prompts.trackerWriteLandedLine(error.tracker, prompts.trackerOperationText(write));
-      return env.ui.say(line).pipe(Effect.andThen(env.record(`${line}\n\n`)), Effect.as({ value: undefined, landed: error.tracker }));
+const reconciledAttempt = <A>(
+  env: TrackerRetryEnv,
+  phase: Ref.Ref<CommentPhase>,
+  what: string,
+  send: Effect.Effect<A, TrackerError>,
+  probe: Effect.Effect<Option.Option<A>, TrackerError>,
+  ambiguous: (error: TrackerError) => Option.Option<TrackerUnreachable>,
+  absent: WriteCheck,
+  /** Whether a probe's permanent failure ends the write (the filing) or stays behind the send's failure (a comment). */
+  permanentProbeEnds: boolean,
+): Effect.Effect<Attempted<Readonly<{ value: A; already: boolean }>>, AttemptFailed | RunError> => {
+  type Out = Effect.Effect<Attempted<Readonly<{ value: A; already: boolean }>>, AttemptFailed | RunError>;
+  /** The probe after `error`, the failure that sent the write to reconciling, or null when the attempt began there. */
+  const reconcile = (error: TrackerUnreachable | null): Out =>
+    Effect.flatMap(Effect.result(probe), (probed): Out => {
+      // Issue #219 (P1-R1-1): a probe refused for the rate limit fails with that refusal, which is waited out, the
+      // write still reconciling, so it never sends again before a probe shows it absent.
+      if (Result.isFailure(probed)) return Effect.andThen(Ref.set(phase, "reconciling"), Effect.fail(attemptFailed(probed.failure._tag === "TrackerRateLimited" || (permanentProbeEnds && !retryable(probed.failure)) ? probed.failure : (error ?? probed.failure), UNCHECKED)));
+      if (Option.isNone(probed.success)) return Effect.andThen(Ref.set(phase, "posting"), error === null ? post : Effect.fail(attemptFailed(error, absent)));
+      const found = { value: probed.success.value, already: true };
+      if (error === null) return Effect.succeed({ value: found, landed: null });
+      const line = prompts.trackerWriteLandedLine(error.tracker, what);
+      return env.ui.say(line).pipe(Effect.andThen(env.record(`${line}\n\n`)), Effect.as({ value: found, landed: error.tracker }));
     });
-  const post: Effect.Effect<Attempted<void>, AttemptFailed | RunError> = Effect.catch(
-    Effect.as(tracker.comment(write.item, write.text), done),
-    (error): Effect.Effect<Attempted<void>, AttemptFailed | RunError> => (error._tag === "TrackerUnreachable" ? reconcile(error) : Effect.fail(attemptFailed(error, UNCHECKED))),
+  const post: Out = Effect.catch(
+    Effect.map(send, (value) => ({ value: { value, already: false }, landed: null })),
+    (error): Out =>
+      Option.match(ambiguous(error), {
+        onNone: () => Effect.fail(attemptFailed(error, UNCHECKED)),
+        onSome: (repeated) => Effect.andThen(Ref.set(phase, "reconciling"), reconcile(repeated)),
+      }),
   );
   return Effect.flatMap(Ref.get(phase), (p) => (p === "posting" ? post : reconcile(null)));
 };
+
+/** One attempt at a comment write: a POST reconciled by the comment's key (issue #186, review P1-R1-1). */
+const commentAttempt = (tracker: TrackerShape, write: Extract<TrackerWrite, { kind: "comment" }>, env: TrackerRetryEnv, phase: Ref.Ref<CommentPhase>): Effect.Effect<Attempted<void>, AttemptFailed | RunError> =>
+  Effect.map(
+    reconciledAttempt(
+      env,
+      phase,
+      prompts.trackerOperationText(write),
+      tracker.comment(write.item, write.text),
+      Effect.map(tracker.comments(write.item), (comments) => (Result.isSuccess(commentLanded(write.key, comments)) ? Option.some(undefined) : Option.none())),
+      (error) => (error._tag === "TrackerUnreachable" ? Option.some(error) : Option.none()),
+      { kind: "held", held: { kind: "noComment" } },
+      false,
+    ),
+    (attempted) => ({ value: undefined, landed: attempted.landed }),
+  );
 
 /** A write of the run to its item, repeated; fails with the last failure and the item as the last attempt left it. */
 export const writeWithRetry = (tracker: TrackerShape, write: TrackerWrite, env: TrackerRetryEnv): Effect.Effect<void, TrackerWriteFailed | RunError> =>
@@ -450,4 +484,34 @@ export const rateLimitWaiting = (tracker: TrackerShape, waits: Waits, onWait: (w
     comments: (id) => waited(tracker.comments(id)),
     deleteComment: (id, comment) => waited(tracker.deleteComment(id, comment)),
   };
+  });
+
+// ---- the filing of an amendment's issue (issue #296) ----------------------------------------------------------------
+
+/** What became of the filing of an amendment's issue: never a failure for a tracker error, since it is never a halt. */
+export type FilingOutcome =
+  | Readonly<{ _tag: "Filed"; issue: FiledIssue }>
+  | Readonly<{ _tag: "AlreadyFiled"; issue: FiledIssue }>
+  | Readonly<{ _tag: "Unconfirmed"; error: TrackerError }>
+  | Readonly<{ _tag: "NotFiled"; error: TrackerError }>;
+
+/**
+ * The filing of an amendment's issue under the tracker retry (behavior 11), reconciled by its marker as a comment is by
+ * its key: a POST that reached no answer, was answered with a server error, or was answered 2xx with a body that does
+ * not decode (send maps the status first) may have created the issue, so `find` settles it before any second POST.
+ * Every terminal failure after such a POST is Unconfirmed; NotFiled only where no POST may have landed.
+ */
+export const fileIssueWithRetry = (issues: RuleIssuesShape, issue: AmendmentIssue, env: TrackerRetryEnv): Effect.Effect<FilingOutcome, RunError> =>
+  Effect.flatMap(Ref.make<CommentPhase>("posting"), (phase) => {
+    const what = prompts.trackerOperationText({ kind: "fileIssue" });
+    const ambiguous = (error: TrackerError): Option.Option<TrackerUnreachable> =>
+      error._tag === "TrackerUnreachable" ? Option.some(error) : error._tag === "TrackerBodyInvalid" ? Option.some(new TrackerUnreachableError({ tracker: "GitHub", message: error.message, status: null })) : Option.none();
+    const attempt = reconciledAttempt(env, phase, what, issues.open(issue), issues.find(issue.key), ambiguous, UNCHECKED, true);
+    return retrying(env, what, attempt).pipe(
+      Effect.map((done): FilingOutcome => (done.already ? { _tag: "AlreadyFiled", issue: done.value } : { _tag: "Filed", issue: done.value })),
+      Effect.catch((e): Effect.Effect<FilingOutcome, RunError> => {
+        if (e._tag !== "AttemptFailed") return Effect.fail(e);
+        return Effect.map(Ref.get(phase), (p): FilingOutcome => (p === "reconciling" ? { _tag: "Unconfirmed", error: e.error } : { _tag: "NotFiled", error: e.error }));
+      }),
+    );
   });

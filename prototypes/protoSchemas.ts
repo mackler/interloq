@@ -44,6 +44,12 @@ const Blocks = Schema.Array(Block);
 // Issue #98: an option's picture, null or its SVG markup and its alternative text.
 const PieceOption = Schema.Struct({ label: Pieces, description: Pieces, figure: Schema.NullOr(Schema.Struct({ svg: Str, alt: Str })) });
 const UserQuestion = Schema.Struct({ context: Blocks, history: Blocks, question: Pieces, explanations: Schema.Array(Explanation), options: Schema.Array(PieceOption) });
+// Issue #296: the draft of an amendment of a rule.
+const AmendmentDraft = Schema.Struct({
+  rule: Schema.Union([Schema.Struct({ kind: Schema.Literal("existing"), name: Str, amended_wording: Str }), Schema.Struct({ kind: Schema.Literal("none"), new_rule: Str })]),
+  reason: Str,
+  decided_behaviors: Schema.Array(Str),
+});
 const plannerFields = { dispositions: Schema.Array(Disposition), self_corrections: Schema.Array(SelfCorrection), reviewer_feedback: Str, questions_for_user: Schema.Array(UserQuestion) };
 const markedFields = { ...plannerFields, dispositions: Schema.Array(MarkedDisposition) };
 const effectFields = { ...plannerFields, dispositions: Schema.Array(EffectDisposition) };
@@ -137,6 +143,10 @@ export const protoSchemas: Record<string, Schema.Top> = {
   firstPlanReply: Schema.Struct({ reply: Schema.Union([Schema.Struct({ kind: Schema.Literal("plan"), plan: Plan }), Schema.Struct({ kind: Schema.Literal("notRefined"), missing: Str })]) }),
   planOnly: Schema.Struct({ plan: Plan }),
   verdictResponse: Schema.Struct({ ...plannerFields, missing: Str }),
+  // Issue #296: the draft of an amendment of a rule, its response to a review and the application of decisions.
+  amendmentReply: Schema.Struct({ draft: AmendmentDraft }),
+  amendmentResponse: Schema.Struct({ ...plannerFields, draft: AmendmentDraft }),
+  amendmentApplied: Schema.Struct({ draft: AmendmentDraft }),
   // S9: the reply of the call that writes the context paragraph of a question the program composes, with the whole
   // question as pieces (issue #36, decisions G-R1-1 and F1).
   questionContext: Schema.Struct({ context: Blocks, history: Blocks, question: Pieces, options: Schema.Array(PieceOption), details: Blocks, explanations: Schema.Array(Explanation) }),

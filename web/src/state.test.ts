@@ -241,6 +241,14 @@ describe("ordering and the panels", () => {
     expect(runOf(none, "implementation")?.right[0].body).toBe("No issue: the review has converged.");
   });
 
+  test("issue #296: a review of the amendment after an implementation run's phases is the last phase's cycle", () => {
+    const begun = notified({ _tag: "PhaseBegan", phase: { kind: "work", n: 2 } });
+    const s = fold(live([started, begun, notified({ _tag: "RoundBegan", subject: "amendment", round: 1, limit: 5 }), notified({ _tag: "ReviewReceived", subject: "amendment", round: 1, review: { issues: [] }, counted: 0 })]));
+    const run = runOf(s, "implementation");
+    expect(run?.right.at(-1)?.heading).toBe("Amendment of a rule, cycle 1");
+    expect(run?.timeline.find((e) => e.label.startsWith("Code review"))?.groups.length ?? 0).toBeGreaterThan(0);
+  });
+
   test("issue #216 (W1-R1-2): an empty check of Bring Up to Date says check, never review", () => {
     const empty = fold(live([started, notified({ _tag: "ReviewReceived", subject: "update", round: 1, review: { issues: [] }, counted: 0 })]));
     const body = runOf(empty, "implementation")?.right[0].body ?? "";
