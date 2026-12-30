@@ -1279,11 +1279,34 @@ export const CLOSED_CHECK_PROPERTY_SENTENCE =
 export const CLOSED_CHECK_RULE = `No step builds a check over an open set of code forms. ${CLOSED_CHECK_SENTENCE} ${CLOSED_CHECK_PROPERTY_SENTENCE}`;
 /** Issue #294: the plan review's criterion, in its first round after REPORT_FACTS_REVIEW_CRITERION. */
 export const CLOSED_CHECK_REVIEW_CRITERION = `Raise an issue for a remaining step that builds a check over an open set of code forms, even where the requirements ask for no such check, naming as its remedy the check stated as ${CLOSED_SET_PHRASE}; and for a remaining step that keeps a check that reads values without the property test the rule asks for. ${CLOSED_CHECK_SENTENCE}`;
+/** Issue #305: a time or memory bound is set from a measurement. */
+export const MEASURED_BOUND_SENTENCE =
+  "A step that sets a time or memory bound states the measurement it comes from: the input measured, the time or memory measured on it, and the margin between the measurement and the bound; or its first sub-step is the measurement that sets the bound, naming the input to measure and the margin to add. A bound fixed without a measurement has no natural end: each review can measure it again and find it exceeded or never shown to be met.";
+/** Issue #305: a step over input of unbounded size states its complexity and the worst input it was checked against. */
+export const STATED_COMPLEXITY_SENTENCE =
+  "A step that processes input of unbounded size states the algorithm's complexity in the size of that input and the worst input it was checked against (repeated text, a long field, many small entries), since an algorithm fast on the input a test gives can be quadratic on the input the program meets.";
+/** Issue #305: the plan writer's rule, in the plan-writing prompts after CLOSED_CHECK_RULE. */
+export const PERFORMANCE_BOUND_RULE = `No step sets a performance bound by guess or leaves the complexity of an unbounded input unstated. ${MEASURED_BOUND_SENTENCE} ${STATED_COMPLEXITY_SENTENCE}`;
+/** Issue #305: the plan review's criterion, in its first round after CLOSED_CHECK_REVIEW_CRITERION. */
+export const PERFORMANCE_BOUND_REVIEW_CRITERION = `Raise an issue for a remaining step that sets a time or memory bound with neither the measurement it comes from nor a first sub-step that measures it, naming as its remedy that measurement; and for a remaining step that processes input of unbounded size without stating the algorithm's complexity in that input and the worst input it was checked against. ${MEASURED_BOUND_SENTENCE} ${STATED_COMPLEXITY_SENTENCE}`;
 export const TEST_FIRST_RULE =
   `Every code step's text states, in this order, the types it settles where they apply, each test that specifies its change with the failure expected of each, and its refactor, and the step is carried out in that order. ${TYPES_FIRST_SENTENCE} ${TESTS_FIRST_SENTENCE} ${LEAST_CODE_SENTENCE} ${REFACTOR_SENTENCE} ${END_TO_END_SENTENCE} ${CODE_STEP_SENTENCE} ${TYPE_CHECKER_SENTENCE}`;
 /** The plan review's criterion, the counterpart of TEST_FIRST_RULE, judged in the writer's own words. */
 export const TEST_FIRST_REVIEW_CRITERION =
   `Raise an issue for a remaining code step whose text leaves out a part the rule on how a code step is developed requires, for a code step that states the types-first part where it does not apply, and for a step whose end-to-end or layout test is planned in a later step or stage than the code it specifies. ${CODE_STEP_SENTENCE} ${TYPE_CHECKER_SENTENCE}`;
+/**
+ * Issue #305: the code-step rules every plan-writing prompt carries, and the plan review's criteria for them, each one
+ * list, so that a rule added later reaches every site. Private, so the amendment's RULE_NAMES offers no aggregate.
+ * Declared after TEST_FIRST_REVIEW_CRITERION, since a module-level const cannot be read before its declaration runs.
+ */
+const PLAN_CODE_STEP_RULES = [TEST_FIRST_RULE, REPORT_INVENTORY_RULE, REPORT_FACTS_RULE, CLOSED_CHECK_RULE, PERFORMANCE_BOUND_RULE].join("\n");
+const PLAN_CODE_STEP_CRITERIA = [
+  TEST_FIRST_REVIEW_CRITERION,
+  REPORT_INVENTORY_REVIEW_CRITERION,
+  REPORT_FACTS_REVIEW_CRITERION,
+  CLOSED_CHECK_REVIEW_CRITERION,
+  PERFORMANCE_BOUND_REVIEW_CRITERION,
+].join("\n");
 /** Issue #176: the plan review's criterion, the counterpart of PLAN_COMMIT_STEP_RULE. */
 export const COMMIT_STEP_REVIEW_CRITERION = "Raise an issue for a plan whose remaining steps do not end with a step that commits the run's changes as the project's own instructions direct.";
 /**
@@ -1341,10 +1364,7 @@ ${planFormat(root)}
 ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
+${PLAN_CODE_STEP_RULES}
 ${planIdRule(root)}${extra === null ? "" : `\n${extra}`}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
@@ -1358,10 +1378,7 @@ ${planFormat(root)}
 ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
+${PLAN_CODE_STEP_RULES}
 ${planIdRule(root)}
 ${phase === null ? "" : `${keepCorrectionsApplyRule(root, pathOf({ kind: "log", subject: { plan: phase } }))}\n`}Do not modify any file.
 Return an empty questions_for_user array.`;
@@ -1390,14 +1407,8 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${COMMIT_STEP_REVIEW_CRITERION}
 The plan writer was given this rule on how a code step is developed:
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
-${TEST_FIRST_REVIEW_CRITERION}
-${REPORT_INVENTORY_REVIEW_CRITERION}
-${REPORT_FACTS_REVIEW_CRITERION}
-${CLOSED_CHECK_REVIEW_CRITERION}
+${PLAN_CODE_STEP_RULES}
+${PLAN_CODE_STEP_CRITERIA}
 The plan writer was given this rule on its questions to the user:
 ${PLAN_QUESTIONS_RULE}
 ${PLAN_QUESTIONS_REVIEW_CRITERION}
@@ -1680,10 +1691,7 @@ ${planFormat(root)}
 ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
+${PLAN_CODE_STEP_RULES}
 ${planIdRule(root)}
 Do not modify any file.`;
 }
@@ -2750,10 +2758,7 @@ ${planFormat(root)}
 ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
+${PLAN_CODE_STEP_RULES}
 ${planIdRule(root)}
 If no change to the plan is required, return it as it is. Do not modify any file. Do not implement anything.
 ${questions}
@@ -5381,10 +5386,7 @@ ${planFormat(root)}
 ${planStepCheckRule(checks)}
 ${planStepSelfContainedRule(root)}
 ${PLAN_COMMIT_STEP_RULE}
-${TEST_FIRST_RULE}
-${REPORT_INVENTORY_RULE}
-${REPORT_FACTS_RULE}
-${CLOSED_CHECK_RULE}
+${PLAN_CODE_STEP_RULES}
 ${planIdRule(root)}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
