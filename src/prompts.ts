@@ -226,6 +226,14 @@ export type QuestionRule = Readonly<{ id: string; rule: string; criterion: strin
  */
 /** Issue #183 (the developer's instruction of 20 Oct 2026): each option's time cost, where the records allow it to be measured. */
 export const OPTION_TIME_COST = "State in each option's description its time cost in minutes where the records Interloq keeps of the earlier runs in this project allow it to be measured, and say that it cannot be measured where they do not.";
+/** Issue #294: the phrase every statement of the closed-check rule shares. */
+export const CLOSED_SET_PHRASE = "a closed set of allowed forms that fails closed";
+/** Issue #294: why a check over an open set of code forms cannot be met, and its remedy; shared by the plan's and the refinement's statements of the rule. */
+export const CLOSED_CHECK_SENTENCE = `No check can recognize every way code can express something: a value can reach what the check looks for through any number of aliases, spreads, arguments and imports, so a check over an open set of forms has no natural end, and each review can find a form it misses. Such a check is stated instead as ${CLOSED_SET_PHRASE}: it allows the forms it names and refuses every other, and a case it refuses is rewritten in an allowed form rather than taught to the check.`;
+/** Issue #294: the question list's concern for a check the task requires, an entry of TASK_CONCERNS. */
+export const CLOSED_CHECK_CONCERN = `checks over closed sets: a check the task requires stated as ${CLOSED_SET_PHRASE}, never as one that must recognize every way code can express something`;
+/** Issue #294: the requirements review's criterion, in its first round after the line of what to raise. */
+export const CLOSED_CHECK_REQUIREMENTS_CRITERION = `Raise an issue for a requirement whose check must recognize every way code can express something, naming as its remedy the requirement restated as ${CLOSED_SET_PHRASE}. ${CLOSED_CHECK_SENTENCE}`;
 /**
  * The concerns through which a question list is discovered (the developer's instruction of 29 Oct 2026). They are
  * lenses for finding what the task's success depends on, not a checklist that owes a question each, and the inventory
@@ -246,6 +254,7 @@ export const TASK_CONCERNS: readonly string[] = [
   "compatibility and interoperability",
   "maintainability",
   "testability and verifiability",
+  CLOSED_CHECK_CONCERN,
   "operability and observability",
   "deployability and change safety",
   "portability and environmental fitness",
@@ -1149,6 +1158,7 @@ export function requirementsReviewPrompt(root: RunRoot, round: number, thread: R
   return byThread(round, thread, log, root, () => laterRound(root, pathOf({ kind: "requirements" }), log, "G", round), () => `Review ${runDir(root)}/requirements.md. It is the planner's summary of a clarification between the planner and the user, written from the user's answers, each of which is final when given; the user did not confirm the summary itself. Between clarifications the planner also writes into it, from its responses, answers the user gave and corrections that need no answer of his; review them like the rest. ${runDir(root)}/questions.json contains the task and the questions that were agreed before the clarification. Do not modify any file.
 The planner will write an implementation plan from the task and this file.
 Raise an issue when: an agreed question has no clear answer in the file; two statements in the file contradict each other; a statement cannot be followed in this codebase (name the file); a decision that the plan needs is still absent. An agreed question listed under 'Skipped questions' was not put to the user because his answer to another question denied its premise; it is not an issue unless you name what in the task, the codebase or the file establishes that premise.
+${CLOSED_CHECK_REQUIREMENTS_CRITERION}
 Put the question id or the heading in the location field.
 ${logRules(root, log, "G", round)}`);
 }
@@ -1262,6 +1272,13 @@ export const REPORT_FACTS_SENTENCE = "A step does not ask the execution's report
 export const REPORT_FACTS_RULE = `No step asks the execution's report to record facts as evidence of its work. ${REPORT_FACTS_SENTENCE}`;
 /** Issue #298: the plan review's criterion, built from REPORT_FACTS_SENTENCE. */
 export const REPORT_FACTS_REVIEW_CRITERION = `Raise an issue for a remaining step that asks the execution's report to record facts as evidence of its work, naming as its remedy the project's file, test or named check that establishes them. ${REPORT_FACTS_SENTENCE}`;
+/** Issue #294: the property test a check that reads values is kept with. */
+export const CLOSED_CHECK_PROPERTY_SENTENCE =
+  "Where a check that reads values is kept anyway, its step specifies a property test that generates the forms the check claims to read, nested and combined, runs each form against an oracle (for example, timers that record what they are given), and requires the check to agree with the oracle.";
+/** Issue #294: the plan writer's rule, in the plan-writing prompts after REPORT_FACTS_RULE. */
+export const CLOSED_CHECK_RULE = `No step builds a check over an open set of code forms. ${CLOSED_CHECK_SENTENCE} ${CLOSED_CHECK_PROPERTY_SENTENCE}`;
+/** Issue #294: the plan review's criterion, in its first round after REPORT_FACTS_REVIEW_CRITERION. */
+export const CLOSED_CHECK_REVIEW_CRITERION = `Raise an issue for a remaining step that builds a check over an open set of code forms, even where the requirements ask for no such check, naming as its remedy the check stated as ${CLOSED_SET_PHRASE}; and for a remaining step that keeps a check that reads values without the property test the rule asks for. ${CLOSED_CHECK_SENTENCE}`;
 export const TEST_FIRST_RULE =
   `Every code step's text states, in this order, the types it settles where they apply, each test that specifies its change with the failure expected of each, and its refactor, and the step is carried out in that order. ${TYPES_FIRST_SENTENCE} ${TESTS_FIRST_SENTENCE} ${LEAST_CODE_SENTENCE} ${REFACTOR_SENTENCE} ${END_TO_END_SENTENCE} ${CODE_STEP_SENTENCE} ${TYPE_CHECKER_SENTENCE}`;
 /** The plan review's criterion, the counterpart of TEST_FIRST_RULE, judged in the writer's own words. */
@@ -1327,6 +1344,7 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${planIdRule(root)}${extra === null ? "" : `\n${extra}`}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
@@ -1343,6 +1361,7 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${planIdRule(root)}
 ${phase === null ? "" : `${keepCorrectionsApplyRule(root, pathOf({ kind: "log", subject: { plan: phase } }))}\n`}Do not modify any file.
 Return an empty questions_for_user array.`;
@@ -1374,9 +1393,11 @@ The plan writer was given this rule on how a code step is developed:
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${TEST_FIRST_REVIEW_CRITERION}
 ${REPORT_INVENTORY_REVIEW_CRITERION}
 ${REPORT_FACTS_REVIEW_CRITERION}
+${CLOSED_CHECK_REVIEW_CRITERION}
 The plan writer was given this rule on its questions to the user:
 ${PLAN_QUESTIONS_RULE}
 ${PLAN_QUESTIONS_REVIEW_CRITERION}
@@ -1662,6 +1683,7 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${planIdRule(root)}
 Do not modify any file.`;
 }
@@ -2731,6 +2753,7 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${planIdRule(root)}
 If no change to the plan is required, return it as it is. Do not modify any file. Do not implement anything.
 ${questions}
@@ -5361,6 +5384,7 @@ ${PLAN_COMMIT_STEP_RULE}
 ${TEST_FIRST_RULE}
 ${REPORT_INVENTORY_RULE}
 ${REPORT_FACTS_RULE}
+${CLOSED_CHECK_RULE}
 ${planIdRule(root)}
 Do not modify any file. Do not implement anything.
 ${PLAN_BUILD_RULE}
