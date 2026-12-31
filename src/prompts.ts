@@ -5766,15 +5766,25 @@ Do not modify any file.`;
 export const KEPT_CORRECTION_PROBLEM_KINDS = ["entryMissing", "entryDuplicate", "entryNotAccepted", "passageBlank", "passageNotInReply", "correctionMissing"] as const;
 export type KeptCorrectionProblem = Readonly<{ kind: (typeof KEPT_CORRECTION_PROBLEM_KINDS)[number]; id: string; passage: string }>;
 /**
- * Issue #297: a passage the implementer named for an accepted correction that no field holds verbatim but one holds
- * within its allowance of character edits (nearPassage of src/nearPassage.ts): the field's text is kept in its place.
+ * A passage no field holds verbatim but one holds within its allowance of character edits (nearPassage of
+ * src/nearPassage.ts), whose field's text is kept in its place: one the implementer named for an accepted correction
+ * (issue #297), or one recorded for a correction earlier in the review (issue #308).
  */
-export type PassageReplacement = Readonly<{ id: string; named: string; kept: string; edits: number }>;
+export type PassageReplacement =
+  | Readonly<{ kind: "named"; id: string; named: string; kept: string; edits: number }>
+  | Readonly<{ kind: "recorded"; id: string; recorded: string; kept: string; edits: number }>;
 /** Issue #297: the heading of the note written to conversation.md for each passage taken from the file. */
 export const PASSAGE_TAKEN_HEADING = "Passage taken from the file:";
-/** Issue #297: the note of a passage taken from the file in place of the one the implementer named. */
-export const passageReplacedNote = (r: PassageReplacement): string =>
-  `**${PASSAGE_TAKEN_HEADING}** ${IMPLEMENTER_AT_START} named ${codeSpan(r.named)} for ${r.id}; the file holds ${codeSpan(r.kept)}, ${r.edits} ${r.edits === 1 ? "character" : "characters"} apart, which is recorded as the passage the correction is kept by.\n\n`;
+const charactersApart = (edits: number): string => `${edits} ${edits === 1 ? "character" : "characters"} apart`;
+/** Issues #297 and #308: the note of a passage taken from the file in place of the one named or recorded. */
+export function passageReplacedNote(r: PassageReplacement): string {
+  switch (r.kind) {
+    case "named":
+      return `**${PASSAGE_TAKEN_HEADING}** ${IMPLEMENTER_AT_START} named ${codeSpan(r.named)} for ${r.id}; the file holds ${codeSpan(r.kept)}, ${charactersApart(r.edits)}, which is recorded as the passage the correction is kept by.\n\n`;
+    case "recorded":
+      return `**${PASSAGE_TAKEN_HEADING}** The passage recorded for ${r.id} earlier in this review, ${codeSpan(r.recorded)}, is not in the file; the file holds ${codeSpan(r.kept)}, ${charactersApart(r.edits)}, which is recorded as the passage the correction is kept by.\n\n`;
+  }
+}
 /** One problem of a response against its accepted corrections, as the repair prompt and the halt name it. */
 export function keptCorrectionProblemText(p: KeptCorrectionProblem): string {
   switch (p.kind) {

@@ -1,0 +1,831 @@
+{
+  "version": 2,
+  "entries": [
+    {
+      "id": "P1-R1-1",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S1",
+      "problem": "Removing RECURSIVE leaves the schema prototype importing and using a deleted export.",
+      "evidence": "S1 deletes RECURSIVE from prototypes/protoSchemas.ts. prototypes/proto-schema.ts imports it and calls RECURSIVE.has(name). That file is covered by the root tsconfig.json, and S6 subsequently executes it.",
+      "action": "accepted",
+      "rationale": "Correct. `prototypes/proto-schema.ts:18` imports `RECURSIVE` and line 78 uses it. The root tsconfig covers the prototypes, so `npm run check` would fail. S1 now removes the import and the conditional, and its check already includes `npm run check`, which covers the runner.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "and in `prototypes/proto-schema.ts` remove its import of `RECURSIVE` and the line `if (variant === \"strict\" && RECURSIVE.has(name)) continue;`, so every remaining schema is sent raw and strict"
+      ],
+      "reviewer_position": {
+        "concern": "The type check and later schema regeneration must remain executable.",
+        "remedy": "Remove the prototype runner's RECURSIVE import and conditional in S1, with a check covering the runner."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-2",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S1",
+      "problem": "The proposed ordinary-answer reducer test requires the answered prompt to remain pending.",
+      "evidence": "S1 test 4 expects /decide to keep pending with decision: \"none\" because it is an ordinary answer. In web/src/state.ts, the ordinary Answered branch clears the matching pending prompt. Only the decision and terms branches retain it.",
+      "action": "accepted",
+      "rationale": "Correct. `web/src/state.ts:1376`: an ordinary answer clears the pending prompt; only the decide/terms branch keeps it. Once Help me decide is removed, `/decide` is an ordinary answer, so the prompt must become null. Test 4 now says so.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "an `Answered` of `/decide` at a prompt with two options folds as an ordinary answer: the dashboard's last answer is `/decide` and the run's pending prompt becomes null"
+      ],
+      "reviewer_position": {
+        "concern": "Removing decision support should preserve ordinary answer completion rather than leave an answered prompt visible.",
+        "remedy": "Assert that /decide is recorded as an ordinary answer and the matching pending prompt becomes null."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-3",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S1",
+      "problem": "The layout changes lack a layout test written and run before the page changes.",
+      "evidence": "S1 changes App's decision page, tab visibility, column allocation and wide-layout separator, but only deletes layout tests. Its browser check runs run.spec.ts test (2), not a targeted layout scenario.",
+      "action": "accepted",
+      "rationale": "S1 changes the page's arrangement, so a layout test belongs with it. I added L55 on the `longQuestion` layout server at 1280 × 800. It asserts three things: no Help me decide, both column separators in their tracks, and the rail and both panels in one row. It fails first on the Help me decide assertion against the page as it stands. It is the step's targeted layout check after the build. I dropped run test (2) from S1's check so the step stays within budget.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "a new layout test (L55) on the `longQuestion` layout server at 1280 × 800"
+      ],
+      "reviewer_position": {
+        "concern": "The required layout verification must accompany the step that changes the layout.",
+        "remedy": "Specify an assertion-based layout regression for the resulting panels and separator, write and run it before the layout changes, and name its targeted post-build check within the step's budget."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-4",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S6",
+      "problem": "The question design explicitly permits missing reasons for follow-ups and substitutes a generic phase label for relayed questions.",
+      "evidence": "S6 allows a blank reason for a follow-up and assigns relayedReasonText(phase) as a relayed question's reason. The requirements apply the reason's substantive contents to every question: what success depends on, sources checked, and consequences of a wrong default. A statement that the question arose during phase k supplies none of that.",
+      "action": "accepted",
+      "rationale": "Agreed. The requirements give every question a reason with substance.\n\n- **Follow-ups** now require a non-blank reason (`blankReason` applies to every question an agent writes).\n- **Relayed questions:** `AskUserQuestion` has no reason field, so `RELAYED_QUESTION_SENTENCE` asks the implementer to write the decision on the tool's `question` text's first line, then a blank line, then the reason. `relayedQuestionOf` splits that text.\n- **A relayed text without the shape is still not denied** (behavior 4). It gets a program line saying no reason was given and that the conversation can ask. That line is a fallback for a defective reply, not the design.\n\nThere are tests for both paths, and for the prompt with the reader together.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "A blank reason is refused for every question an agent writes (`blankReason`): agreed questions, follow-ups and `questions_for_user`.",
+        "`relayedQuestionOf(text, options, phase)` splits the tool's `question` text at its first blank line"
+      ],
+      "reviewer_position": {
+        "concern": "The new question format must retain the information the user explicitly requires across all question origins.",
+        "remedy": "Require substantive reasons for follow-ups and settle a way for relayed questions to carry the implementer's reason without restoring the removed context call. Add tests for both paths."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-5",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S8",
+      "problem": "Conversation identity is scoped to source sessions rather than to the required sitting.",
+      "evidence": "S8 keys Implementer conversations by sessionId and creates a separate fresh conversation for program-composed questions. The requirements say one conversation across all questions asked in a refinement. A program-composed pause therefore loses the earlier exchange history, and a renewed implementer session can create another conversation.",
+      "action": "accepted",
+      "rationale": "Agreed: 'one conversation per sitting' is one history per run, not one per session. S8 now keeps one exchange history per run, and the page shows it in one region.\n\n- **Answering sessions stay per source**, as 'Who answers' requires: a fork of the authoring point, or a fresh session for a composed question.\n- **Unseen exchanges are carried over.** Each session records which ended exchanges it has been given. Its next turn's prompt carries every ended exchange it has not seen, other than its own, before the developer's words.\n- **A replaced or renewed session** gets the whole history.\n- **Scenarios cover the boundaries:** an agreed question to a composed limit question; a follow-up with its own point; a renewal.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "One history per run** (the sitting, as the requirements say: \"in a refinement, one conversation across all the questions asked in that run\")"
+      ],
+      "reviewer_position": {
+        "concern": "Earlier exchanges must carry over throughout a refinement, independently of question origin or session renewal.",
+        "remedy": "Define a stable sitting identity and preserve its exchange history across source changes, program-composed questions and session replacement. Specify scenario tests crossing those boundaries."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-6",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S9",
+      "problem": "Follow-up conversations fork the question-list snapshot rather than the session as it stood when the follow-up was written.",
+      "evidence": "S9 assigns agreed questions, follow-ups, closing replies and follow-up clarification the point captured immediately after question review. src/clarificationWorker.ts generates follow-ups in subsequent planning calls, and src/conversation.ts generates later clarification questions in further calls. Those investigations are absent from the earlier snapshot.",
+      "action": "accepted",
+      "rationale": "Correct. Follow-ups and the follow-up clarification's turns are written by later calls, so each question now carries the point of the call that wrote it:\n\n- the worker records `planner.point` after applying the reply that produced each follow-up, and keeps it with the pending follow-up in `FirstClarificationState`;\n- the closing reply's question gets the point after that reply;\n- each turn of `followUpClarification` gets the point after its call.\n\nP1-R1-5's carry-over of unseen exchanges gives a later fork the earlier exchanges. A scenario tests a follow-up whose fork point is the worker's reply, distinct from the agreed questions' point, and whose prompt carries an earlier exchange.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "the point of the worker's planner (the run planner) read right after the reply that produced it was applied, kept with the pending follow-up in `FirstClarificationState`"
+      ],
+      "reviewer_position": {
+        "concern": "The conversation must have the investigation behind the actual question, as required by 'Who answers'.",
+        "remedy": "Capture the authoring point when each later question is produced and explicitly reconcile those newer contexts with the sitting's existing conversation history. Test a follow-up that depends on information acquired after question review."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-7",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S9",
+      "problem": "The initial tracker question is excluded from conversation support without authorization.",
+      "evidence": "S9 makes conversation null for heldTrackerEnv/openBesideUnoffered because run records do not yet exist. The requirements explicitly include tracker questions and every question put to the developer; they provide no pre-records exception.",
+      "action": "rejected",
+      "rationale": "Every conversation turn needs a Claude Code planner, and the planner adapter writes to the run's Store (usage.jsonl, the call-failure line, conversation.md). The question asked when the first read of the item has used up its tracker repeats arises before the run's records directory exists. Decided behavior (issues #171 and #193) creates that directory only after the item is read, or for a halt. Giving this one question a conversation therefore means allocating the run's directory earlier. That is a change of decided behavior, and the developer decides it. Short of that, the question shows its facts (the tracker, the request, the attempts and the last failure) under its reason heading, and the conversation region is absent only there. The question arises only after the configured repeats are used up, with no answer from GitHub or GitLab, during that first read.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": {
+        "reviewer": {
+          "kind": "differs",
+          "difference": "Initial tracker questions will expose a working conversation instead of omitting the region."
+        },
+        "planner": {
+          "kind": "differs",
+          "difference": "The question asked when the run's first read of its item has used up its tracker repeats has no conversation region on the page, and asking the implementer about it is not possible; with Codex's position it would have one, and the run's records directory would be created at the first such ask."
+        }
+      },
+      "kept_passages": [],
+      "reviewer_position": {
+        "concern": "The developer must be able to ask about an initial tracker failure too.",
+        "remedy": "Provide a conversation lifecycle for pre-run tracker questions using their available facts and an appropriate records location, and test this path."
+      },
+      "planner_position": {
+        "concern": "Allocating the run's records directory, and building its Store and planner, before the item has been read contradicts the decided rule (issues #171 and #193) that the directory is created only after the first read or for a halt.",
+        "remedy": "The first read's tracker question keeps no conversation (`conversable` false). Its facts are in its reason. Every question asked once the records exist has one."
+      },
+      "resolution": {
+        "text": "When the developer first asks about the first read's tracker question, Interloq allocates the run's records directory (as it does for a halt since issue #193), writes the held records there, builds the conversation's planner over that store, and answers in a fresh implementer session given the question's facts.",
+        "changes": [
+          "Behavior 11 / issue #171 as amended by #193: the run's records directory is created only after its item has been read, except for a halt; it would also be created when the developer asks about the first read's tracker question."
+        ]
+      },
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-8",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S12",
+      "problem": "Pending exchanges can be omitted permanently from requirements.md.",
+      "evidence": "S12 deliberately does not wait for a pending exchange and promises to give it to the next request. In src/conversation.ts, a closing summary immediately calls writeSummary and ends clarification; there may be no next request. S8 exposes only completed exchanges through takeAbout/takeUntaken, so even the user's already-submitted words can be omitted. Run-scope closure can also interrupt the outstanding reply before its record is written.",
+      "action": "accepted",
+      "rationale": "Correct. A closing reply ends the clarification at once, so an exchange left for 'the next request' could be lost. S12 now settles a closing protocol:\n\n- Every clarification request first waits for the turns already asked to end (`Conversations.settle`), then carries every ended exchange not yet taken (`takeUntaken`). The words of each taken exchange are included even when its reply failed.\n- The first clarification's closing request and the follow-up clarification's `/done` therefore carry everything asked before them. A conversation needs an open question, and none is open after the closing request is sent, so nothing can be asked between it and the summary.\n- A turn interrupted at the run's end records its exchange as Failed (interrupted) in an uninterruptible finalizer, so every exchange is in conversation.md.\n- Scenarios cover asking and at once answering the last question, and `/done`.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": true,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "Every clarification request first runs `Conversations.settle`, then carries `takeUntaken`",
+        "Interloq settles and takes the untaken"
+      ],
+      "reviewer_position": {
+        "concern": "Every submitted conversation contribution must reach the clarification and requirements summary, and every exchange must be recorded.",
+        "remedy": "Settle a closing protocol that includes submitted user text immediately and drains or explicitly finalizes outstanding exchanges before the final summary and scope closure. Test asking and immediately answering the last question or sending /done."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-9",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S8",
+      "problem": "The failure policy treats project-integrity failures as recoverable conversation failures.",
+      "evidence": "S8 excludes RecordsChanged, UserStopped and interruptions from first-turn fallback, but not ProjectChanged; its 'any other failure' branch records Failed and lets the run continue. src/review.ts planningCall raises ProjectChanged when a guarded planning call changes the project.",
+      "action": "accepted",
+      "rationale": "Agreed: `ProjectChanged` now halts through `OpenQuestions.fail`, like `RecordsChanged`, with no fresh retry. Under P1-R1-10 a conversation call takes no project snapshot, so the snapshot cannot raise it. What keeps the project unchanged is the `readProject` hook, which denies every tool but Read, Grep, Glob and the structured output before it runs. S8 gives each failure an explicit policy (halting, interruption, fallback, failed). It tests that a conversation call's Write is denied by the hook, and that a scripted `ProjectChanged` halts with 1 without a fresh retry.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**`RecordsChanged` or `ProjectChanged`** halts the run through `OpenQuestions.fail`, with no fresh retry"
+      ],
+      "reviewer_position": {
+        "concern": "A read-only conversation must not silently recover from a detected project mutation.",
+        "remedy": "Propagate ProjectChanged through OpenQuestions.fail, alongside RecordsChanged, and preserve stop/interruption semantics explicitly. Add a scenario proving a project-integrity violation halts the run without a fresh retry."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-10",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S8",
+      "problem": "The plan does not reconcile conversation project snapshots with execution continuing beside a question.",
+      "evidence": "S10 accepts conversations on beside prompts. src/openQuestions.ts allows those prompts to outlive their producer while the run continues. S8 invokes planningCall with readProject, which in implementation mode compares whole-project snapshots in src/review.ts. Legitimate execution edits during the conversation will therefore be attributed to that read-only call.",
+      "action": "accepted",
+      "rationale": "Correct. A relayed question or a permission request waits inside an execution call whose background commands may still write. A suite question waits beside a running suite.\n\nSo a conversation call takes no project snapshot: `planningCall` gets the parameter `projectGuard`, and the conversation passes false. It keeps the `readProject` hook and the records guard, which is what the requirements name ('the readProject capability with the records guard'). Issue #120 made the same choice for a refinement run's calls, where the hook is likewise the first of two checks.\n\nThe records guard replays the Store's journal, so Interloq's own writes during the execution do not count. A scenario tests an execution's write overlapping a conversation turn.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "`planningCall` (`src/review.ts`) gets an optional parameter `projectGuard: boolean`"
+      ],
+      "reviewer_position": {
+        "concern": "Conversation support must work beside an active implementation without false integrity failures.",
+        "remedy": "Specify how legitimate concurrent execution writes are distinguished or coordinated while preserving read-only enforcement. Add a scenario with a beside conversation overlapping an authorized execution edit."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-11",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S10",
+      "problem": "NonEmptyString does not enforce the promised rejection of blank conversation text.",
+      "evidence": "S10 says text is NonEmptyString 'so a blank one does not decode'. Effect's Schema.NonEmptyString checks nonzero length; whitespace-only strings satisfy it.",
+      "action": "accepted",
+      "rationale": "Correct: `Schema.NonEmptyString` admits whitespace. The frame's `text` now uses the non-blank filter `src/chainQueue.ts:38` already uses (`/\\S/u`), moved to an exported `NonBlankText` of `src/protocol.ts` that both use. The text is kept as typed. Tests cover the empty, whitespace-only and multi-line cases.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": true,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "`text` decoded by `NonBlankText`",
+        "`NonBlankText` is a new module of its own, `src/nonBlank.ts`, which imports nothing but `effect`"
+      ],
+      "reviewer_position": {
+        "concern": "Blank submissions should not consume implementer turns.",
+        "remedy": "Use a nonblank predicate or constructor that checks trimmed content while preserving the submitted text, and test empty, whitespace-only and nonblank multiline inputs."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-12",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S11",
+      "problem": "The planned test scaffolding is insufficient to produce the required behavioral first failures.",
+      "evidence": "S11 gives QuestionPane only the region attribute before testing. Its tests then locate a new Ask field and button, send a frame, and inspect a reply picture. Those controls do not exist in the current page, so the component and end-to-end interaction tests initially fail because selectors find nothing, a failure explicitly excluded by the development rule.",
+      "action": "accepted",
+      "rationale": "Agreed. S11 now first adds an inert region (`data-conversation`, its empty list), an inert field (`name=\"converse\"`) and an inert Ask button (`name=\"ask\"`). It names the behavioral assertion each component, end-to-end and layout test fails on:\n\n- no frame is sent;\n- no reply appears;\n- the field is not cleared;\n- no exchange is listed.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "First, scaffolding so the tests fail on behavior and not on a missing selector"
+      ],
+      "reviewer_position": {
+        "concern": "The conversation UI must be specified by meaningful failing tests before its behavior is implemented.",
+        "remedy": "Name the minimal inert field, button and other required targets before running the tests, and state the behavioral assertion each component, end-to-end and layout test will fail on."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-13",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S12",
+      "problem": "The step places implementation before its test-first section.",
+      "evidence": "S12 orders its text as Types, Code, Tests, Refactor, explicitly describing the changes to firstClarification, followUpClarification and entryLine before the tests. S13 has the same ordering. The supplied rule requires the types, specifying tests and observed failures, least implementation, then refactor in that order.",
+      "action": "accepted",
+      "rationale": "Correct for S12 and S13. Both now read: types, the tests with their expected failures, then the least code that passes them, then the refactor.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**Code (the least that passes the tests above).**"
+      ],
+      "reviewer_position": {
+        "concern": "Execution must follow the required development sequence unambiguously.",
+        "remedy": "Reorder S12 and S13 so all specifying tests and their expected failures precede the implementation instructions, and explicitly require the least passing implementation afterward."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-14",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S8",
+      "problem": "The unbounded conversation history has no stated algorithmic complexity or worst-input validation.",
+      "evidence": "S8 supports arbitrarily many questions, stores exchanges and offers takeAbout/takeUntaken, but specifies neither indexing nor the complexity of insertion, retrieval and marking. S11 subsequently folds and displays the entire history. No worst-input case covers many small exchanges or very long messages.",
+      "action": "accepted",
+      "rationale": "S8 and S11 now state the algorithms and their complexity in n, the number of exchanges:\n\n- the history is an immutable array, so an append is O(n);\n- `takeUntaken` keeps a cursor into the list of ended exchanges, O(k) for the k it takes, plus an O(n) copy of the taken set;\n- a session's unseen exchanges are a slice from its own cursor;\n- each page event copies the run's exchange list, O(n), so a replay is O(n²) in the worst case.\n\nThe worst inputs are 2,000 exchanges, of which 1,000 are pending and ended out of order, and one exchange of 1,000,000 characters. Each test checks correctness; neither sets a time bound, since none is measured. Each exchange is one turn of the implementer that the developer typed, so n stays small in practice. The existing replay capacity test still bounds the replay as a whole.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**Complexity** in n, the number of exchanges of the run"
+      ],
+      "reviewer_position": {
+        "concern": "Repeated retrieval and immutable history updates must not introduce unexplained quadratic work over an unlimited conversation.",
+        "remedy": "State the chosen storage/indexing algorithms, their time and space complexity in exchange count and text size, and worst-input tests. Measure before introducing any performance bound."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-15",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S6",
+      "problem": "The new arbitrary-size question validation omits its complexity and worst-input cases.",
+      "evidence": "S6 introduces duplicate-label checking, default lookup and validation of unbounded answer arrays and strings, but gives no algorithmic complexity. Its example and generated single-defect tests do not identify worst cases such as many distinct labels, repeated labels or a long effect field.",
+      "action": "accepted",
+      "rationale": "S6 now states the algorithm: one pass over the answers with a Set of normalized labels, and the default looked up in that Set. Its cost is O(a + L), with a the number of answers and L the total text length. The worst inputs tested are 10,000 distinct labels, 10,000 identical labels (a duplicate reported once per repeated answer), and an effect of 1,000,000 characters with and without a line break at its end. No time bound is set.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**Algorithm:** one pass over the answers with a `Set` of normalized labels"
+      ],
+      "reviewer_position": {
+        "concern": "The validator must satisfy the explicit requirement for algorithms over unbounded inputs.",
+        "remedy": "Specify a linear scan with an appropriate label index, or another explicitly analyzed algorithm, and name worst-input validation cases without guessing timing limits."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-16",
+      "phase": 1,
+      "round": 1,
+      "source": "review",
+      "severity": "major",
+      "location": "S14",
+      "problem": "The documentation step explicitly names no check command.",
+      "evidence": "S14 ends 'No check command: documentation only.' The user's check-command rule applies to every remaining step; the documentation exemption applies to the code-development sequence, not to checks.",
+      "action": "accepted",
+      "rationale": "Agreed. S14's check is `git diff --check -- CLAUDE.md docs/`, which is expected to print nothing.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "`git diff --check -- CLAUDE.md docs/`, expected to print nothing"
+      ],
+      "reviewer_position": {
+        "concern": "The documentation changes need a repeatable verification command.",
+        "remedy": "Name a scoped documentation check, such as git diff --check -- CLAUDE.md docs/decision-support-design.md docs/effect-v4-api.md, with the expected successful result."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-S1-1",
+      "phase": 1,
+      "round": 1,
+      "source": "self_correction",
+      "problem": "error found by the planner",
+      "action": "plan_error",
+      "rationale": "S8 and S9 of the first plan gave each question a `ConversationId` and keyed conversations by source. Under the corrections for P1-R1-5 and P1-R1-6, the run has one history, and `PresentedQuestion` carries only whether it is `conversable`. The answering session is chosen on the server from the source each question registers. S10 and S11 referred to the conversation id and are corrected to match.",
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 17,
+        "removed": 17
+      },
+      "kept_passages": [],
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-11",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "blocking",
+      "location": "S10",
+      "problem": "The accepted correction introduces a runtime circular dependency.",
+      "evidence": "S10 moves NonBlankText into src/protocol.ts and imports it from src/chainQueue.ts. protocol.ts already imports QueueEditSchema from chainQueue.ts and ChainStateSchema from chain.ts, which also imports chainQueue.ts. These modules initialize their schemas eagerly, so the new dependency reads an uninitialized binding. The nonblank predicate fixes the original issue, but its planned placement prevents module initialization.",
+      "action": "accepted",
+      "rationale": "You are right. `src/protocol.ts:20` imports `src/chainQueue.ts`, and `src/chain.ts` also imports `src/chainQueue.ts`, so moving the filter into `protocol.ts` would have created a cycle. The filter now goes in a new module with no imports beyond `effect`, `src/nonBlank.ts`, which `protocol.ts` and `chainQueue.ts` both import. A test imports the server's entry modules and the page's state module. The blank-input tests are unchanged.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "`text` decoded by `NonBlankText`",
+        "`NonBlankText` is a new module of its own, `src/nonBlank.ts`, which imports nothing but `effect`"
+      ],
+      "reviewer_position": {
+        "concern": "Blank submissions must be rejected without breaking server and browser startup.",
+        "remedy": "Place NonBlankText in a dependency-free shared schema module, or export it from chainQueue.ts for protocol.ts to consume. Keep the blank-input tests and verify imports from both entry points."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-1",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S7",
+      "problem": "The last assistant UUID is not a sufficient checkpoint for completed structured-output turns.",
+      "evidence": "S7 defines point as the last assistant message and captures only assistant UUIDs. The installed SDK's sdk.d.ts:2115–2125 explicitly says outputFormat json_schema turns can end with a tool-result carrier followed by a structured_output attachment, and instructs callers to fork at the last chain entry rather than the assistant UUID. src/claude.ts uses this output format for planning calls.",
+      "action": "accepted",
+      "rationale": "Correct. `sdk.d.ts:2115-2125` says a json_schema turn ends on a tool_result carrier and a `structured_output` attachment, and that a fork must name that last entry. The stream does not expose that entry's uuid.\n\nS7 no longer forks at a recorded uuid. When a question is settled, the planner copies the whole session with the SDK's own `forkSession(sessionId)` (`sdk.d.ts:835`, a file copy with no model call). The copy holds the completed turn whole, carrier and attachment included, and nothing after it. The conversation resumes the copy and nothing else uses it, so the run's own session does not grow, which is the requirement's purpose for a fork.\n\nThe one in-flight case is a relayed `AskUserQuestion`, whose turn is incomplete. Its copy is cut at the last streamed entry before the assistant message carrying the tool use (`upToMessageId`), so no tool_use is left without its result.\n\nAdapter tests cover the carrier, the attachment and the cut copy.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "the planner copies the whole current session with the SDK's own `forkSession(sessionId)`"
+      ],
+      "reviewer_position": {
+        "concern": "A conversation must retain the completed authoring turn and its settled output.",
+        "remedy": "Specify how to capture the final persisted chain entry for completed structured-output calls, separately from an in-flight relayed tool-use checkpoint. Add an adapter test containing the carrier and attachment after the assistant message."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R1-8",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S12",
+      "problem": "The revised closing protocol still permits submitted conversation text to miss the summary.",
+      "evidence": "S10 accepts requests into a Ui queue before a separate consumer calls Conversations.ask; S12's settle covers turns already asked, so an accepted but unconsumed submission can escape its barrier. S10 also proposes forking frame handling, although src/webServer.ts:190 handles answers synchronously. Furthermore, S12's assertion that no question remains open during the closing call is false for beside questions: OpenQuestions retains them in the run scope, and the closing call can itself open a transport question. Exchanges submitted during that call cannot reach its already-sent prompt.",
+      "action": "accepted",
+      "rationale": "Accepted; the three gaps are real.\n\n- **Admission barrier.** The web Ui gives each accepted converse its exchange number in the same uninterruptible step in which it accepts it, from a counter `Conversations` shares. `settle` reads that counter and waits until every exchange numbered up to it has ended. A submission the Ui accepted but the consumer has not yet taken is therefore inside the barrier.\n- **No fork.** The converse frame is handled as `answer` is at `src/webServer.ts:190`, without a fork, so frames keep their order.\n- **Closing.** I withdraw the claim that no question is open during the closing call: a question beside the run, a transport question included, can be. Before Interloq writes a proposed summary, it settles and takes the untaken exchanges. Where any exist, it sends one more closing request carrying them and asking for an updated summary, until a summary comes back with nothing untaken. The follow-up clarification does the same on `summary_proposed`.\n- **Tests.** A held consumer gate, and a conversation on a beside transport question during the closing call.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "Every clarification request first runs `Conversations.settle`, then carries `takeUntaken`",
+        "Interloq settles and takes the untaken"
+      ],
+      "reviewer_position": {
+        "concern": "Every accepted conversation contribution must reach requirements.md and be recorded.",
+        "remedy": "Define an admission barrier covering accepted queued submissions and preserve frame ordering. Before committing a summary, detect and drain contributions accepted during the closing call, requesting an updated summary when necessary. Test a paused queue consumer and a conversation on a beside transport question during closing."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-2",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S13",
+      "problem": "Persistence of the prepared session in local records relies on a write that does not exist.",
+      "evidence": "S13 says the session is written locally 'as the record it already writes.' src/preparation.ts:161–190 constructs PreparationRecord for tracker comments but writes only descriptive conversation lines locally. There is no local PreparationRecord artifact or Store operation. The requirements explicitly require the session in both preparation records and the comment data line.",
+      "action": "accepted",
+      "rationale": "Correct: `src/preparation.ts:161-190` builds the record only for the comments. S13 now adds the artifact `preparation.json` in the preparation's records directory. It holds `{ version: 2, record }` under `PreparationRecordSchema`, written by a new Store operation `savePreparationRecord` before the comments are written. The scenario reads that file and compares its session with the session in the comment's data line.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "he artifact `preparation.json` in the preparation's records directory"
+      ],
+      "reviewer_position": {
+        "concern": "Prepared authoring-session metadata must persist in both required locations.",
+        "remedy": "Name the local artifact, schema and Store write, and specify when it is saved. Extend the preparation scenario to read the persisted file and compare its session point with the comment's point."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-3",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S9",
+      "problem": "The source rules assign amendment questions conflicting conversation sources.",
+      "evidence": "S9 assigns review-loop questions_for_user to the respondent's Implementer point, but separately assigns 'the verdict’s and the amendment’s questions' to Fresh. src/subjects.ts:625–644 accepts implementer-written questions_for_user in AmendmentResponse, and src/review.ts:992 presents them through AskDecision. These are distinct from program-composed amendment dispute questions.",
+      "action": "accepted",
+      "rationale": "Correct. Every `questions_for_user` the implementer writes in any review loop (the verdict, the amendment, the requirements, Bring Up to Date, the plan and the others) now uses the snapshot of the respondent's session taken when its reply arrived. Fresh sessions are kept for the pauses, disputes and limits Interloq composes. A scenario covers an amendment response that carries a question.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**Every `questions_for_user` of a review loop**"
+      ],
+      "reviewer_position": {
+        "concern": "Questions written by the implementer must retain their authoring investigation.",
+        "remedy": "Explicitly assign amendment questions_for_user to the respondent's captured point; reserve Fresh for program-composed pauses and disputes. Add a source scenario for an amendment response containing a question."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-4",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S3",
+      "problem": "The terms-removal layout change has no test-first layout verification.",
+      "evidence": "S3 removes the ItemList radio group and prepared-terms note and the QuestionPane terms button. It deletes L43, which currently checks the terms controls' placement, but supplies no replacement layout test or targeted layout command. Its sole browser scenario, existing run test (35), checks preparation and immediate question presentation rather than the changed layout.",
+      "action": "accepted",
+      "rationale": "S3 adds L56 on the `tabs` layout server, at 1280 × 800, 640 × 400 and 390 × 844. It asserts:\n\n- the Refinement tab holds no radio group named by the terms choice and no prepared-terms note;\n- the list's first item stands directly below the preparation control;\n- nothing scrolls sideways.\n\nIt fails first on the radio group. The step's check runs L56 after the build, beside (35). S3's component test covers the pane's removed Explain the terms button, and so does L55's pane later.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "a new layout test (L56) on the `tabs` layout server"
+      ],
+      "reviewer_position": {
+        "concern": "The changed page arrangement must receive the required behavioral layout check in the step that changes it.",
+        "remedy": "Add a layout regression for the resulting list and question pane, with an assertion that fails before removal. Name its targeted post-build command within the step's check budget."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-5",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S6",
+      "problem": "Default validation and normalization use incompatible matching rules.",
+      "evidence": "S6 validates the default through the Set of trimmed, case-normalized labels, but retains schemaNormalize's behavior for a default naming no answer. src/schemaNormalize.ts currently uses exact label equality. A default such as 'yes' for label 'Yes' therefore passes the proposed validator but becomes null when recorded, losing the displayed default.",
+      "action": "accepted",
+      "rationale": "Correct: `src/schemaNormalize.ts:83` compares labels exactly. One rule now governs validation, normalization and presentation: `answerMatching(label)` in `src/question.ts`, which trims and ignores case. Normalization rewrites an accepted default to the matched answer's actual label and writes a note, as other label normalization does. A seam test runs one reply through validation, `normalizeQuestionList` and `presentedQuestion`.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "`answerMatching(label)`"
+      ],
+      "reviewer_position": {
+        "concern": "A validated default must survive normalization and identify the displayed answer.",
+        "remedy": "Settle one matching rule across validation, normalization and presentation. Either require exact labels throughout or canonicalize an accepted normalized match to its actual label. Add a seam test covering case and surrounding whitespace."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-R2-6",
+      "phase": 1,
+      "round": 2,
+      "source": "review",
+      "severity": "major",
+      "location": "S6",
+      "problem": "Implementation instructions precede the specifying tests.",
+      "evidence": "After its types section, S6 instructs changes to prompts, normalization, rendering and prepared comments, deletion of modules, prototype regeneration and fixture updates before reaching 'Tests written first and seen to fail.' This retains the ordering defect corrected in S12 and S13 under P1-R1-13.",
+      "action": "accepted",
+      "rationale": "Correct. S6 now has its sections in order: types, then the tests with their expected failures, then the code (prompts, modules, prototypes, fixtures), then the refactor.",
+      "duplicate_of": null,
+      "reverses": null,
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "task_dispute": false,
+      "work_effects": null,
+      "kept_passages": [
+        "**Code (the least that passes the tests above).** Prompts (`src/prompts.ts`):"
+      ],
+      "reviewer_position": {
+        "concern": "Execution must unambiguously follow the required types, failing tests, least implementation and refactor sequence.",
+        "remedy": "Move all specifying tests and their expected failures immediately after the settled types, then place implementation and regeneration instructions in a following code section."
+      },
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    },
+    {
+      "id": "P1-S2-1",
+      "phase": 1,
+      "round": 2,
+      "source": "self_correction",
+      "problem": "error found by the planner",
+      "action": "plan_error",
+      "rationale": "S10 said `webServer.ts` forks each converse frame \"as it forks an answer\". It does not fork an answer (`src/webServer.ts:190`); it handles it in place, and S10 now says so. Under P1-R2-1, `SessionPoint` is no longer a uuid within the authoring session but a copy of that session made when the question was settled. S9 and S13 now read that way. The passage kept for P1-R1-6 is unchanged, and S9 says that \"read\" there means the snapshot S7 defines.",
+      "superseded": false,
+      "file_change": {
+        "changed": true,
+        "added": 16,
+        "removed": 16
+      },
+      "kept_passages": [],
+      "planner_position": null,
+      "resolution": null,
+      "investigations": []
+    }
+  ]
+}

@@ -153,9 +153,41 @@ test("a passage within its allowance passes with its note; one beyond it gets th
   );
   const ok = validation({ passage: near });
   assert.ok(Result.isSuccess(ok));
-  assert.deepEqual(ok.success, { value: { passage: step }, notes: [prompts.passageReplacedNote({ id: "P1-R1-1", named: near, kept: step, edits: 1 })] });
+  assert.deepEqual(ok.success, { value: { passage: step }, notes: [prompts.passageReplacedNote({ kind: "named", id: "P1-R1-1", named: near, kept: step, edits: 1 })] });
   assert.ok(ok.success.notes[0]!.includes(prompts.PASSAGE_TAKEN_HEADING));
   const refused = validation({ passage: far });
   assert.ok(Result.isFailure(refused));
   assert.equal(refused.failure.repair, prompts.keptCorrectionsRepairPrompt([{ kind: "passageNotInReply", id: "P1-R1-1", passage: far }], [step]));
+});
+
+// Issue #308: a passage recorded earlier in the loop is held to the same tolerance; the rule still asks for it verbatim,
+// and the named note keeps its wording.
+test("a recorded passage within its allowance passes with the recorded note; one beyond it gets the repair prompt", () => {
+  assert.ok(prompts.KEEP_CORRECTIONS_SENTENCES.correctionMissing.includes("verbatim"));
+  const step = "The call is retried twice with a backoff of five seconds between the tries.";
+  const near = step.replace("five", "fiwe");
+  const far = "The token is loaded from a file on the disk every single time.";
+  const validation = K.keptCorrectionsValidation<{ text: string; entries: readonly S.CorrectionPassages[] }>(
+    { baseline: [{ id: "P1-R1-1", passages: [step] }], restatable: new Set(["P1-R1-1"]), dispositionsOf: () => [] },
+    (r) => [r.text],
+    (r) => r.entries,
+    (r, entries) => ({ ...r, entries }),
+  );
+  const ok = validation({ text: near, entries: [] });
+  assert.ok(Result.isSuccess(ok));
+  assert.deepEqual(ok.success, {
+    value: { text: near, entries: [{ id: "P1-R1-1", passages: [near] }] },
+    notes: [prompts.passageReplacedNote({ kind: "recorded", id: "P1-R1-1", recorded: step, kept: near, edits: 1 })],
+  });
+  assert.ok(ok.success.notes[0]!.includes(prompts.PASSAGE_TAKEN_HEADING));
+  const refused = validation({ text: far, entries: [] });
+  assert.ok(Result.isFailure(refused));
+  assert.equal(refused.failure.repair, prompts.keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "P1-R1-1", passage: step }], [far]));
+});
+
+test("the note of a named passage keeps its wording", () => {
+  assert.equal(
+    prompts.passageReplacedNote({ kind: "named", id: "P1-R1-1", named: "a b", kept: "a c", edits: 1 }),
+    "**Passage taken from the file:** The implementer named `a b` for P1-R1-1; the file holds `a c`, 1 character apart, which is recorded as the passage the correction is kept by.\n\n",
+  );
 });

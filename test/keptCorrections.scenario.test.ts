@@ -4,15 +4,16 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
+import { CLOSEST_TEXT_SENTENCE, keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
 import { occursInTexts, planTexts, questionListTexts } from "../src/keptCorrections.ts";
 import type { SubjectId } from "../src/artifacts.ts";
 import * as S from "../src/schema.ts";
 import { Cause, Effect, Exit } from "effect";
 import { closestText } from "../src/closestText.ts";
+import { nearPassage } from "../src/nearPassage.ts";
 import { prepareQuestionList } from "../src/gatherRequirements.ts";
 import { Store } from "../src/services.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FAR_PASSAGE, LONG_FIELD, LONG_PASSAGE } from "./longPassageFixture.ts";
 import { questions285, reply1of285, reply2of285, review285 } from "./run285Replies.ts";
 import { entryOf, finished, presentedQuestions, issue, respond, runFails, runRefinement, runTask, summaryReply, tempRepo, testLayer } from "./helpers.ts";
 
@@ -237,7 +238,7 @@ test("(j2) run #285's own reply: its misquote, 2 characters from the question's 
   const passages = (await keptOf(probe, "Q-R1-3", "questions")) ?? [];
   assert.ok(passages.includes(kept) && !passages.includes(original), JSON.stringify(passages));
   assert.ok(occursInTexts(kept, texts));
-  assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(passageReplacedNote({ id: "Q-R1-3", named: original, kept, edits: 2 })));
+  assert.ok(fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8").includes(passageReplacedNote({ kind: "named", id: "Q-R1-3", named: original, kept, edits: 2 })));
 });
 
 const missingDisposition = (p: S.Plan) => answer([], [], p);
@@ -275,7 +276,8 @@ test("(l) one reply takes all three repair turns, schema, round and kept correct
 // overflowing the stack, so the refused reply is recorded and gets the kept-corrections repair turn.
 test("(m) a large plan: a dropped passage gets the repair turn naming the closest run, and the run ends without a halt", async () => {
   const ws = Array.from({ length: 29 }, (_, i) => `w${i}`).join(" ");
-  const big = `${ws} fresh`;
+  // Issue #308: "freshly", not "fresh", so that the recorded passage lies beyond its allowance of character edits.
+  const big = `${ws} freshly`;
   const field = Array.from({ length: 5000 }, (_, i) => `w${i % 30}`).join(" ");
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [
@@ -302,9 +304,9 @@ test("(n) a long dropped passage in a large plan: the repair turn names the clos
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [
       { output: { ...noQuestions, plan: plan("Start.", LONG_FIELD) } },
-      { output: answer([["P1-R1-1", "accepted"]], [["P1-R1-1", [LONG_PASSAGE]]], plan(`Do ${LONG_PASSAGE}.`, LONG_FIELD)) },
+      { output: answer([["P1-R1-1", "accepted"]], [["P1-R1-1", [LONG_FAR_PASSAGE]]], plan(`Do ${LONG_FAR_PASSAGE}.`, LONG_FIELD)) },
       { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan("Do it.", LONG_FIELD)) },
-      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${LONG_PASSAGE} now.`, LONG_FIELD)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${LONG_FAR_PASSAGE} now.`, LONG_FIELD)) },
     ],
     reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
     execs: [finished],
@@ -314,4 +316,28 @@ test("(n) a long dropped passage in a large plan: the repair turn names the clos
   assert.equal(code, 1);
   assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length > 0);
   assert.ok(probe.planner.prompts[3]!.includes(JSON.stringify(LONG_CLOSEST_RUN)));
+});
+
+// Issue #308: (n)'s first inputs, with LONG_PASSAGE recorded in round 1: round 2's plan holds LONG_FIELD alone, five
+// character edits from the passage, within its allowance, so the plan's text is kept with no repair turn.
+test("(n2) a long recorded passage within its allowance of a large plan is kept by the plan's text, with no repair turn", async () => {
+  const { layer, probe } = testLayer(tempRepo(), {
+    steps: [
+      { output: { ...noQuestions, plan: plan("Start.", LONG_FIELD) } },
+      { output: answer([["P1-R1-1", "accepted"]], [["P1-R1-1", [LONG_PASSAGE]]], plan(`Do ${LONG_PASSAGE}.`, LONG_FIELD)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan("Do it.", LONG_FIELD)) },
+      { output: answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["w0 w1"]]], plan(`Do ${LONG_PASSAGE} now.`, LONG_FIELD)) },
+    ],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
+  });
+  await assert.doesNotReject(async () => { await runTask(layer); });
+  assert.ok(!probe.planner.prompts.some((p) => p.includes(CLOSEST_TEXT_SENTENCE)), "no repair turn");
+  const text = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
+  assert.ok(!text.includes("CorrectionDropped"));
+  const kept = await keptOf(probe, "P1-R1-1");
+  assert.ok(kept !== null && kept.length === 1 && occursInTexts(kept[0]!, [LONG_FIELD]), JSON.stringify(kept)?.slice(0, 200));
+  const near = nearPassage(LONG_PASSAGE, [LONG_FIELD]);
+  assert.ok(near.kind === "near");
+  assert.ok(text.includes(passageReplacedNote({ kind: "recorded", id: "P1-R1-1", recorded: LONG_PASSAGE, kept: near.text, edits: near.edits })));
 });

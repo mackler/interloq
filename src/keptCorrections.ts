@@ -82,38 +82,53 @@ export type KeptCorrectionsInput = Readonly<{
 
 /**
  * The check's outcome (issue #297): the problems, the entries with each passage taken from the file in place of a named
- * one the file holds near its quoted form, and those replacements.
+ * one the file holds near its quoted form, and those replacements. Since issue #308 `entries` also holds, after the
+ * reply's own entries, a restatement of each recorded correction one of whose passages the file holds only near its
+ * recorded form: every recorded passage of it, in order, a near one replaced by the file's text.
  */
 export type KeptCorrectionsOutcome = Readonly<{ problems: readonly KeptCorrectionProblem[]; entries: readonly CorrectionPassages[]; replacements: readonly PassageReplacement[] }>;
+
+/** A passage as the check judges it against the texts: its problem where nothing is near it, the text kept, and the replacement where the file's text is kept in its place. */
+type Judged = Readonly<{ problem: KeptCorrectionProblem | null; kept: string; replacement: PassageReplacement | null }>;
 
 export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrectionsOutcome => {
   const accepted = new Set(input.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string));
   const reversed = new Set(input.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
   const named = new Set(input.entries.map((e) => e.id));
   const problem = (kind: KeptCorrectionProblem["kind"], id: string, passage = ""): KeptCorrectionProblem => ({ kind, id, passage });
-  /** A named passage as the check judges it: blank, found as it is, taken from the file near it, or not in the file. */
-  const judged = (id: string, passage: string) => {
-    if (passage.trim() === "") return { problem: problem("passageBlank", id), kept: passage, replacement: null };
+  /** A passage found as it is, taken from the file near it (`replaced` building the replacement), or not in the file (`missing`). */
+  const nearJudged = (passage: string, missing: KeptCorrectionProblem, replaced: (kept: string, edits: number) => PassageReplacement): Judged => {
     const near = nearPassage(passage, input.texts);
     if (near.kind === "exact") return { problem: null, kept: passage, replacement: null };
-    if (near.kind === "near") return { problem: null, kept: near.text, replacement: { id, named: passage, kept: near.text, edits: near.edits } };
-    return { problem: problem("passageNotInReply", id, passage), kept: passage, replacement: null };
+    if (near.kind === "near") return { problem: null, kept: near.text, replacement: replaced(near.text, near.edits) };
+    return { problem: missing, kept: passage, replacement: null };
   };
-  const judgedEntries = input.entries.map((e) => ({ id: e.id, passages: e.passages.map((p) => judged(e.id, p)) }));
+  /** A named passage: blank, or judged against the texts. */
+  const judgedNamed = (id: string, passage: string): Judged =>
+    passage.trim() === ""
+      ? { problem: problem("passageBlank", id), kept: passage, replacement: null }
+      : nearJudged(passage, problem("passageNotInReply", id, passage), (kept, edits) => ({ kind: "named", id, named: passage, kept, edits }));
+  /** A passage recorded earlier in the loop (issue #308). */
+  const judgedRecorded = (id: string, passage: string): Judged =>
+    nearJudged(passage, problem("correctionMissing", id, passage), (kept, edits) => ({ kind: "recorded", id, recorded: passage, kept, edits }));
+  const judgedEntries = input.entries.map((e) => ({ id: e.id, passages: e.passages.map((p) => judgedNamed(e.id, p)) }));
+  const judgedBaseline = input.baseline.filter((c) => !reversed.has(c.id) && !named.has(c.id)).map((c) => ({ id: c.id, passages: c.passages.map((p) => judgedRecorded(c.id, p)) }));
+  const restated = judgedBaseline.filter((c) => c.passages.some((j) => j.replacement !== null));
+  const problemsOf = (judged: readonly Readonly<{ passages: readonly Judged[] }>[]) => judged.flatMap((e) => e.passages.flatMap((j) => (j.problem === null ? [] : [j.problem])));
+  const replacementsOf = (judged: readonly Readonly<{ passages: readonly Judged[] }>[]) => judged.flatMap((e) => e.passages.flatMap((j) => (j.replacement === null ? [] : [j.replacement])));
+  const keptOf = (judged: readonly Readonly<{ id: string; passages: readonly Judged[] }>[]) => judged.map((e) => ({ id: e.id, passages: e.passages.map((j) => j.kept) }));
   const problems: readonly KeptCorrectionProblem[] = [
     ...[...accepted].filter((i) => !named.has(i)).map((i) => problem("entryMissing", i)),
     ...[...named].filter((i) => input.entries.filter((e) => e.id === i).length > 1).map((i) => problem("entryDuplicate", i)),
     ...[...named].filter((i) => !accepted.has(i) && !input.restatable.has(i)).map((i) => problem("entryNotAccepted", i)),
-    ...judgedEntries.flatMap((e) => e.passages.flatMap((j) => (j.problem === null ? [] : [j.problem]))),
-    ...input.baseline
-      .filter((c) => !reversed.has(c.id) && !named.has(c.id))
-      .flatMap((c) => c.passages.filter((passage) => !occursInTexts(passage, input.texts)).map((passage) => problem("correctionMissing", c.id, passage))),
+    ...problemsOf(judgedEntries),
+    ...problemsOf(judgedBaseline),
   ];
   const rank = (k: KeptCorrectionProblem["kind"]) => KEPT_CORRECTION_PROBLEM_KINDS.indexOf(k);
   return {
     problems: [...problems].sort((a, b) => rank(a.kind) - rank(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-    entries: judgedEntries.map((e) => ({ id: e.id, passages: e.passages.map((j) => j.kept) })),
-    replacements: judgedEntries.flatMap((e) => e.passages.flatMap((j) => (j.replacement === null ? [] : [j.replacement]))),
+    entries: [...keptOf(judgedEntries), ...keptOf(restated)],
+    replacements: [...replacementsOf(judgedEntries), ...replacementsOf(restated)],
   };
 };
 

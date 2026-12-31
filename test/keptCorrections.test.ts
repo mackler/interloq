@@ -5,7 +5,7 @@ import * as K from "../src/keptCorrections.ts";
 import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
 import type { IssueId, LogEntry } from "../src/schema.ts";
 import type * as S from "../src/schema.ts";
-import { LONG_CLOSEST_RUN, LONG_FIELD, LONG_PASSAGE, CLOSEST_TEXT_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
+import { LONG_CLOSEST_RUN, LONG_FAR_PASSAGE, LONG_FIELD, CLOSEST_TEXT_CPU_LIMIT_MS, RECORDED_PASSAGE_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
 
 const id = (s: string) => s as IssueId;
 const review = (i: string, action: "accepted" | "partially_accepted" | "rejected", kept: string[], extra: Partial<LogEntry> = {}): LogEntry =>
@@ -103,7 +103,7 @@ test("over a large document the validation fails with CorrectionDropped and name
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): the repair prompt over a long text and a long
 // dropped passage is built in bounded time.
 test("the validation over a long text with a dropped long passage builds its repair prompt within its bound of processor time", () => {
-  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
+  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_FAR_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
   // W2-R1-5-1: a warm validation, the least of five calls after one warm-up; W3-R1-22-5: the first measured call asserted.
   const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD }), 5);
   assert.ok(Result.isFailure(r));
@@ -121,13 +121,59 @@ test("keptCorrectionsOutcome takes a near named passage from the file and report
   const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: ["kept", NEAR] }], texts: ["kept", STEP] });
   assert.deepEqual(outcome.problems, []);
   assert.deepEqual(outcome.entries, [{ id: "A", passages: ["kept", STEP] }]);
-  assert.deepEqual(outcome.replacements, [{ id: "A", named: NEAR, kept: STEP, edits: 1 }]);
+  assert.deepEqual(outcome.replacements, [{ kind: "named", id: "A", named: NEAR, kept: STEP, edits: 1 }]);
 });
 
-test("keptCorrectionsOutcome still refuses a named passage beyond its allowance and a recorded passage one character off", () => {
+test("keptCorrectionsOutcome still refuses a named passage beyond its allowance", () => {
   const far = "The token is loaded from a file on the disk every time.";
   assert.deepEqual(K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: [far] }], texts: [STEP] }).problems.map((p) => p.kind), ["passageNotInReply"]);
-  assert.deepEqual(K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], texts: [NEAR] }).problems.map((p) => p.kind), ["correctionMissing"]);
+});
+
+// Issue #308: a passage recorded earlier in the loop that the reply's file holds within its allowance is kept too, its
+// correction restated with the file's text.
+test("keptCorrectionsOutcome takes a near recorded passage from the file and restates its correction", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], texts: [NEAR] });
+  assert.deepEqual(outcome.problems, []);
+  assert.deepEqual(outcome.entries, [{ id: "A", passages: [NEAR] }]);
+  assert.deepEqual(outcome.replacements, [{ kind: "recorded", id: "A", recorded: STEP, kept: NEAR, edits: 1 }]);
+});
+
+test("a restatement keeps every recorded passage of its correction in order, an exact one unchanged", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: ["kept", STEP] }], texts: ["kept", NEAR] });
+  assert.deepEqual(outcome.problems, []);
+  assert.deepEqual(outcome.entries, [{ id: "A", passages: ["kept", NEAR] }]);
+});
+
+test("the restatements follow the reply's own entries", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], dispositions: [disp("B", "accepted")], entries: [{ id: "B", passages: ["kept"] }], texts: ["kept", NEAR] });
+  assert.deepEqual(outcome.problems, []);
+  assert.deepEqual(outcome.entries, [{ id: "B", passages: ["kept"] }, { id: "A", passages: [NEAR] }]);
+});
+
+test("a recorded passage under 20 characters, or beyond its allowance, is still refused with no entry added", () => {
+  const short = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: ["retry it twice"] }], texts: ["retry it twica"] });
+  assert.deepEqual([short.problems.map((p) => p.kind), short.entries], [["correctionMissing"], []]);
+  const far = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: ["The token is loaded from a file on the disk every time."] }], texts: [STEP] });
+  assert.deepEqual([far.problems.map((p) => p.kind), far.entries], [["correctionMissing"], []]);
+});
+
+test("a near recorded correction that is reversed or named gets no restatement", () => {
+  const reversed = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], dispositions: [disp("B", "rejected", "A")], texts: [NEAR] });
+  assert.deepEqual([reversed.entries, reversed.replacements], [[], []]);
+  const named = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP] }], restatable: new Set(["A"]), entries: [{ id: "A", passages: [NEAR] }], texts: [NEAR] });
+  assert.deepEqual([named.problems, named.entries, named.replacements], [[], [{ id: "A", passages: [NEAR] }], []]);
+});
+
+test("a 250-character recorded passage one edit off in a field of 200,000 characters is kept within its bound", () => {
+  const words = Array.from({ length: 40000 }, (_, i) => `w${(i * 7919) % 10007}`);
+  const field = words.join(" ").slice(0, 200000);
+  const start = field.indexOf(" ", 100000) + 1;
+  const exact = field.slice(start, start + 250).trimEnd();
+  const passage = exact.slice(0, 120) + exact.slice(121);
+  const { first, leastMs } = measured(() => K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [passage] }], texts: [field] }), 5);
+  assert.deepEqual(first.problems, []);
+  assert.deepEqual(first.replacements.map((r) => [r.kind, r.edits]), [["recorded", 1]]);
+  assert.ok(leastMs < RECORDED_PASSAGE_CPU_LIMIT_MS, `${leastMs} ms`);
 });
 
 test("keptCorrectionsOutcome leaves exact entries as they are", () => {

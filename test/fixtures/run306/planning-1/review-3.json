@@ -1,0 +1,68 @@
+{
+  "issues": [
+    {
+      "id": "P1-R3-1",
+      "severity": "major",
+      "location": "S2",
+      "problem": "Removing the Decider leaves the decision-format file as a startup prerequisite.",
+      "evidence": "src/program.ts:408–420 reads docs/decision-making.md and halts if it cannot be read; src/preparation.ts:67–74 performs the same read. Removing deciderLayer does not remove these checks. test/program.test.ts:123 explicitly preserves the startup failure. Neither S1 nor S2 specifies removing these reads or replacing that test.",
+      "concern": "The removed decision-support feature must no longer prevent runs or unattended preparation from starting.",
+      "remedy": "Explicitly remove both format reads, the obsolete wiring field and error handling. Add test-first coverage showing that runs and preparation no longer depend on the format file, while leaving the document unchanged.",
+      "work_effect": {
+        "kind": "differs",
+        "difference": "Run and preparation startup will no longer read or fail because of the removed feature's format file; regression tests will establish this."
+      }
+    },
+    {
+      "id": "P1-R3-2",
+      "severity": "major",
+      "location": "S8",
+      "problem": "The service and its checks depend on queue functionality deferred to S10.",
+      "evidence": "S8 implements a consumer of ui.conversing and tests settle against an accepted but unconsumed request. UiShape.conversing, the queue, admission counter updates, and scripted converse entries are only introduced in S10. They do not exist in src/services.ts, src/webUi.ts or test/helpers.ts today. S8 therefore cannot pass its stated type check and scenarios at its position in the plan.",
+      "concern": "Each step must have its prerequisites implemented before its specified checks can pass.",
+      "remedy": "Introduce the typed queue and admission infrastructure, with its specifying tests, before or within S8. Leave the external protocol and server routing for S10 if desired.",
+      "work_effect": {
+        "kind": "differs",
+        "difference": "The queue infrastructure and its tests will be implemented earlier, allowing S8's service and admission-barrier scenarios to run successfully."
+      }
+    },
+    {
+      "id": "P1-R3-3",
+      "severity": "major",
+      "location": "S9",
+      "problem": "Question registration adds a service dependency that unattended preparation does not provide.",
+      "evidence": "S9 makes askOffering register questions through Conversations. Unattended preparation also runs question-producing review loops, but src/preparation.ts:122–123 builds its own service context. S8 specifies providing Conversations in src/program.ts and testLayer only; S13 changes preparation persistence without adding this service wiring.",
+      "concern": "Preparation must remain functional when its review reaches a question or pause.",
+      "remedy": "Specify the Conversations wiring for preparation, including the unattended Ui's conversation methods, and add a preparation scenario that reaches a question-producing review path.",
+      "work_effect": {
+        "kind": "differs",
+        "difference": "Preparation's independent service context will provide the new dependency, and a scenario will verify that question registration does not break unattended preparation."
+      }
+    },
+    {
+      "id": "P1-R1-8",
+      "severity": "major",
+      "location": "S8",
+      "problem": "An accepted conversation request can still disappear from the records when the run ends before consumption.",
+      "evidence": "The accepted correction covers queued requests in settle, but shutdown remains uncovered. S10 accepts and queues a request before S8's consumer calls ask. S8 installs the interruption record on the subsequently forked turn. If the consumer is held and the run stops, closing OpenQuestions.scope interrupts the consumer before that turn or its finalizer exists. No planned shutdown path drains or records the accepted queue. The existing held-consumer scenario tests summary settlement, not run termination.",
+      "concern": "Every accepted exchange must be recorded, including exchanges interrupted before their agent turn starts.",
+      "remedy": "Give accepted requests a recording lifecycle before consumption, or add shutdown handling that records every accepted but unconsumed request as interrupted. Add a scenario that holds the consumer, accepts a request, stops the run, and verifies its conversation.md entry.",
+      "work_effect": {
+        "kind": "differs",
+        "difference": "Accepted requests still waiting in the queue at shutdown will be recorded as interrupted instead of disappearing."
+      }
+    },
+    {
+      "id": "P1-R3-4",
+      "severity": "minor",
+      "location": "S10",
+      "problem": "The import regression test specifies a disallowed first failure.",
+      "evidence": "Test 5 says it fails on an uninitialized binding 'until the module exists with its final export.' A missing module is explicitly disallowed as the specifying failure. With the proposed independent module correctly scaffolded, importing the existing entry modules and rejecting a blank queue item should already pass; the test guards against a hypothetical cycle rather than specifying new behavior.",
+      "concern": "The test-first record must distinguish genuine behavioral failures from missing-module failures and already-passing regression guards.",
+      "remedy": "Classify the import and existing queue-validation checks as regression guards that may pass immediately. Scaffold NonBlankText with its final export before running them, and use the converse frame's blank-input assertions as the behavioral first failures.",
+      "work_effect": {
+        "kind": "none"
+      }
+    }
+  ]
+}

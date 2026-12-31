@@ -44,26 +44,35 @@ test("a reply keeping every baseline passage, with an entry per accepted disposi
   );
 });
 
-test("removing one baseline passage gives one correctionMissing for its id, none where it is reversed or restated", () => {
+// Issue #308: a dropped recorded passage is refused exactly where nearPassage finds nothing near it; otherwise its
+// correction is restated with passages the texts hold.
+test("removing one baseline passage gives one correctionMissing for its id where nothing is near it, none where it is reversed or restated", () => {
   fc.assert(
     fc.property(corrections.filter((c) => c.length > 0), fc.nat(), fc.constantFrom("none", "reversed", "restated"), (baseline, pick, exemption) => {
       const dropped = baseline[pick % baseline.length];
       const gone = dropped.passages[0];
       const texts = baseline.flatMap((c) => c.passages).filter((p) => p !== gone);
-      const problems = K.keptCorrectionProblems({
+      const outcome = K.keptCorrectionsOutcome({
         baseline,
         restatable: new Set(baseline.map((c) => c.id)),
         dispositions: exemption === "reversed" ? [{ id: "P1-R9-9" as IssueId, action: "rejected", reverses: dropped.id as IssueId }] : [],
         entries: exemption === "restated" ? [{ id: dropped.id, passages: [] }] : [],
         texts,
       });
-      const missing = problems.filter((p) => p.kind === "correctionMissing");
-      if (exemption === "none") {
+      const missing = outcome.problems.filter((p) => p.kind === "correctionMissing");
+      if (exemption !== "none") return assert.deepEqual(missing, []);
+      const near = nearPassage(gone, texts).kind;
+      if (near === "none") {
         assert.deepEqual(missing.map((p) => p.id), [dropped.id]);
         assert.equal(missing[0].passage, gone);
-      } else assert.deepEqual(missing, []);
+      } else {
+        assert.deepEqual(missing, []);
+        const restated = outcome.entries.filter((e) => e.id === dropped.id);
+        assert.equal(restated.length, near === "near" ? 1 : 0);
+        for (const e of restated) for (const p of e.passages) assert.ok(K.occursInTexts(p, texts), p);
+      }
     }),
-    { numRuns: 200 },
+    { numRuns: 200, examples: [[[{ id: "P1-R1-1", passages: ["P1-R1-1 abcdef ghijkl .", "P1-R1-1 abcdef ghijkm ."] }], 0, "none"]] },
   );
 });
 
@@ -158,5 +167,31 @@ test("(P5) a named passage is refused exactly where nearPassage is none, and oth
       },
     ),
     { numRuns: 200 },
+  );
+});
+
+test("(P6) a recorded passage is refused exactly where nearPassage is none, restated where near, and left alone where exact", () => {
+  const field = fc.array(fc.constantFrom("a", "b", "c", " "), { minLength: 40, maxLength: 70 }).map((cs) => cs.join(""));
+  fc.assert(
+    fc.property(
+      field,
+      fc.nat(),
+      fc.array(fc.record({ at: fc.nat(), ch: fc.constantFrom("a", "b", "c", "x") }), { maxLength: 4 }),
+      (text, start, edits) => {
+        const from = start % 20;
+        const passage = edits.reduce((p, e) => { const i = e.at % p.length; return p.slice(0, i) + e.ch + p.slice(i + 1); }, text.slice(from, from + 40));
+        fc.pre(passage.trim() !== "");
+        const outcome = K.keptCorrectionsOutcome({ baseline: [{ id: "A", passages: [passage] }], restatable: new Set(["A"]), dispositions: [], entries: [], texts: [text] });
+        const kind = nearPassage(passage, [text]).kind;
+        if (kind === "none") assert.deepEqual(outcome.problems.map((p) => [p.kind, p.id]), [["correctionMissing", "A"]]);
+        else assert.deepEqual(outcome.problems, []);
+        if (kind === "near") {
+          assert.deepEqual(outcome.entries.map((e) => e.id), ["A"]);
+          assert.ok(K.occursInTexts(outcome.entries[0]!.passages[0]!, [text]));
+          assert.deepEqual(outcome.replacements.map((r) => r.kind), ["recorded"]);
+        } else assert.deepEqual([outcome.entries, outcome.replacements], [[], []]);
+      },
+    ),
+    { numRuns: 200, examples: [["abcabcabc abcabcabc abcabcabc abcabcabc abcabc", 0, []], ["abcabcabc abcabcabc abcabcabc abcabcabc abcabc", 0, [{ at: 5, ch: "x" }]]] },
   );
 });
