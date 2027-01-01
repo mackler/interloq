@@ -39,6 +39,10 @@ const passagesOf = (e: LogEntry): readonly string[] => (e.source === "user" ? []
 export const keptBaselineOf = (log: readonly LogEntry[], phase: number): readonly KeptCorrection[] =>
   current(log, phase).flatMap((e) => (passagesOf(e).length > 0 ? [{ id: e.id, passages: passagesOf(e) }] : []));
 
+/** The ids the validated dispositions reverse (validateRound normalized `reverses`). */
+const reversedIdsOf = (dispositions: readonly Pick<ValidatedDisposition, "reverses">[]): ReadonlySet<string> =>
+  new Set(dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+
 /** Issue #309: each id's first entry of a reply's correction_passages, its later entries ignored. */
 const firstEntries = (entries: readonly CorrectionPassages[]): ReadonlyMap<string, readonly string[]> => {
   const first = new Map<string, readonly string[]>();
@@ -52,7 +56,7 @@ const firstEntries = (entries: readonly CorrectionPassages[]): ReadonlyMap<strin
  * corrections the next review is asked to verify. In baseline order, each with its recorded passages.
  */
 export const unverifiedCorrections = (startLog: readonly LogEntry[], phase: number, round: Pick<ValidatedRound, "dispositions" | "correctionPassages">): readonly KeptCorrection[] => {
-  const reversed = new Set(round.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+  const reversed = reversedIdsOf(round.dispositions);
   const first = firstEntries(round.correctionPassages);
   return keptBaselineOf(startLog, phase).filter((c) => !reversed.has(c.id) && first.get(c.id)?.length === 0);
 };
@@ -80,10 +84,12 @@ export const missingAfterApplication = (baseline: readonly KeptCorrection[], tex
 /**
  * Issue #309: the losses pending since an application that a later corrective or investigation reply neither restores nor
  * withdraws. Restored: its first entry in the reply's correction_passages has passages, or it has no entry and the id is
- * in the reply's judged baseline (`judged`); withdrawn: a disposition of the id that accepts it neither in full nor in part.
+ * in the reply's judged baseline (`judged`); withdrawn: a disposition of the id that accepts it neither in full nor in part,
+ * or, since code review 1 of issue #309 (W1-R1-2-2), any disposition of the reply that validly reverses it, since a
+ * reversal ends a correction's protection. O(D + C + N) time for D dispositions, C entries and N pending corrections.
  */
 export const stillLost = (pending: readonly KeptCorrection[], judged: ReadonlySet<string>, round: Pick<ValidatedRound, "dispositions" | "correctionPassages">): readonly KeptCorrection[] => {
-  const withdrawn = new Set(round.dispositions.flatMap((d) => (d.action === "accepted" || d.action === "partially_accepted" ? [] : [d.id as string])));
+  const withdrawn = new Set([...round.dispositions.flatMap((d) => (d.action === "accepted" || d.action === "partially_accepted" ? [] : [d.id as string])), ...reversedIdsOf(round.dispositions)]);
   const first = firstEntries(round.correctionPassages);
   const restored = (id: string): boolean => {
     const entry = first.get(id);
@@ -107,7 +113,7 @@ export const keptPassagesAfter = (earlier: readonly LogEntry[], round: Validated
     const found = earlier.filter((e) => !e.superseded && e.id === id).at(-1);
     return found === undefined ? [] : passagesOf(found);
   };
-  const reversed = new Set(round.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+  const reversed = reversedIdsOf(round.dispositions);
   const cleared = (id: string, passages: readonly string[]): readonly string[] => (reversed.has(id) ? [] : passages);
   return {
     /** A review entry of this round. */
@@ -160,7 +166,7 @@ type Judged = Readonly<{ problem: KeptCorrectionProblem | null; kept: string; re
 
 export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrectionsOutcome => {
   const accepted = new Set(input.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string));
-  const reversed = new Set(input.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+  const reversed = reversedIdsOf(input.dispositions);
   const named = new Set(input.entries.map((e) => e.id));
   const counts = new Map<string, number>();
   for (const e of input.entries) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
@@ -181,33 +187,38 @@ export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrect
   /** A passage recorded earlier in the loop (issue #308). */
   const judgedRecorded = (id: string, passage: string): Judged =>
     nearJudged(passage, problem("correctionMissing", id, passage), (kept, edits) => ({ kind: "recorded", id, recorded: passage, kept, edits }));
-  const judgedEntries = input.entries.map((e) => ({ id: e.id, passages: e.passages.map((p) => judgedNamed(e.id, p)) }));
-  const judgedBaseline = input.baseline.filter((c) => !reversed.has(c.id) && !named.has(c.id)).map((c) => ({ id: c.id, passages: c.passages.map((p) => judgedRecorded(c.id, p)) }));
-  const restated = judgedBaseline.filter((c) => c.passages.some((j) => j.replacement !== null));
-  const problemsOf = (judged: readonly Readonly<{ passages: readonly Judged[] }>[]) => judged.flatMap((e) => e.passages.flatMap((j) => (j.problem === null ? [] : [j.problem])));
-  const replacementsOf = (judged: readonly Readonly<{ passages: readonly Judged[] }>[]) => judged.flatMap((e) => e.passages.flatMap((j) => (j.replacement === null ? [] : [j.replacement])));
-  const keptOf = (judged: readonly Readonly<{ id: string; passages: readonly Judged[] }>[]) => judged.map((e) => ({ id: e.id, passages: e.passages.map((j) => j.kept) }));
+  /** One judged entry, built once: its entry with each passage as kept, its problems and replacements, whether it is whole. */
+  const recordOf = (id: string, judged: readonly Judged[]) => {
+    const problems = judged.flatMap((j) => (j.problem === null ? [] : [j.problem]));
+    return { id, entry: { id, passages: judged.map((j) => j.kept) }, problems, replacements: judged.flatMap((j) => (j.replacement === null ? [] : [j.replacement])), whole: problems.length === 0 };
+  };
+  type JudgedRecord = ReturnType<typeof recordOf>;
+  const judgedEntries = input.entries.map((e) => recordOf(e.id, e.passages.map((p) => judgedNamed(e.id, p))));
+  const judgedBaseline = input.baseline.filter((c) => !reversed.has(c.id) && !named.has(c.id)).map((c) => recordOf(c.id, c.passages.map((p) => judgedRecorded(c.id, p))));
+  const restated = judgedBaseline.filter((c) => c.replacements.length > 0);
+  const cleared = (id: string): CorrectionPassages => ({ id, passages: [] });
   const problems: readonly KeptCorrectionProblem[] = [
     ...[...accepted].filter((i) => !named.has(i)).map((i) => problem("entryMissing", i)),
     ...[...named].filter((i) => (counts.get(i) ?? 0) > 1).map((i) => problem("entryDuplicate", i)),
     ...[...named].filter((i) => !accepted.has(i) && !input.restatable.has(i)).map((i) => problem("entryNotAccepted", i)),
-    ...problemsOf(judgedEntries),
-    ...problemsOf(judgedBaseline),
+    ...judgedEntries.flatMap((e) => e.problems),
+    ...judgedBaseline.flatMap((c) => c.problems),
   ];
-  const whole = (passages: readonly Judged[]): boolean => passages.every((j) => j.problem === null);
-  const firstOf = new Map<string, (typeof judgedEntries)[number]>();
+  const firstOf = new Map<string, JudgedRecord>();
   for (const e of judgedEntries) if (!firstOf.has(e.id) && (accepted.has(e.id) || input.restatable.has(e.id))) firstOf.set(e.id, e);
-  const fallback = [
-    ...[...firstOf.values()].map((e) => (whole(e.passages) ? e : { id: e.id, passages: [] })),
-    ...judgedBaseline.flatMap((c) => (!whole(c.passages) ? [{ id: c.id, passages: [] }] : c.passages.some((j) => j.replacement !== null) ? [c] : [])),
+  // The fallback's records: an entry or a restatement kept whole shares its entry and replacements with `entries`.
+  const kept = [...[...firstOf.values()].filter((e) => e.whole), ...restated.filter((c) => c.whole)];
+  const fallback: readonly CorrectionPassages[] = [
+    ...[...firstOf.values()].map((e) => (e.whole ? e.entry : cleared(e.id))),
+    ...judgedBaseline.flatMap((c) => (!c.whole ? [cleared(c.id)] : c.replacements.length > 0 ? [c.entry] : [])),
   ];
   const rank = (k: KeptCorrectionProblem["kind"]) => KEPT_CORRECTION_PROBLEM_KINDS.indexOf(k);
   return {
     problems: [...problems].sort((a, b) => rank(a.kind) - rank(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-    entries: [...keptOf(judgedEntries), ...keptOf(restated)],
-    replacements: [...replacementsOf(judgedEntries), ...replacementsOf(restated)],
-    fallback: keptOf(fallback),
-    fallbackReplacements: replacementsOf(fallback),
+    entries: [...judgedEntries.map((e) => e.entry), ...restated.map((c) => c.entry)],
+    replacements: [...judgedEntries.flatMap((e) => e.replacements), ...restated.flatMap((c) => c.replacements)],
+    fallback,
+    fallbackReplacements: kept.flatMap((e) => e.replacements),
   };
 };
 

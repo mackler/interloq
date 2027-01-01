@@ -108,16 +108,26 @@ test("over a large document the validation fails with its problems and names the
   const big = [...ws(29), "freshly"].join(" ");
   const field = Array.from({ length: 5000 }, (_, i) => `w${i % 30}`).join(" ");
   const xs = "x ".repeat(7000);
-  const missing = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [big] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
-  const notInReply = K.keptCorrectionsValidation<{ text: string }>({ baseline: [], restatable: new Set(), dispositionsOf: () => [disp("A", "accepted")] }, (r) => [r.text], () => [{ id: "A", passages: [big] }], (r) => r);
-  for (const [name, validation] of [["correctionMissing", missing], ["passageNotInReply", notInReply]] as const) {
+  // Code review 1 of issue #309 (W1-R1-1-2): functional adapters over the reply, so a wrong accepted value shows.
+  const missingSetup = { baseline: [{ id: "A", passages: [big] }], restatable: new Set<string>(), dispositionsOf: () => [] };
+  const notInReplySetup = { baseline: [], restatable: new Set<string>(), dispositionsOf: () => [disp("A", "accepted")] };
+  const cases = [
+    ["correctionMissing", missingSetup, [] as readonly S.CorrectionPassages[]],
+    ["passageNotInReply", notInReplySetup, [{ id: "A", passages: [big] }]],
+  ] as const;
+  for (const [name, setup, entries] of cases) {
+    const validation = replyCheck(setup);
     for (const [text, expected] of [[field, JSON.stringify(ws(29).join(" "))], [xs, "no text of the file resembles it"]] as const) {
       let r!: ReturnType<typeof validation>;
-      assert.doesNotThrow(() => { r = validation({ text }); }, name);
+      assert.doesNotThrow(() => { r = validation({ text, entries }); }, name);
       assert.ok(Result.isFailure(r), name);
       assert.equal(r.failure.budget, "keptCorrections");
       assert.ok(r.failure.budget === "keptCorrections" && r.failure.problems.map((p) => [p.kind, p.id]).join() === [name, "A"].join(), name);
       assert.ok(r.failure.repair.includes(expected), `${name}: ${expected.slice(0, 20)}`);
+      if (r.failure.budget !== "keptCorrections") continue;
+      const outcome = K.keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(), entries, texts: [text] });
+      assert.deepEqual(r.failure.accept.value.entries, outcome.fallback, name);
+      assert.deepEqual(r.failure.accept.notes, outcome.fallbackReplacements.map(passageReplacedNote), name);
     }
   }
 });
@@ -125,14 +135,20 @@ test("over a large document the validation fails with its problems and names the
 // Code review 1 of the run of 20 Dec 2026 of issue #267 (W1-R1-1): the repair prompt over a long text and a long
 // dropped passage is built in bounded time.
 test("the validation over a long text with a dropped long passage builds its repair prompt within its bound of processor time", () => {
-  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: [LONG_FAR_PASSAGE] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
+  const setup = { baseline: [{ id: "A", passages: [LONG_FAR_PASSAGE] }], restatable: new Set<string>(), dispositionsOf: () => [] };
+  const validation = replyCheck(setup);
   // W2-R1-5-1: a warm validation, the least of five calls after one warm-up; W3-R1-22-5: the first measured call asserted.
-  const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD }), 5);
+  const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD, entries: [] }), 5);
   assert.ok(Result.isFailure(r));
   assert.equal(r.failure.budget, "keptCorrections");
   assert.ok(r.failure.budget === "keptCorrections" && r.failure.problems.map((p) => p.kind).join() === "correctionMissing");
   assert.ok(r.failure.repair.includes(JSON.stringify(LONG_CLOSEST_RUN)));
   assert.ok(leastMs < CLOSEST_TEXT_CPU_LIMIT_MS, `the validation took ${Math.round(leastMs)} ms`);
+  // Code review 1 of issue #309 (W1-R1-1-2): the value accepted, its reference computed outside the timed interval.
+  if (r.failure.budget !== "keptCorrections") return;
+  const outcome = K.keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: [], entries: [], texts: [LONG_FIELD] });
+  assert.deepEqual(r.failure.accept.value.entries, outcome.fallback);
+  assert.deepEqual(r.failure.accept.notes, outcome.fallbackReplacements.map(passageReplacedNote));
 });
 
 // Issue #297: a named passage near the file's text is taken from the file; a recorded one gets no tolerance.
@@ -223,9 +239,11 @@ test("(iv) fallback: two entries of one id keep the first", () => {
   assert.deepEqual(outcome.fallback, [{ id: "A", passages: ["kept"] }]);
 });
 
-test("(v) fallback: an entry of an id neither accepted nor restatable is dropped", () => {
-  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "rejected")], entries: [{ id: "A", passages: ["kept"] }], texts: ["kept"] });
-  assert.deepEqual(outcome.fallback, []);
+test("(v) fallback: an entry of an id neither accepted nor restatable is dropped, an accepted one beside it kept", () => {
+  // Code review 1 of issue #309 (W1-R1-1-1): a permitted entry beside the forbidden one, so a fallback that ignores the
+  // accepted-or-restatable condition shows the forbidden entry.
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "rejected"), disp("B", "accepted")], entries: [{ id: "A", passages: ["kept"] }, { id: "B", passages: ["kept"] }], texts: ["kept"] });
+  assert.deepEqual(outcome.fallback, [{ id: "B", passages: ["kept"] }]);
 });
 
 test("(vi) fallback: a reply with no problem is accepted with its entries", () => {
@@ -307,4 +325,21 @@ test("stillLost: a restored or withdrawn loss is dropped, one left unresolved is
   const round = roundOf([disp("E", "rejected"), disp("D", "accepted")], [{ id: "A", passages: ["a again"] }, { id: "B", passages: [] }, { id: "F", passages: [] }, { id: "F", passages: ["f"] }]);
   // A restored by its entry; B emptied again; C has no entry and is judged, so the check found it; D has no entry, is not judged and is still accepted; E is withdrawn; F's first entry is empty.
   assert.deepEqual(K.stillLost(pending, new Set(["C"]), round), [{ id: "B", passages: ["b"] }, { id: "D", passages: ["d"] }, { id: "F", passages: ["f"] }]);
+});
+
+// Code review 1 of issue #309 (W1-R1-2-2): a validated reversal ends a correction's protection, so it withdraws a pending loss.
+test("stillLost: a pending loss another disposition validly reverses is withdrawn", () => {
+  assert.deepEqual(K.stillLost([{ id: "A", passages: ["a"] }], new Set(), roundOf([disp("B", "rejected", "A")], [{ id: "A", passages: [] }])), []);
+});
+
+test("stillLost over the worst input: every reversed pending id withdrawn, the rest as the rule gives", () => {
+  const pending = Array.from({ length: 5000 }, (_, k) => ({ id: `P${k}`, passages: [`p${k}`] }));
+  const dispositions = Array.from({ length: 10000 }, (_, k) => disp(`X${k}`, "rejected", k % 3 === 0 ? `P${(k % 100) * 50}` : k % 3 === 1 ? null : `Q${k}`));
+  const entries = Array.from({ length: 10000 }, (_, k) => ({ id: `P${k >> 1}`, passages: k % 2 === 0 && (k >> 1) % 2 === 0 ? [] : ["again"] }));
+  const reversed = new Set(dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+  const first = new Map<string, readonly string[]>();
+  for (const e of entries) if (!first.has(e.id)) first.set(e.id, e.passages);
+  const reference = pending.filter((c) => first.get(c.id)?.length === 0 && !reversed.has(c.id));
+  assert.equal(reference.length, 2500 - 100);
+  assert.deepEqual(K.stillLost(pending, new Set(), roundOf(dispositions, entries)), reference);
 });

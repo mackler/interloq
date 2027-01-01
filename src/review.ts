@@ -21,7 +21,7 @@ import { correctiveValidation, investigationValidation, partCollisionValidation,
 import { agentContext, askOffering, type BesideQuestion as BesideHandle, byLine, decisionAnswerOf, limitOptions, numberedOptions, openBeside, positionOptions, programContext, type QuestionDraft, unchangedOptions } from "./offer.ts";
 import type { OpenDispute } from "./openDisputes.ts";
 import { parseUnchangedAnswer } from "./input.ts";
-import { advance, type DisputeAsk, exemptOf, targetsOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
+import { advance, decidedStartLog, type DisputeAsk, exemptOf, targetsOf, pendingListOf, type Asks, type Beside, type BesideKey, subjectOf, type DisputesSettledBy, idPrefixOf, initialState, type OnAcceptance, resumesReview, roundCheckOf, type Option, type ReviewCommand, type ReviewEvent, type ReviewSetup, type ReviewState, type Transition } from "./reviewState.ts";
 import * as S from "./schema.ts";
 import type { PlannerResponse, Review, UserQuestion } from "./schema.ts";
 import { isEffectIssue, isWorkIssue } from "./workEffect.ts";
@@ -31,7 +31,8 @@ import { compareSnapshots } from "./snapshot.ts";
 import { ASK, type Exhaustion, FAIL, withTransportRetry } from "./retry.ts";
 import { guardsPlanningProject, guardsReviewProject } from "./runMode.ts";
 import { sameDocument, type ShownDocument } from "./reviewedDocument.ts";
-import { keptBaselineOf, keptCorrectionsValidation, restatable } from "./keptCorrections.ts";
+import { type KeptCorrection, keptBaselineOf, keptCorrectionsValidation, missingAfterApplication, restatable } from "./keptCorrections.ts";
+import { withoutKeptPassages } from "./issueLog.ts";
 
 /** Codex's reply text, decoded as JSON and then as a review; text that is not JSON is a decode failure. */
 
@@ -552,7 +553,8 @@ const keptCheckOf = <R extends PlannerResponse>(
   check: ReturnType<typeof roundCheckOf>,
   roundCheck: Validation<R>,
 ): ReplyCheck<R> => {
-  const log = state.current.startLog;
+  // Code review 1 of issue #309 (W1-R1-2-1): the decisions read at the round's boundaries end their corrections' protection.
+  const log = decidedStartLog(state);
   const validation = keptCorrectionsValidation<R>(
     { baseline: keptBaselineOf(log, state.setup.phase), restatable: restatable(log, state.setup.phase), dispositionsOf: (reply) => Result.getOrElse(Result.map(check(reply), (r) => r.dispositions), () => []) },
     kept.textsOf,
@@ -571,6 +573,26 @@ export const applyDecisions = <R extends PlannerResponse, D>(subject: Subject<R,
     if (subject.applyDecisions.after !== null) yield* subject.applyDecisions.after(call.output);
     return call.output;
   });
+
+/**
+ * Code review 1 of issue #309 (W1-R1-1): an application of answers taken after the loop ended, judged as the loop judges
+ * its own: the recorded corrections its document no longer holds are cleared in the subject's log and returned, for the
+ * resumed loop's first review to verify; none where the subject keeps no corrections.
+ */
+export const applyAndJudge = <R extends PlannerResponse, D>(subject: Subject<R, D>): Effect.Effect<readonly KeptCorrection[], RunError, Services> =>
+  Effect.gen(function* () {
+    const texts = appliedTextsOf(subject, yield* applyDecisions(subject));
+    if (texts === null) return [];
+    const store = yield* Store;
+    // The log already holds the answers recordTaken appended, so a decided correction is superseded and never judged.
+    const entries = yield* store.loadLog(subject.id);
+    const missing = missingAfterApplication(keptBaselineOf(entries, subject.phase), texts);
+    if (missing.length > 0) yield* store.saveLog(subject.id, withoutKeptPassages(entries, new Set(missing.map((c) => c.id))));
+    return missing;
+  });
+/** Issue #309: the texts of an application's output the loop judges, or null where the subject keeps no corrections. */
+const appliedTextsOf = <R extends PlannerResponse, D>(subject: Subject<R, D>, applied: D): readonly string[] | null =>
+  subject.keepsCorrections === null ? null : subject.keepsCorrections.appliedTextsOf(applied);
 
 /** The one status of an analysis being prepared (S21, Q4): notified for the page, and said as a line the page absorbs. */
 export const analysisProgress = (decision: number, question: number | null, check: number): Effect.Effect<void, never, Ui> =>
@@ -620,7 +642,7 @@ export const withCycleNote = (prompt: string, note: string | null): string => (n
  * limits and unchanged files) live in the loop's own scope and are cancelled when it ends; a dispute's question lives in
  * the run's scope (OpenQuestions), since its answer applies after the loop too.
  */
-export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>, continueFrom: LoopEnd | null = null): Effect.Effect<LoopEnd, RunError, Services> =>
+export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>, continueFrom: LoopEnd | null = null, unverified: readonly KeptCorrection[] = []): Effect.Effect<LoopEnd, RunError, Services> =>
   Effect.scoped(Effect.gen(function* () {
     const loopScope = yield* Effect.scope;
     const openQuestions = yield* OpenQuestions;
@@ -1170,7 +1192,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             const applied = yield* onRespondent(applyDecisions(subject as Subject<PlannerResponse, D>));
             yield* publishDocument;
             // Issue #309: the applied document's texts, against which the loop judges the recorded corrections.
-            return { kind: "DecisionsApplied", appliedTexts: subject.keepsCorrections === null ? null : subject.keepsCorrections.appliedTextsOf(applied) };
+            return { kind: "DecisionsApplied", appliedTexts: appliedTextsOf(subject as Subject<PlannerResponse, D>, applied) };
           }
           case "Amend":
             if (subject.amend !== null) yield* subject.amend(state.current.review!, state.current.response as R, command.round);
@@ -1213,7 +1235,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
 
     const setup: ReviewSetup = { subject: id, heading, fileLabel, dirName: subjectDir(id), phase, idNumber, proceed: subject.proceed, hasAmend: subject.amend !== null, onAcceptance: subject.onAcceptance, leaveOnDecision: subject.leaveOnDecision, onUnchanged: subject.onUnchanged, disputesSettledBy: subject.disputesSettledBy, maxRounds: config.maxRounds, maxIdleRounds: config.maxIdleRounds, countMinor: config.countMinor };
     const begun = yield* store.observeFile(id);
-    return yield* interpret(advance(initialState(setup, config, continueFrom), { kind: "Begin", hash: begun.hash, text: begun.text, log: yield* store.loadLog(id) })).pipe(
+    return yield* interpret(advance(initialState(setup, config, continueFrom, unverified), { kind: "Begin", hash: begun.hash, text: begun.text, log: yield* store.loadLog(id) })).pipe(
       // W2-R2-1: however the loop ends, no answer is accepted once it has, before its scope cancels its questions.
       Effect.ensuring(Ref.update(loopAnswers, (l) => ({ ...l, accepting: false }))),
     );

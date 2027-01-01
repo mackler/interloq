@@ -312,6 +312,11 @@ export type RoundInProgress = Readonly<{
   cleared: ReadonlySet<string>;
   /** Issue #309: those corrections with their recorded passages, which the next review verifies unless a later reply restores or withdraws them. */
   appliedUnverified: readonly prompts.UnverifiedCorrection[];
+  /**
+   * Code review 1 of issue #309 (W1-R1-2-1): the developer's decisions on single issues read at this round's boundaries,
+   * which `s.log` already holds and every log rebuilt for the round (roundLog, decidedStartLog) applies again.
+   */
+  boundaryDecisions: readonly DecisionEvent[];
 }>;
 
 /** Issue #287: how a round ends the review at its response: the repetitions it named and its minor issues set apart. */
@@ -371,13 +376,13 @@ export type Transition = Readonly<{ state: ReviewState; commands: readonly Revie
 /** Issue #269, S19: one kind an id was given in the review. */
 export type IdKind = Readonly<{ id: string; scope: CorrectionScope }>;
 
-const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set(), counted: new Set(), repetitions: [], minor: new Set(), minorEnding: prompts.NO_MINOR_SET_APART, cleared: new Set(), appliedUnverified: [] };
+const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set(), counted: new Set(), repetitions: [], minor: new Set(), minorEnding: prompts.NO_MINOR_SET_APART, cleared: new Set(), appliedUnverified: [], boundaryDecisions: [] };
 
 /**
  * Issue #243: `continueFrom`, a loop of the same subject that ran before in this phase: this loop continues its round
  * numbers, so its rounds' files are written beside the earlier ones and none is overwritten.
  */
-export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds" | "maxIdleRounds" | "countMinor">, continueFrom: Readonly<{ round: number }> | null = null): ReviewState => ({
+export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds" | "maxIdleRounds" | "countMinor">, continueFrom: Readonly<{ round: number }> | null = null, unverified: readonly prompts.UnverifiedCorrection[] = []): ReviewState => ({
   setup: { ...setup, maxRounds: config.maxRounds, maxIdleRounds: config.maxIdleRounds, countMinor: config.countMinor },
   collected: [],
   kinds: [],
@@ -397,7 +402,8 @@ export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds
   reportCorrected: false,
   nextParts: "all",
   reviewedThrough: 0,
-  unverified: [],
+  // Code review 1 of issue #309 (W1-R1-1): the corrections an application after the previous loop ended dropped.
+  unverified,
 });
 
 // ---- rendering ----------------------------------------------------------------------------------
@@ -572,10 +578,12 @@ export const targetsOf = (d: DisputeAsk): readonly string[] => [...(d.id === nul
  */
 const recordDispute = (s: ReviewState, d: DisputeAsk, text: string): Readonly<{ state: ReviewState; commands: readonly ReviewCommand[]; applies: boolean }> => {
   const decision = besideDecision(s, d.asks, d.id, text);
-  const updated = d.id === null ? s.log : log.appendUserDecision(s.log, d.id, text, s.setup.phase, s.round);
+  const updated = withDecisions(s.log, [decision]);
   const applies = !keepsPlannerPosition(d.options, text);
   const reopened = applies ? reopenedByDecision(s.collected, s.kinds, targetsOf(d), s.round) : { collected: s.collected, kinds: s.kinds };
-  return { state: { ...s, log: updated, collected: reopened.collected, kinds: reopened.kinds }, commands: [...record(s, decision), { kind: "SaveLog", log: updated }], applies };
+  // Code review 1 of issue #309 (W1-R1-2-1): kept for the round, so a log rebuilt for it keeps the decision.
+  const current = d.id === null ? s.current : { ...s.current, boundaryDecisions: [...s.current.boundaryDecisions, decision] };
+  return { state: { ...s, log: updated, collected: reopened.collected, kinds: reopened.kinds, current }, commands: [...record(s, decision), { kind: "SaveLog", log: updated }], applies };
 };
 /** Decisions answered beside the review applied, then the file observed, then the next round. */
 const applyBeside = (s: ReviewState, before: readonly ReviewCommand[]): Transition => ({ state: { ...s, step: { name: "applyingBeside" } }, commands: [...before, { kind: "ApplyDecisions" }] });
@@ -1220,7 +1228,7 @@ const onResponseDecoded = (s: ReviewState, response: PlannerResponse, round: Val
   const disputes = openDisputes(withCost, asked.filter((a) => a.asks.kind === "pause"));
   // Issue #309: a corrective or investigation reply may restore or withdraw what an application of the user's decisions
   // dropped; what it leaves unresolved stays cleared and named in the next review.
-  const judged = new Set(keptBaselineOf(history, phase).map((c) => c.id));
+  const judged = new Set(keptBaselineOf(decidedStartLog(s), phase).map((c) => c.id));
   const appliedUnverified = corrective ? stillLost(s.current.appliedUnverified, judged, round) : s.current.appliedUnverified;
   const base: ReviewState = {
     ...disputes.state,
@@ -1279,10 +1287,20 @@ const afterPauses = (s: ReviewState, before: readonly ReviewCommand[] = []): Tra
 const amendStep = (s: ReviewState, before: readonly ReviewCommand[] = []): Transition =>
   s.setup.hasAmend ? { state: { ...s, step: { name: "amending" } }, commands: [...before, { kind: "Amend", round: s.round }] } : logStep(s, before);
 
+/** Code review 1 of issue #309: the log with each decision that names an issue applied by appendUserDecision, in order. */
+export const withDecisions = (entries: readonly LogEntry[], decisions: readonly DecisionEvent[]): readonly LogEntry[] =>
+  decisions.reduce((acc, d) => (d.id === null ? acc : log.appendUserDecision(acc, d.id, d.decision, d.phase, d.round)), entries);
+/**
+ * Code review 1 of issue #309: the log as the round began with the decisions read at its boundaries applied, which a
+ * later corrective or investigation reply of the round is judged against for kept corrections.
+ */
+export const decidedStartLog = (s: ReviewState): readonly LogEntry[] => withDecisions(s.current.startLog, s.current.boundaryDecisions);
+
 /** The log of the round in progress: the round, then the user's decisions on single issues, which replace the round's disposition. */
 const roundLog = (s: ReviewState, decisions: readonly DecisionEvent[], change: FileChange | null): readonly LogEntry[] =>
   log.withoutKeptPassages(
-    decisions.reduce((acc, d) => (d.id === null ? acc : log.appendUserDecision(acc, d.id, d.decision, s.setup.phase, s.round)), log.appendRound(s.current.startLog, s.current.round!, change, s.current.investigating)),
+    // Code review 1 of issue #309 (W1-R1-2-1): the decisions read at the round's boundaries are applied again after its own.
+    withDecisions(log.appendRound(s.current.startLog, s.current.round!, change, s.current.investigating), [...decisions, ...s.current.boundaryDecisions]),
     // Issue #309: the corrections an application of the user's decisions in this round left unheld.
     s.current.cleared,
   );

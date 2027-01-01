@@ -294,7 +294,7 @@ test("(P9) missingAfterApplication returns exactly the corrections with a passag
   );
 });
 
-test("(P11) stillLost agrees with a reference written from its rule, in the pending list's order", () => {
+test("(P11) stillLost agrees with a reference written from its rule, a reversed pending id withdrawn, in the pending list's order", () => {
   const ids = ["A", "B", "C", "D"];
   fc.assert(
     fc.property(
@@ -302,16 +302,19 @@ test("(P11) stillLost agrees with a reference written from its rule, in the pend
       fc.subarray(ids),
       fc.array(fc.record({ id: fc.constantFrom(...ids), action: fc.constantFrom("accepted" as const, "partially_accepted" as const, "rejected" as const, "no_change_needed" as const) }), { maxLength: 4 }),
       fc.array(fc.record({ id: fc.constantFrom(...ids), passages: fc.array(fc.constantFrom("p"), { maxLength: 1 }) }), { maxLength: 5 }),
-      (pendingIds, judgedIds, rawDispositions, correctionPassages) => {
+      // Code review 1 of issue #309 (W1-R1-2-2): a disposition may reverse a pending id, an absent one, or nothing.
+      fc.array(fc.option(fc.constantFrom(...ids, "Z"), { nil: null }), { maxLength: 4 }),
+      (pendingIds, judgedIds, rawDispositions, correctionPassages, reversesOf) => {
         const pending = pendingIds.map((i) => ({ id: i, passages: [`old ${i}`] }));
-        const dispositions = rawDispositions.map((d) => ({ id: d.id as IssueId, action: d.action, reverses: null }));
+        const dispositions = rawDispositions.map((d, k) => ({ id: d.id as IssueId, action: d.action, reverses: (reversesOf[k] ?? null) as IssueId | null }));
         const round = { dispositions, correctionPassages } as unknown as Parameters<typeof K.stillLost>[2];
         const judged = new Set(judgedIds);
         const reference = pending.filter((c) => {
           const first = correctionPassages.find((e) => e.id === c.id);
           const restored = first !== undefined ? first.passages.length > 0 : judged.has(c.id);
           const withdrawn = dispositions.some((d) => d.id === c.id && d.action !== "accepted" && d.action !== "partially_accepted");
-          return !restored && !withdrawn;
+          const reversed = dispositions.some((d) => d.reverses === c.id);
+          return !restored && !withdrawn && !reversed;
         });
         assert.deepEqual(K.stillLost(pending, judged, round), reference);
       },

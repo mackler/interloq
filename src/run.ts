@@ -36,7 +36,7 @@ import {
 } from "./testCounts.ts";
 import type { Baseline } from "./records.ts";
 import { plainPieces } from "./pieces.ts";
-import { applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, phaseReplay, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
+import { applyAndJudge, applyDecisions, askPlannerQuestion, bothValidations, type LoopEnd, phaseReplay, planningCall, reviewLoop, type Subject, userQuestionsValidation } from "./review.ts";
 import { UNCHANGED } from "./sessionReplay.ts";
 import { ASK } from "./retry.ts";
 import type { Answered, Withdrawn } from "./openDisputes.ts";
@@ -319,8 +319,8 @@ const settled = <R extends S.PlannerResponse, D>(subject: Subject<R, D>, ended: 
     const taken = yield* (yield* OpenQuestions).takeAfterLoop;
     if (taken.length === 0) return ended;
     if (!(yield* recordTaken(taken))) return yield* Effect.suspend(() => settled(subject, ended));
-    yield* applyDecisions(subject);
-    const reviewed = yield* reviewLoop(subject, ended);
+    const lost = yield* applyAndJudge(subject);
+    const reviewed = yield* reviewLoop(subject, ended, lost);
     return yield* Effect.suspend(() => settled(subject, reviewed));
   });
 /** Every disagreement still unanswered when the run ends, recorded as settled without the developer. */
@@ -342,8 +342,8 @@ const withdrawnAtEnd = <R extends S.PlannerResponse, D>(subject: Subject<R, D>, 
     let loop = yield* settled(subject, ended);
     for (;;) {
       if (!(yield* concludeWithdrawal(yield* openQuestions.withdrawAll))) return;
-      yield* applyDecisions(subject);
-      loop = yield* settled(subject, yield* reviewLoop(subject, loop));
+      const lost = yield* applyAndJudge(subject);
+      loop = yield* settled(subject, yield* reviewLoop(subject, loop, lost));
     }
   });
 
