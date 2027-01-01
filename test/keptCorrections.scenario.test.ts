@@ -1,10 +1,11 @@
 // Issue #232: a correction accepted in a review loop stays in the reviewed document after every later response of the
-// loop; a response that drops it gets the validation repair turn, and a second drop halts with CorrectionDropped.
+// loop; a response that drops it gets the validation repair turn, and since issue #309 a second drop is accepted, the
+// correction keeping no recorded passage.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { CLOSEST_TEXT_SENTENCE, keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
+import { CLOSEST_TEXT_SENTENCE, keptCorrectionsRepairPrompt, passageReplacedNote, unverifiedCorrectionsLine, unverifiedCorrectionsReviewNote } from "../src/prompts.ts";
 import { occursInTexts, planTexts, questionListTexts } from "../src/keptCorrections.ts";
 import type { SubjectId } from "../src/artifacts.ts";
 import * as S from "../src/schema.ts";
@@ -56,14 +57,24 @@ test("(a) a later response that rewrites the step for another issue and drops th
   assert.deepEqual(await keptOf(probe, "P1-R2-1"), ["log each try"]);
 });
 
-test("(b) a repair reply that drops it again halts with CorrectionDropped, the reply kept in invalid-replies/", async () => {
+test("(b) a repair reply that drops it again is accepted: the run goes on, the correction keeps no passage, the reply kept in invalid-replies/", async () => {
   const lost = answer([["P1-R2-1", "accepted"]], [["P1-R2-1", ["log each try"]]], plan("The call is retried.", "We log each try."));
   const { layer, probe } = testLayer(tempRepo(), {
     steps: [{ output: { ...noQuestions, plan: plan("The call fails at once.", "Nothing is logged.") } }, { output: round1 }, { output: lost }, { output: lost }],
-    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }],
+    reviews: [{ issues: [issue("P1-R1-1")] }, { issues: [issue("P1-R2-1")] }, { issues: [] }, { issues: [] }],
+    execs: [finished],
   });
-  await runFails(layer, "CorrectionDropped", /P1-R1-1/, /retry twice/);
+  assert.equal(await runTask(layer), 1);
+  assert.equal(probe.planner.prompts[3], dropped);
   assert.ok(fs.readdirSync(path.join(probe.dir, "invalid-replies")).length > 0);
+  assert.deepEqual(await keptOf(probe, "P1-R1-1"), []);
+  assert.deepEqual(await keptOf(probe, "P1-R2-1"), ["log each try"]);
+  const conversation = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
+  assert.ok(!conversation.includes("Halted"));
+  // Issue #309: the third plan review is asked to verify the correction, and the line says so.
+  const unverified = { fileLabel: "plan.json", heading: "Planning phase 1", round: 2, corrections: [{ id: "P1-R1-1", passages: ["retry twice"] }] } as const;
+  assert.ok(probe.reviewer.prompts[2]?.includes(unverifiedCorrectionsReviewNote(unverified)), probe.reviewer.prompts[2]);
+  assert.ok(conversation.includes(unverifiedCorrectionsLine(unverified)), conversation.slice(-3000));
 });
 
 test("(c) a response that rewords the correction and restates it takes no repair turn, and the log keeps the new passage", async () => {

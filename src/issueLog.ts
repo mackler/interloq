@@ -117,6 +117,12 @@ export function displayEntry(entry: LogEntry): Omit<LogEntry, "file_change"> {
   return shown;
 }
 
+/** Issue #309: the log with the kept_passages of each current review or self-correction entry of the given ids cleared. */
+export function withoutKeptPassages(log: readonly LogEntry[], ids: ReadonlySet<string>): readonly LogEntry[] {
+  if (ids.size === 0) return log;
+  return log.map((e) => (e.source === "user" || e.superseded || !ids.has(e.id) ? e : { ...e, kept_passages: [] }));
+}
+
 /** The log with a decision of the user on one issue appended; earlier entries of that id are superseded. */
 export function appendUserDecision(log: readonly LogEntry[], id: IssueId, decision: string, phase: number, round: number): readonly LogEntry[] {
   const earlier = log.filter((e) => e.id === id).at(-1);

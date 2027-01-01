@@ -93,7 +93,7 @@ const questionListLoop = (task: string, id: prompts.QuestionListSubject, reviewP
   reviewSchema: S.Review,
   reviewParts: null,
   prepare: null,
-  keepsCorrections: { textsOf: (r) => questionListTexts(r.questions), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }) },
+  keepsCorrections: { textsOf: (r) => questionListTexts(r.questions), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }), appliedTextsOf: (a) => questionListTexts(a.questions) },
   document: Effect.map(Effect.flatMap(Store, (store) => store.loadQuestions()), (file): ShownDocument => ({ _tag: "Markdown", text: renderQuestions(file, "alt") })),
 });
 
@@ -210,7 +210,7 @@ export function termsSubject(questions: QuestionsFile["questions"]): Subject<Ter
     reviewSchema: S.Review,
     reviewParts: null,
     prepare: null,
-    keepsCorrections: { textsOf: (r) => termsTexts(r.entries), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }) },
+    keepsCorrections: { textsOf: (r) => termsTexts(r.entries), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }), appliedTextsOf: (a) => termsTexts(a.entries) },
     document: Effect.gen(function* () {
       const entries = yield* (yield* Store).loadTerms();
       return { _tag: "Markdown", text: yield* Effect.fromResult(renderTerms(entries, "alt")) } satisfies ShownDocument;
@@ -344,7 +344,7 @@ export function planSubject(root: RunRoot, phase: number, withRequirements: bool
     reviewSchema: S.EffectReview,
     reviewParts: null,
     prepare: null,
-    keepsCorrections: { textsOf: (r) => planTexts(r.plan), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }) },
+    keepsCorrections: { textsOf: (r) => planTexts(r.plan), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }), appliedTextsOf: (a) => planTexts(a.plan) },
     document: Effect.map(Effect.flatMap(Store, (store) => store.readContext()), ({ plan }): ShownDocument | null => (plan === null ? null : { _tag: "Markdown", text: plan })),
   };
 }
@@ -413,7 +413,7 @@ export function decisionSubject(k: number, phase: number, format: string, valida
     reviewSchema: S.Review,
     reviewParts: null,
     prepare: null,
-    keepsCorrections: { textsOf: (r) => analysisTexts(r.analysis), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }) },
+    keepsCorrections: { textsOf: (r) => analysisTexts(r.analysis), entriesOf: (r) => r[S.CORRECTION_PASSAGES_FIELD], withEntries: (r, entries) => ({ ...r, [S.CORRECTION_PASSAGES_FIELD]: entries }), appliedTextsOf: (a) => analysisTexts(a.analysis) },
     document: Effect.map(Effect.flatMap(Store, (store) => store.loadAnalysis(k)), (analysis): ShownDocument => ({ _tag: "Analysis", analysis })),
   };
 }

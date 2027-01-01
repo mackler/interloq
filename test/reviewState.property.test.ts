@@ -107,7 +107,7 @@ const drive = (scripts: readonly Script[], use: ReviewSetup = setup) => {
         pending = [];
         break;
       case "ApplyDecisions":
-        event = { kind: "DecisionsApplied" };
+        event = { kind: "DecisionsApplied", appliedTexts: null };
         break;
       case "Amend":
         event = { kind: "Amended" };

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Effect, Layer, Result } from "effect";
 import { UserStopped } from "../src/errors.ts";
 import type { RecordsChanged } from "../src/errors.ts";
-import { decodeValidating, decodeWithRepair, planningCall, type Repair } from "../src/review.ts";
+import { bothValidations, decodeValidating, decodeWithRepair, planningCall, type Repair, type ReplyCheck, type Validation } from "../src/review.ts";
 import { Planner } from "../src/services.ts";
 import { noDecider, pathsOf, ScriptedPlanner, ScriptedUi, questionOf , TEST_ROOT } from "./helpers.ts";
 import * as S from "../src/schema.ts";
@@ -63,11 +63,14 @@ test("decodeValidating hands its repair a Repair of kind schema, then of kind va
 });
 
 // Issue #286 (decision Q1): the check of kept corrections has a repair budget of its own beside the shared validation's.
+// Issue #309: a kept-corrections failure carries the value accepted once its budget is spent.
 const scriptedValidation = (outcomes: readonly ("shared" | "keptCorrections" | "ok")[]) => {
   const left = [...outcomes];
   return (v: unknown) => {
     const next = left.shift() ?? "ok";
-    return next === "ok" ? Result.succeed({ value: v, notes: [] }) : Result.fail({ error: new UserStopped({ where: next }), repair: `repair ${next}`, budget: next });
+    if (next === "ok") return Result.succeed({ value: v, notes: [] });
+    if (next === "shared") return Result.fail({ error: new UserStopped({ where: next }), repair: `repair ${next}`, budget: next });
+    return Result.fail({ problems: [{ kind: "correctionMissing", id: "A", passage: "p" }], repair: `repair ${next}`, budget: next, accept: { value: valid(9), notes: ["accepted note"] } });
   };
 };
 const budgetRun = async (first: unknown, replies: unknown[], outcomes: readonly ("shared" | "keptCorrections" | "ok")[]) => {
@@ -92,10 +95,55 @@ test("(b) a second shared failure ends the call with its error, the kept-correct
   assert.ok(exit._tag === "Failure" && JSON.stringify(exit.cause).includes('"where":"shared"'), String(exit));
 });
 
-test("(c) a second kept-corrections failure ends the call with its error after one kept-corrections repair", async () => {
+test("(c) a second kept-corrections failure returns the failure's accepted value after one kept-corrections repair", async () => {
   const { kinds, exit } = await budgetRun(valid(1), [valid(2)], ["keptCorrections", "keptCorrections"]);
   assert.deepEqual(kinds, ["keptCorrections"]);
-  assert.ok(exit._tag === "Failure" && JSON.stringify(exit.cause).includes('"where":"keptCorrections"'), String(exit));
+  assert.ok(exit._tag === "Success", String(exit));
+  if (exit._tag === "Success") {
+    assert.equal(exit.value.value.questions_for_user.length, 9);
+    assert.deepEqual(exit.value.notes, ["accepted note"]);
+  }
+});
+
+// Issue #309: bothValidations composes a validation with the check of kept corrections so that no composition skips the
+// check's repair turn, and its accepted value passes the other validation.
+type Num = { n: number };
+const noted = (note: string): Validation<Num> => (v) => Result.succeed({ value: { n: v.n + 1 }, notes: [note] });
+const keptFails = (note: string): ReplyCheck<Num> => (v) => Result.fail({ budget: "keptCorrections", problems: [{ kind: "correctionMissing", id: "A", passage: "p" }], repair: "repair kept", accept: { value: { n: v.n * 10 }, notes: [note] } });
+const sharedFails: Validation<Num> = () => Result.fail({ budget: "shared", error: new UserStopped({ where: "shared" }), repair: "repair shared" });
+
+test("bothValidations (1): a noted validation then a kept failure gives that failure, the first's note first", () => {
+  const r = bothValidations(noted("first"), keptFails("kept"))({ n: 1 });
+  assert.ok(Result.isFailure(r) && r.failure.budget === "keptCorrections");
+  if (Result.isFailure(r) && r.failure.budget === "keptCorrections") assert.deepEqual(r.failure.accept, { value: { n: 20 }, notes: ["first", "kept"] });
+});
+
+test("bothValidations (2): a kept failure then a passing validation stays a kept failure with the second's value", () => {
+  const r = bothValidations(keptFails("kept"), noted("second"))({ n: 1 });
+  assert.ok(Result.isFailure(r) && r.failure.budget === "keptCorrections");
+  if (Result.isFailure(r) && r.failure.budget === "keptCorrections") {
+    assert.deepEqual([r.failure.problems, r.failure.repair], [[{ kind: "correctionMissing", id: "A", passage: "p" }], "repair kept"]);
+    assert.deepEqual(r.failure.accept, { value: { n: 11 }, notes: ["kept", "second"] });
+  }
+});
+
+test("bothValidations (3): a kept failure then a shared failure gives the shared failure", () => {
+  const r = bothValidations(keptFails("kept"), sharedFails)({ n: 1 });
+  assert.ok(Result.isFailure(r) && r.failure.budget === "shared");
+});
+
+test("decodeValidating over a kept failure then a passing validation takes one kept-corrections repair and accepts the composed value", async () => {
+  const s = await store();
+  const kinds: string[] = [];
+  const repair = (r: Repair) => Effect.sync(() => (kinds.push(r.kind), valid(2)));
+  const composed = bothValidations<S.PlanWriteResult>(
+    () => Result.fail({ budget: "keptCorrections", problems: [], repair: "repair kept", accept: { value: valid(5), notes: ["kept"] } }),
+    (v) => Result.succeed({ value: { ...v, questions_for_user: [...v.questions_for_user, ...valid(1).questions_for_user] }, notes: ["second"] }),
+  );
+  const out = await Effect.runPromise(decodeValidating("claude", S.PlanWriteResult, valid(1), repair, composed).pipe(Effect.provide(Layer.succeed(Store, s))));
+  assert.deepEqual(kinds, ["keptCorrections"]);
+  assert.equal(out.value.questions_for_user.length, 6);
+  assert.deepEqual(out.notes, ["kept", "second"]);
 });
 
 // Issue #26 (plan step S19): Codex turns and planning calls are retried after a transport fault, with the guard's

@@ -861,6 +861,26 @@ export const unexplainedChangeLine = (change: UnexplainedChange): string =>
 /** Issue #208: the sentence appended to the next round's review prompt, so that Codex examines the change. */
 export const unexplainedChangeReviewNote = (change: UnexplainedChange): string =>
   `In round ${change.round}, Claude Code changed ${change.fileLabel} (${changedLines(change)}) although it accepted no issue, declared no self-correction and had no decision of the user's to apply. Examine that change in this review as well, and raise an issue for any part of it that is not justified.`;
+/** Issue #309: a correction the previous reply left without its recorded passages, which the next review verifies. */
+export type UnverifiedCorrection = Readonly<{ id: string; passages: readonly string[] }>;
+/** Issue #309: the corrections the next review is asked to verify, after the reply of `round` of the loop under `heading`. */
+export type UnverifiedCorrections = Readonly<{ fileLabel: string; heading: string; round: number; corrections: readonly [UnverifiedCorrection, ...UnverifiedCorrection[]] }>;
+/** Issue #309: the heading of the line that records, in conversation.md and on the page, the corrections sent to the reviewer to verify. */
+export const UNVERIFIED_CORRECTIONS_HEADING = "Sent to the reviewer to verify, not put to the user:";
+/** Issue #309: the line said on the page and written to conversation.md after UNVERIFIED_CORRECTIONS_HEADING. */
+export const unverifiedCorrectionsLine = (u: UnverifiedCorrections): string => {
+  const several = u.corrections.length > 1;
+  const passages = u.corrections.reduce((n, c) => n + c.passages.length, 0);
+  const list = u.corrections.map((c) => `${c.id} (${c.passages.map(codeSpan).join(", ")})`).join("; ");
+  return `${cycleHeading(u.heading, u.round)}: ${u.fileLabel} no longer holds the ${passages > 1 ? "passages" : "passage"} recorded for ${list}, so the check of kept corrections no longer covers ${several ? "them" : "it"}. It is not put to you: ${REVIEWER} checks in cycle ${u.round + 1} that ${several ? "each correction" : "the correction"} still stands.`;
+};
+/** Issue #309: the note appended to the next review's prompt, which asks Codex to verify each correction. */
+export const unverifiedCorrectionsReviewNote = (u: UnverifiedCorrections): string =>
+  [
+    `In round ${u.round}, Claude Code's revision of ${u.fileLabel} no longer holds the passages recorded for these corrections it accepted earlier in this review:`,
+    ...u.corrections.map((c) => `- ${c.id}: ${c.passages.map((p) => JSON.stringify(p)).join(", ")}`),
+    `For each, verify in this review that the correction still stands in ${u.fileLabel}, in whatever words. Where it stands, raise nothing for it. Where it was lost, raise an issue under that correction's id saying what is missing; this note allows raising it again.`,
+  ].join("\n");
 /** The lines an unexplained change added and removed, in words. */
 const changedLines = (change: UnexplainedChange): string => `${change.added} ${change.added === 1 ? "line" : "lines"} added, ${change.removed} removed`;
 /**
@@ -5821,18 +5841,17 @@ export const KEEP_CORRECTIONS_SENTENCES: Readonly<Record<(typeof KEPT_CORRECTION
  */
 export const KEPT_CORRECTIONS_SCOPE_SENTENCE = `Only the current entries of this review count: an entry marked superseded carries nothing to keep, a decision of the user on an issue ends the protection of its correction, and an entry of an earlier review in the same log file, one whose phase is not this review's (such as an earlier planning phase), does not count.`;
 /** The rule in the four responses that rewrite their reviewed file whole, the log named by its path. */
+/** Issue #309: what the check does with a response that still lacks a recorded passage after its repair turn. */
+export const KEPT_CORRECTIONS_UNKEPT_SENTENCE = "Where a recorded passage is still missing after that turn, the response is accepted and that correction keeps no recorded passage, and the reviewer is asked to verify that the correction still stands.";
 export function keepCorrectionsRule(root: RunRoot, logFile: string): string {
   return `${runDir(root)}/${logFile} lists, in each entry's ${KEPT_PASSAGES_FIELD}, the passages that carry the correction you made for that issue earlier in this review. ${KEPT_CORRECTIONS_SCOPE_SENTENCE}
 ${KEPT_CORRECTION_PROBLEM_KINDS.map((k) => KEEP_CORRECTIONS_SENTENCES[k]).join("\n")}
-Before returning, check your revision against every such entry with ${KEPT_PASSAGES_FIELD}. The program refuses a response that drops a recorded passage or misnames one, and gives you one turn to correct it.`;
+Before returning, check your revision against every such entry with ${KEPT_PASSAGES_FIELD}. The program refuses a response that drops a recorded passage or misnames one, and gives you one turn to correct it. ${KEPT_CORRECTIONS_UNKEPT_SENTENCE}`;
 }
 /** The rule in the application of the user's decisions, which has no field to restate a passage (issue #232). */
 export function keepCorrectionsApplyRule(root: RunRoot, logFile: string): string {
   return `${runDir(root)}/${logFile} lists, in each entry's ${KEPT_PASSAGES_FIELD}, the passages that carry the corrections you made for issues accepted earlier in this review. Keep the passages of those entries verbatim in the file you return unless a decision of the user requires changing it. ${KEPT_CORRECTIONS_SCOPE_SENTENCE}`;
 }
-/** The halt's text where a response was refused twice for dropping an accepted correction (issue #232). */
-export const correctionDroppedText = (problems: readonly KeptCorrectionProblem[]): string =>
-  `The response of ${IMPLEMENTER} was refused twice for its accepted corrections: ${problems.map(keptCorrectionProblemText).join("; ")}.`;
 /** Issue #286: the closest text of the returned file to a missing passage, as the repair prompt names it. */
 export function closestTextClause(closest: ClosestText): string {
   if (closest.kind === "none") return "no text of the file resembles it";

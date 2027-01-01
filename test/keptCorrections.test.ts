@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Result } from "effect";
 import * as K from "../src/keptCorrections.ts";
-import { keptCorrectionsRepairPrompt } from "../src/prompts.ts";
+import { nearPassage } from "../src/nearPassage.ts";
+import { appendUserDecision } from "../src/issueLog.ts";
+import { keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
 import type { IssueId, LogEntry } from "../src/schema.ts";
 import type * as S from "../src/schema.ts";
 import { LONG_CLOSEST_RUN, LONG_FAR_PASSAGE, LONG_FIELD, CLOSEST_TEXT_CPU_LIMIT_MS, RECORDED_PASSAGE_CPU_LIMIT_MS, measured } from "./longPassageFixture.ts";
@@ -13,6 +15,9 @@ const review = (i: string, action: "accepted" | "partially_accepted" | "rejected
 const self = (i: string, kept: string[]): LogEntry => ({ id: id(i), phase: 1, round: 2, source: "self_correction", problem: "p", action: "plan_error", rationale: "r", superseded: false, file_change: null, kept_passages: kept, planner_position: null, resolution: null, investigations: [] });
 const disp = (i: string, action: "accepted" | "partially_accepted" | "rejected", reverses: string | null = null) => ({ id: id(i), action, reverses: reverses === null ? null : id(reverses) });
 const base: K.KeptCorrectionsInput = { baseline: [], restatable: new Set(), dispositions: [], entries: [], texts: [] };
+// Issue #297: a passage one character edit from the file's text.
+const STEP = "The call is retried twice with a backoff of five seconds between the tries.";
+const NEAR = STEP.replace("backoff", "backof");
 const kinds = (input: K.KeptCorrectionsInput) => K.keptCorrectionProblems(input).map((p) => [p.kind, p.id, p.passage]);
 
 test("the baseline: current entries of the loop's phase with passages, review and self-correction alike", () => {
@@ -69,17 +74,34 @@ test("each subject's texts carry its fields", () => {
   for (const passage of ["a nested defense", "B could mean two things", "because it is faster", "Faster", "ti"]) assert.equal(K.occursInTexts(passage, K.analysisTexts(analysis)), true, passage);
 });
 
-test("the validation fails with CorrectionDropped and the repair prompt of its problems", () => {
-  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
-  const failed = validation({ text: "nothing" });
+// Issue #309: the check's failure carries its problems, its repair and the value accepted once its budget is spent.
+type Reply = { text: string; entries: readonly S.CorrectionPassages[] };
+const replyCheck = (setup: K.KeptCorrectionsSetup<Reply>) => K.keptCorrectionsValidation<Reply>(setup, (r) => [r.text], (r) => r.entries, (r, entries) => ({ ...r, entries }));
+
+test("the validation fails with its problems, the repair prompt and the reply accepted with the fallback", () => {
+  const setup = { baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(["A"]), dispositionsOf: () => [] };
+  const failed = replyCheck(setup)({ text: "nothing", entries: [] });
   assert.ok(Result.isFailure(failed));
-  assert.equal(failed.failure.error._tag, "CorrectionDropped");
-  assert.equal(failed.failure.repair, keptCorrectionsRepairPrompt([{ kind: "correctionMissing", id: "A", passage: "retry twice" }], ["nothing"]));
+  assert.equal(failed.failure.budget, "keptCorrections");
+  if (failed.failure.budget !== "keptCorrections") return;
+  const problems = [{ kind: "correctionMissing" as const, id: "A", passage: "retry twice" }];
+  assert.deepEqual(failed.failure.problems, problems);
+  assert.equal(failed.failure.repair, keptCorrectionsRepairPrompt(problems, ["nothing"]));
+  const outcome = K.keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: [], entries: [], texts: ["nothing"] });
+  assert.deepEqual(failed.failure.accept, { value: { text: "nothing", entries: outcome.fallback }, notes: [] });
+  // A near named passage kept in the fallback brings its replacement's note.
+  const near = replyCheck({ baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(["A"]), dispositionsOf: () => [disp("B", "accepted")] })({ text: STEP, entries: [{ id: "B", passages: [NEAR] }] });
+  assert.ok(Result.isFailure(near) && near.failure.budget === "keptCorrections");
+  if (Result.isFailure(near) && near.failure.budget === "keptCorrections") {
+    assert.deepEqual(near.failure.accept.value.entries, [{ id: "B", passages: [STEP] }, { id: "A", passages: [] }]);
+    assert.deepEqual(near.failure.accept.notes, [passageReplacedNote({ kind: "named", id: "B", named: NEAR, kept: STEP, edits: 1 })]);
+  }
+  const validation = K.keptCorrectionsValidation<{ text: string }>({ baseline: [{ id: "A", passages: ["retry twice"] }], restatable: new Set(), dispositionsOf: () => [] }, (r) => [r.text], () => [], (r) => r);
   assert.ok(Result.isSuccess(validation({ text: "we retry twice" })));
 });
 
 // Code review 1 of issue #286 (W1-R1-1): the validation over a large document returns its failure, never throws.
-test("over a large document the validation fails with CorrectionDropped and names the closest run, for both problems", () => {
+test("over a large document the validation fails with its problems and names the closest run, for both problems", () => {
   const ws = (count: number): string[] => Array.from({ length: count }, (_, i) => `w${i}`);
   // Issue #297: "freshly", not "fresh", so that the passage lies beyond its allowance of character edits (nearPassage of
   // src/nearPassage.ts finds w29 five edits from "fresh", within the allowance of a 111-character passage).
@@ -93,8 +115,8 @@ test("over a large document the validation fails with CorrectionDropped and name
       let r!: ReturnType<typeof validation>;
       assert.doesNotThrow(() => { r = validation({ text }); }, name);
       assert.ok(Result.isFailure(r), name);
-      assert.equal(r.failure.error._tag, "CorrectionDropped");
       assert.equal(r.failure.budget, "keptCorrections");
+      assert.ok(r.failure.budget === "keptCorrections" && r.failure.problems.map((p) => [p.kind, p.id]).join() === [name, "A"].join(), name);
       assert.ok(r.failure.repair.includes(expected), `${name}: ${expected.slice(0, 20)}`);
     }
   }
@@ -107,15 +129,13 @@ test("the validation over a long text with a dropped long passage builds its rep
   // W2-R1-5-1: a warm validation, the least of five calls after one warm-up; W3-R1-22-5: the first measured call asserted.
   const { first: r, leastMs } = measured(() => validation({ text: LONG_FIELD }), 5);
   assert.ok(Result.isFailure(r));
-  assert.equal(r.failure.error._tag, "CorrectionDropped");
   assert.equal(r.failure.budget, "keptCorrections");
+  assert.ok(r.failure.budget === "keptCorrections" && r.failure.problems.map((p) => p.kind).join() === "correctionMissing");
   assert.ok(r.failure.repair.includes(JSON.stringify(LONG_CLOSEST_RUN)));
   assert.ok(leastMs < CLOSEST_TEXT_CPU_LIMIT_MS, `the validation took ${Math.round(leastMs)} ms`);
 });
 
 // Issue #297: a named passage near the file's text is taken from the file; a recorded one gets no tolerance.
-const STEP = "The call is retried twice with a backoff of five seconds between the tries.";
-const NEAR = STEP.replace("backoff", "backof");
 
 test("keptCorrectionsOutcome takes a near named passage from the file and reports no problem", () => {
   const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: ["kept", NEAR] }], texts: ["kept", STEP] });
@@ -180,4 +200,111 @@ test("keptCorrectionsOutcome leaves exact entries as they are", () => {
   const entries = [{ id: "A", passages: [STEP] }];
   const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries, texts: [STEP] });
   assert.deepEqual([outcome.problems, outcome.entries, outcome.replacements], [[], entries, []]);
+});
+
+// Issue #309: the correction passages a reply is accepted with once its problems remain after the repair turn.
+test("(i) fallback: a recorded passage missing gives its correction no passage", () => {
+  assert.deepEqual(K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: ["retry twice"] }], texts: ["nothing"] }).fallback, [{ id: "A", passages: [] }]);
+});
+
+test("(ii) fallback: a correction with one near and one missing passage gets no passage", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, baseline: [{ id: "A", passages: [STEP, "retry twice"] }], texts: [NEAR] });
+  assert.deepEqual([outcome.fallback, outcome.fallbackReplacements], [[{ id: "A", passages: [] }], []]);
+});
+
+test("(iii) fallback: an entry with a passage not in the file gets none, a valid entry of another id is kept whole", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted"), disp("B", "accepted")], entries: [{ id: "A", passages: ["absent"] }, { id: "B", passages: ["kept", NEAR] }], texts: ["kept", STEP] });
+  assert.deepEqual(outcome.fallback, [{ id: "A", passages: [] }, { id: "B", passages: ["kept", STEP] }]);
+  assert.deepEqual(outcome.fallbackReplacements, [{ kind: "named", id: "B", named: NEAR, kept: STEP, edits: 1 }]);
+});
+
+test("(iv) fallback: two entries of one id keep the first", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: ["kept"] }, { id: "A", passages: ["absent"] }], texts: ["kept"] });
+  assert.deepEqual(outcome.fallback, [{ id: "A", passages: ["kept"] }]);
+});
+
+test("(v) fallback: an entry of an id neither accepted nor restatable is dropped", () => {
+  const outcome = K.keptCorrectionsOutcome({ ...base, dispositions: [disp("A", "rejected")], entries: [{ id: "A", passages: ["kept"] }], texts: ["kept"] });
+  assert.deepEqual(outcome.fallback, []);
+});
+
+test("(vi) fallback: a reply with no problem is accepted with its entries", () => {
+  for (const input of [
+    { ...base, dispositions: [disp("A", "accepted")], entries: [{ id: "A", passages: ["kept", NEAR] }], texts: ["kept", STEP] },
+    { ...base, baseline: [{ id: "A", passages: ["kept", STEP] }], texts: ["kept", NEAR] },
+    { ...base, baseline: [{ id: "A", passages: [STEP] }], dispositions: [disp("B", "accepted")], entries: [{ id: "B", passages: ["kept"] }], texts: ["kept", NEAR] },
+  ]) {
+    const outcome = K.keptCorrectionsOutcome(input);
+    assert.deepEqual(outcome.problems, []);
+    assert.deepEqual([outcome.fallback, outcome.fallbackReplacements], [outcome.entries, outcome.replacements]);
+  }
+});
+
+test("(vii) fallback over the worst input: one entry per id in first-occurrence order", () => {
+  // Passages under 20 characters have no allowance of edits (issue #297), so each is judged by one exact search.
+  const present = (k: number) => `[e${k}]`;
+  const absent = (k: number) => `{zq${k}}`;
+  const entries = Array.from({ length: 2000 }, (_, k) => ({ id: `E${k % 1000}`, passages: [k % 2 === 0 ? present(k) : absent(k)] }));
+  const baseline = Array.from({ length: 1000 }, (_, c) => ({ id: `C${c}`, passages: Array.from({ length: 5 }, (_, j) => (c % 2 === 1 && j === 2 ? absent(100000 + c) : `[r${c}-${j}]`)) }));
+  const texts = [entries.filter((_, k) => k % 2 === 0).map((e) => e.passages[0]).join(" | "), baseline.flatMap((c) => c.passages.filter((p) => !p.startsWith("{"))).join(" | ")];
+  const outcome = K.keptCorrectionsOutcome({ ...base, baseline, restatable: new Set(baseline.map((c) => c.id)), dispositions: Array.from({ length: 1000 }, (_, j) => disp(`E${j}`, "accepted")), entries, texts });
+  const reference = [
+    ...Array.from({ length: 1000 }, (_, j) => ({ id: `E${j}`, passages: j % 2 === 0 ? [present(j)] : [] })),
+    ...baseline.filter((_, c) => c % 2 === 1).map((c) => ({ id: c.id, passages: [] })),
+  ];
+  assert.deepEqual(outcome.fallback, reference);
+});
+
+// Issue #309: the corrections the next review verifies, and the developer's decisions that end a correction's protection.
+const roundOf = (dispositions: ReturnType<typeof disp>[], correctionPassages: S.CorrectionPassages[]) => ({ dispositions, correctionPassages }) as unknown as Parameters<typeof K.unverifiedCorrections>[2];
+
+test("unverifiedCorrections: a baseline correction whose first entry is empty is named with its recorded passages", () => {
+  const log = [review("A", "accepted", ["retry twice"]), review("B", "accepted", ["log each try"]), review("C", "accepted", ["kept"]), review("D", "accepted", ["gone"], { superseded: true }), review("E", "accepted", ["other"], { phase: 2 }), review("F", "accepted", ["reversed"])];
+  const round = roundOf([disp("X", "rejected", "F")], [{ id: "A", passages: [] }, { id: "B", passages: ["log each try"] }, { id: "D", passages: [] }, { id: "E", passages: [] }, { id: "F", passages: [] }, { id: "C", passages: [] }, { id: "C", passages: ["kept"] }, { id: "B", passages: [] }]);
+  assert.deepEqual(K.unverifiedCorrections(log, 1, round), [{ id: "A", passages: ["retry twice"] }, { id: "C", passages: ["kept"] }]);
+  assert.deepEqual(K.unverifiedCorrections(log, 1, roundOf([], [])), []);
+});
+
+test("unverifiedCorrections over the worst input matches a reference", () => {
+  const long = (k: number) => `${k} `.padEnd(10000, "x");
+  const log = [
+    ...Array.from({ length: 9000 }, (_, k) => review(`S${k}`, "accepted", ["old"], { superseded: true })),
+    ...Array.from({ length: 500 }, (_, k) => review(`C${k}`, "accepted", [long(k)])),
+    ...Array.from({ length: 500 }, (_, k) => review(`N${k}`, "accepted", [])),
+  ];
+  const entries = [...Array.from({ length: 500 }, (_, k) => ({ id: `C${k}`, passages: k % 2 === 1 ? [] : [long(k)] })), ...Array.from({ length: 500 }, (_, k) => ({ id: `C${k}`, passages: k % 2 === 1 ? [long(k)] : [] }))];
+  const reference = Array.from({ length: 500 }, (_, k) => k).filter((k) => k % 2 === 1).map((k) => ({ id: `C${k}`, passages: [long(k)] }));
+  assert.deepEqual(K.unverifiedCorrections(log, 1, roundOf([], entries)), reference);
+});
+
+test("undecided: a correction the developer decided is dropped, one whose review entry is current is kept", () => {
+  const decidedA = appendUserDecision([review("A", "accepted", ["a"]), review("B", "accepted", ["b"])], id("A"), "do it another way", 1, 2);
+  // Another phase's decision on C, followed by a review entry of C in this phase: C's latest current entry is the review's.
+  const log = [...appendUserDecision(decidedA, id("C"), "d", 2, 1), review("C", "accepted", ["c"])];
+  const list = [{ id: "A", passages: ["a"] }, { id: "B", passages: ["b"] }, { id: "C", passages: ["c"] }, { id: "Z", passages: ["z"] }];
+  assert.deepEqual(K.undecided(list, log, 1), [{ id: "B", passages: ["b"] }, { id: "C", passages: ["c"] }, { id: "Z", passages: ["z"] }]);
+});
+
+// Issue #309: an application of the user's decisions that no longer holds a recorded passage, and a later reply that
+// restores or withdraws the loss.
+test("missingAfterApplication: exact and near passages stand; a correction with one missing passage is returned whole, in baseline order", () => {
+  const baseline = [{ id: "B", passages: ["kept", "gone for good"] }, { id: "A", passages: [STEP] }, { id: "C", passages: ["lost as well"] }];
+  assert.deepEqual(K.missingAfterApplication(baseline, ["kept", NEAR]), [{ id: "B", passages: ["kept", "gone for good"] }, { id: "C", passages: ["lost as well"] }]);
+  assert.deepEqual(K.missingAfterApplication(baseline, ["kept", "gone for good", STEP, "lost as well"]), []);
+});
+
+test("missingAfterApplication over the worst input matches a reference built from nearPassage", () => {
+  const sentence = "The queue is read once and every failed try is logged with its code. ";
+  const fields = Array.from({ length: 20 }, (_, f) => `${sentence.repeat(140)} field ${f} holds [p${f}]`.slice(-10000));
+  const baseline = Array.from({ length: 200 }, (_, c) => ({ id: `C${c}`, passages: [`[p${c % 20}]`, "every failed try is logged with its code", c % 3 === 0 ? `a passage that no field holds, number ${c}` : `[p${(c + 1) % 20}]`] }));
+  const reference = baseline.filter((c) => c.passages.some((p) => nearPassage(p, fields).kind === "none"));
+  assert.equal(reference.length, 67);
+  assert.deepEqual(K.missingAfterApplication(baseline, fields), reference);
+});
+
+test("stillLost: a restored or withdrawn loss is dropped, one left unresolved is kept with its pending passages", () => {
+  const pending = [{ id: "A", passages: ["a"] }, { id: "B", passages: ["b"] }, { id: "C", passages: ["c"] }, { id: "D", passages: ["d"] }, { id: "E", passages: ["e"] }, { id: "F", passages: ["f"] }];
+  const round = roundOf([disp("E", "rejected"), disp("D", "accepted")], [{ id: "A", passages: ["a again"] }, { id: "B", passages: [] }, { id: "F", passages: [] }, { id: "F", passages: ["f"] }]);
+  // A restored by its entry; B emptied again; C has no entry and is judged, so the check found it; D has no entry, is not judged and is still accepted; E is withdrawn; F's first entry is empty.
+  assert.deepEqual(K.stillLost(pending, new Set(["C"]), round), [{ id: "B", passages: ["b"] }, { id: "D", passages: ["d"] }, { id: "F", passages: ["f"] }]);
 });

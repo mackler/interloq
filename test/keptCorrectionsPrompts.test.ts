@@ -3,9 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pathOf, recordPath } from "../src/artifacts.ts";
-import { describe } from "../src/errors.ts";
 import { appendUserDecision } from "../src/issueLog.ts";
-import { CorrectionDropped } from "../src/errors.ts";
 import * as K from "../src/keptCorrections.ts";
 import * as prompts from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
@@ -68,17 +66,29 @@ test("a reply as the rule describes passes the check, and one that breaks a sent
   for (const [name, input, kinds] of cases) assert.deepEqual(K.keptCorrectionProblems(input).map((p) => p.kind), kinds, name);
 });
 
-test("for every kind, the repair prompt and the halt name the problem's id and passage, the repair prompt with its sentence", () => {
+test("for every kind, the repair prompt names the problem's id and passage, with its sentence", () => {
   for (const kind of prompts.KEPT_CORRECTION_PROBLEM_KINDS) {
     const problem = { kind, id: "P1-R7-3", passage: kind === "passageNotInReply" || kind === "correctionMissing" ? "the passage" : "" };
     const repair = prompts.keptCorrectionsRepairPrompt([problem], []);
-    const halt = describe(new CorrectionDropped({ problems: [problem] }));
-    for (const text of [repair, halt]) {
-      assert.ok(text.includes(problem.id), `${kind}: ${text}`);
-      if (problem.passage !== "") assert.ok(text.includes(problem.passage), kind);
-    }
+    assert.ok(repair.includes(problem.id), `${kind}: ${repair}`);
+    if (problem.passage !== "") assert.ok(repair.includes(problem.passage), kind);
     assert.ok(repair.includes(prompts.KEEP_CORRECTIONS_SENTENCES[kind]), kind);
   }
+});
+
+// Issue #309: the rule says what the check does once its repair turn is spent, and the check does it.
+test("the rule says a reply still missing a recorded passage is accepted with no passage for that correction, as the check does", () => {
+  const rule = prompts.keepCorrectionsRule(TEST_ROOT, logs.plan);
+  assert.equal(count(rule, prompts.KEPT_CORRECTIONS_UNKEPT_SENTENCE), 1, rule);
+  const check = K.keptCorrectionsValidation<{ text: string; entries: readonly S.CorrectionPassages[] }>(
+    { baseline, restatable, dispositionsOf: () => [] },
+    (r) => [r.text],
+    (r) => r.entries,
+    (r, entries) => ({ ...r, entries }),
+  );
+  const failed = check({ text: "rewritten", entries: [] });
+  assert.ok(Result.isFailure(failed) && failed.failure.budget === "keptCorrections");
+  if (Result.isFailure(failed) && failed.failure.budget === "keptCorrections") assert.deepEqual(failed.failure.accept.value.entries, [{ id: baseline[0]!.id, passages: [] }]);
 });
 
 // Work review 1 of issue #232 (W1-R1-1): the rules name only the entries the check reads, the current entries of this review.
@@ -112,7 +122,6 @@ test("the repair prompt of run #285's misquote names the context's text with \"w
   const repair = prompts.keptCorrectionsRepairPrompt([problem], [context285]);
   assert.ok(repair.includes(JSON.stringify(whole285)), repair);
   assert.ok(repair.includes(prompts.CLOSEST_TEXT_SENTENCE), repair);
-  assert.ok(!describe(new CorrectionDropped({ problems: [problem] })).includes(JSON.stringify(whole285)));
 });
 
 test("a missing passage that resembles nothing is said to resemble no text of the file", () => {

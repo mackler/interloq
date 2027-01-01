@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
-import { appendRound } from "../src/issueLog.ts";
+import { appendRound, withoutKeptPassages } from "../src/issueLog.ts";
 import { keptBaselineOf } from "../src/keptCorrections.ts";
 import type { IssueId, ValidatedRound } from "../src/round.ts";
 import type { LogEntry } from "../src/schema.ts";
@@ -61,6 +61,32 @@ test("keptBaselineOf after any sequence of rounds equals the reference model", (
       const actual = keptBaselineOf(log, 1).map((c) => [c.id, c.passages] as const).sort(([a], [b]) => a.localeCompare(b));
       assert.deepEqual(actual, expected);
     }),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #309: an application of the user's decisions that no longer holds a correction's passages clears them in the log.
+test("withoutKeptPassages clears exactly the current entries of the ids given and leaves every other entry equal", () => {
+  const entryOf = (i: string, source: "review" | "self_correction" | "user", superseded: boolean, kept: readonly string[]): LogEntry =>
+    source === "user"
+      ? ({ id: i as IssueId, phase: 1, round: 1, source, problem: "p", action: "decided_by_user", rationale: "d", superseded } as LogEntry)
+      : source === "review"
+        ? ({ id: i as IssueId, phase: 1, round: 1, source, severity: "major", location: "l", problem: "p", evidence: "e", action: "accepted", rationale: "r", duplicate_of: null, reverses: null, reviewer_position: null, planner_position: null, resolution: null, investigations: [], superseded, file_change: null, task_dispute: false, work_effects: null, kept_passages: kept } as LogEntry)
+        : ({ id: i as IssueId, phase: 1, round: 1, source, problem: "p", action: "plan_error", rationale: "r", superseded, file_change: null, kept_passages: kept, planner_position: null, resolution: null, investigations: [] } as LogEntry);
+  fc.assert(
+    fc.property(
+      fc.array(fc.record({ id, source: fc.constantFrom("review" as const, "self_correction" as const, "user" as const), superseded: fc.boolean(), kept: passages }), { maxLength: 10 }),
+      fc.subarray([...IDS]),
+      (specs, ids) => {
+        const before = specs.map((e) => entryOf(e.id, e.source, e.superseded, e.kept));
+        const after = withoutKeptPassages(before, new Set(ids));
+        assert.equal(after.length, before.length);
+        before.forEach((e, i) => {
+          const cleared = !e.superseded && e.source !== "user" && ids.includes(e.id as (typeof IDS)[number]);
+          assert.deepEqual(after[i], cleared ? { ...e, kept_passages: [] } : e);
+        });
+      },
+    ),
     { numRuns: 300 },
   );
 });

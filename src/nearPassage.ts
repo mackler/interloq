@@ -126,9 +126,11 @@ const startFor = (p: Uint16Array, t: Uint16Array, text: string, found: Readonly<
 };
 
 /** Over the fields of a document: exact where one holds the passage, else the nearest within allowedEdits(passage), else none. */
-export const nearPassage = (passage: string, texts: readonly string[]): NearPassage => {
+export const nearPassage = (passage: string, texts: readonly string[]): NearPassage => nearPassageInFields(passage, texts.map(normalizedSpace));
+
+/** nearPassage over fields already normalized (normalizedSpace), so that a caller judging many passages normalizes them once. */
+export const nearPassageInFields = (passage: string, fields: readonly string[]): NearPassage => {
   const p = normalizedSpace(passage);
-  const fields = texts.map(normalizedSpace);
   if (fields.some((f) => f.includes(p))) return { kind: "exact" };
   const allowance = allowedEdits(p);
   if (allowance === 0) return { kind: "none" };

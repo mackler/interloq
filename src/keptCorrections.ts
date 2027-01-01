@@ -6,15 +6,14 @@
  * reverses that issue (behavior 7's reversal) or an entry of the response restates it with its passages as they now read.
  */
 import { Result } from "effect";
-import { CorrectionDropped } from "./errors.ts";
 import { blocksText, piecesText } from "./pieces.ts";
 import { elementsOf, entriesOf, flatten } from "./analysisView.ts";
 import { KEPT_CORRECTION_PROBLEM_KINDS, type KeptCorrectionProblem, keptCorrectionsRepairPrompt, type PassageReplacement, passageReplacedNote } from "./prompts.ts";
 import type { ValidatedDisposition, ValidatedRound } from "./round.ts";
 import type { CorrectionPassages, DecisionAnalysis, LogEntry, Piece, Plan, QuestionEntry, TermsEntry } from "./schema.ts";
-import type { Validation } from "./review.ts";
+import type { ReplyCheck } from "./review.ts";
 
-import { nearPassage, normalizedSpace } from "./nearPassage.ts";
+import { nearPassageInFields, normalizedSpace } from "./nearPassage.ts";
 
 export { normalizedSpace } from "./nearPassage.ts";
 export type { PassageReplacement } from "./prompts.ts";
@@ -39,6 +38,59 @@ const passagesOf = (e: LogEntry): readonly string[] => (e.source === "user" ? []
  */
 export const keptBaselineOf = (log: readonly LogEntry[], phase: number): readonly KeptCorrection[] =>
   current(log, phase).flatMap((e) => (passagesOf(e).length > 0 ? [{ id: e.id, passages: passagesOf(e) }] : []));
+
+/** Issue #309: each id's first entry of a reply's correction_passages, its later entries ignored. */
+const firstEntries = (entries: readonly CorrectionPassages[]): ReadonlyMap<string, readonly string[]> => {
+  const first = new Map<string, readonly string[]>();
+  for (const e of entries) if (!first.has(e.id)) first.set(e.id, e.passages);
+  return first;
+};
+
+/**
+ * Issue #309: the corrections of the loop's phase that the log as the round began protects, that no disposition of the
+ * round's final reply reverses, and whose id's first entry in that reply's correction_passages has no passage: the
+ * corrections the next review is asked to verify. In baseline order, each with its recorded passages.
+ */
+export const unverifiedCorrections = (startLog: readonly LogEntry[], phase: number, round: Pick<ValidatedRound, "dispositions" | "correctionPassages">): readonly KeptCorrection[] => {
+  const reversed = new Set(round.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
+  const first = firstEntries(round.correctionPassages);
+  return keptBaselineOf(startLog, phase).filter((c) => !reversed.has(c.id) && first.get(c.id)?.length === 0);
+};
+
+/**
+ * Issue #309: the corrections of the list whose id's latest current entry of the phase in the log is not the developer's
+ * decision, which ends a correction's protection; an id with no current entry of the phase is kept. In the list's order.
+ */
+export const undecided = (corrections: readonly KeptCorrection[], log: readonly LogEntry[], phase: number): readonly KeptCorrection[] => {
+  const latest = new Map<string, LogEntry>();
+  for (const e of current(log, phase)) latest.set(e.id, e);
+  return corrections.filter((c) => latest.get(c.id)?.source !== "user");
+};
+
+/**
+ * Issue #309: the recorded corrections at least one of whose passages the document an application of the user's decisions
+ * returned no longer holds, neither verbatim nor within its allowance (nearPassage none), each with all its passages, in
+ * baseline order. The texts are normalized once; a correction stops being searched at its first missing passage.
+ */
+export const missingAfterApplication = (baseline: readonly KeptCorrection[], texts: readonly string[]): readonly KeptCorrection[] => {
+  const fields = texts.map(normalizedSpace);
+  return baseline.filter((c) => c.passages.some((p) => nearPassageInFields(p, fields).kind === "none"));
+};
+
+/**
+ * Issue #309: the losses pending since an application that a later corrective or investigation reply neither restores nor
+ * withdraws. Restored: its first entry in the reply's correction_passages has passages, or it has no entry and the id is
+ * in the reply's judged baseline (`judged`); withdrawn: a disposition of the id that accepts it neither in full nor in part.
+ */
+export const stillLost = (pending: readonly KeptCorrection[], judged: ReadonlySet<string>, round: Pick<ValidatedRound, "dispositions" | "correctionPassages">): readonly KeptCorrection[] => {
+  const withdrawn = new Set(round.dispositions.flatMap((d) => (d.action === "accepted" || d.action === "partially_accepted" ? [] : [d.id as string])));
+  const first = firstEntries(round.correctionPassages);
+  const restored = (id: string): boolean => {
+    const entry = first.get(id);
+    return entry === undefined ? judged.has(id) : entry.length > 0;
+  };
+  return pending.filter((c) => !restored(c.id) && !withdrawn.has(c.id));
+};
 
 /** The ids an entry of correction_passages may restate: corrections that carry passages, and issues accepted earlier. */
 export const restatable = (log: readonly LogEntry[], phase: number): ReadonlySet<string> =>
@@ -86,7 +138,22 @@ export type KeptCorrectionsInput = Readonly<{
  * reply's own entries, a restatement of each recorded correction one of whose passages the file holds only near its
  * recorded form: every recorded passage of it, in order, a near one replaced by the file's text.
  */
-export type KeptCorrectionsOutcome = Readonly<{ problems: readonly KeptCorrectionProblem[]; entries: readonly CorrectionPassages[]; replacements: readonly PassageReplacement[] }>;
+export type KeptCorrectionsOutcome = Readonly<{
+  problems: readonly KeptCorrectionProblem[];
+  entries: readonly CorrectionPassages[];
+  replacements: readonly PassageReplacement[];
+  /**
+   * Issue #309: the correction passages the reply is accepted with where its problems remain after the check's repair
+   * turn. Each id the reply names, once (its first entry), where it is accepted in this reply or restatable: its kept texts
+   * where every passage stands, else none. Then each recorded correction the reply does not name or reverse: none where
+   * any of its passages is missing, else its restatement where one passage stands only near. appendRound's rule
+   * (keptPassagesAfter) makes an entry of this round win, so an entry with no passage clears the correction's
+   * kept_passages: from then on the next review verifies it.
+   */
+  fallback: readonly CorrectionPassages[];
+  /** The replacements of the passages `fallback` keeps. */
+  fallbackReplacements: readonly PassageReplacement[];
+}>;
 
 /** A passage as the check judges it against the texts: its problem where nothing is near it, the text kept, and the replacement where the file's text is kept in its place. */
 type Judged = Readonly<{ problem: KeptCorrectionProblem | null; kept: string; replacement: PassageReplacement | null }>;
@@ -95,10 +162,13 @@ export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrect
   const accepted = new Set(input.dispositions.filter((d) => d.action === "accepted" || d.action === "partially_accepted").map((d) => d.id as string));
   const reversed = new Set(input.dispositions.flatMap((d) => (d.reverses === null ? [] : [d.reverses as string])));
   const named = new Set(input.entries.map((e) => e.id));
+  const counts = new Map<string, number>();
+  for (const e of input.entries) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
   const problem = (kind: KeptCorrectionProblem["kind"], id: string, passage = ""): KeptCorrectionProblem => ({ kind, id, passage });
   /** A passage found as it is, taken from the file near it (`replaced` building the replacement), or not in the file (`missing`). */
+  const fields = input.texts.map(normalizedSpace);
   const nearJudged = (passage: string, missing: KeptCorrectionProblem, replaced: (kept: string, edits: number) => PassageReplacement): Judged => {
-    const near = nearPassage(passage, input.texts);
+    const near = nearPassageInFields(passage, fields);
     if (near.kind === "exact") return { problem: null, kept: passage, replacement: null };
     if (near.kind === "near") return { problem: null, kept: near.text, replacement: replaced(near.text, near.edits) };
     return { problem: missing, kept: passage, replacement: null };
@@ -119,16 +189,25 @@ export const keptCorrectionsOutcome = (input: KeptCorrectionsInput): KeptCorrect
   const keptOf = (judged: readonly Readonly<{ id: string; passages: readonly Judged[] }>[]) => judged.map((e) => ({ id: e.id, passages: e.passages.map((j) => j.kept) }));
   const problems: readonly KeptCorrectionProblem[] = [
     ...[...accepted].filter((i) => !named.has(i)).map((i) => problem("entryMissing", i)),
-    ...[...named].filter((i) => input.entries.filter((e) => e.id === i).length > 1).map((i) => problem("entryDuplicate", i)),
+    ...[...named].filter((i) => (counts.get(i) ?? 0) > 1).map((i) => problem("entryDuplicate", i)),
     ...[...named].filter((i) => !accepted.has(i) && !input.restatable.has(i)).map((i) => problem("entryNotAccepted", i)),
     ...problemsOf(judgedEntries),
     ...problemsOf(judgedBaseline),
+  ];
+  const whole = (passages: readonly Judged[]): boolean => passages.every((j) => j.problem === null);
+  const firstOf = new Map<string, (typeof judgedEntries)[number]>();
+  for (const e of judgedEntries) if (!firstOf.has(e.id) && (accepted.has(e.id) || input.restatable.has(e.id))) firstOf.set(e.id, e);
+  const fallback = [
+    ...[...firstOf.values()].map((e) => (whole(e.passages) ? e : { id: e.id, passages: [] })),
+    ...judgedBaseline.flatMap((c) => (!whole(c.passages) ? [{ id: c.id, passages: [] }] : c.passages.some((j) => j.replacement !== null) ? [c] : [])),
   ];
   const rank = (k: KeptCorrectionProblem["kind"]) => KEPT_CORRECTION_PROBLEM_KINDS.indexOf(k);
   return {
     problems: [...problems].sort((a, b) => rank(a.kind) - rank(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     entries: [...keptOf(judgedEntries), ...keptOf(restated)],
     replacements: [...replacementsOf(judgedEntries), ...replacementsOf(restated)],
+    fallback: keptOf(fallback),
+    fallbackReplacements: replacementsOf(fallback),
   };
 };
 
@@ -160,17 +239,21 @@ export type KeptCorrectionsSetup<R> = Readonly<{
   dispositionsOf: (reply: R) => readonly Pick<ValidatedDisposition, "id" | "action" | "reverses">[];
 }>;
 
-/** The check as a Validation: CorrectionDropped with its repair prompt where any problem is found. */
+/**
+ * The check as a ReplyCheck: where any problem is found, a failure with its problems, its repair prompt, and the reply
+ * as it is accepted once the check's repair turn is spent (issue #309): its correction passages replaced by the fallback.
+ */
 export const keptCorrectionsValidation =
   <R>(
     setup: KeptCorrectionsSetup<R>,
     textsOf: (reply: R) => readonly string[],
     entriesOf: (reply: R) => readonly CorrectionPassages[],
     withEntries: (reply: R, entries: readonly CorrectionPassages[]) => R,
-  ): Validation<R> =>
+  ): ReplyCheck<R> =>
   (reply) => {
     const texts = textsOf(reply);
-    const { problems, entries, replacements } = keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts });
-    if (problems.length > 0) return Result.fail({ error: new CorrectionDropped({ problems }), repair: keptCorrectionsRepairPrompt(problems, texts), budget: "keptCorrections" });
+    const { problems, entries, replacements, fallback, fallbackReplacements } = keptCorrectionsOutcome({ baseline: setup.baseline, restatable: setup.restatable, dispositions: setup.dispositionsOf(reply), entries: entriesOf(reply), texts });
+    if (problems.length > 0)
+      return Result.fail({ budget: "keptCorrections" as const, problems, repair: keptCorrectionsRepairPrompt(problems, texts), accept: { value: withEntries(reply, fallback), notes: fallbackReplacements.map(passageReplacedNote) } });
     return Result.succeed(replacements.length === 0 ? { value: reply, notes: [] } : { value: withEntries(reply, entries), notes: replacements.map(passageReplacedNote) });
   };

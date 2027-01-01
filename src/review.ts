@@ -149,7 +149,7 @@ export type Subject<R extends PlannerResponse = PlannerResponse, D = unknown> = 
    * earlier in its loop (src/keptCorrections.ts): the texts of the file it returns and its correction_passages; null for
    * a subject whose response is not so held.
    */
-  keepsCorrections: KeepsCorrections<R> | null;
+  keepsCorrections: KeepsCorrections<R, D> | null;
 }>;
 /** Two validations of one reply, the second only where the first passes (issue #252: a repaired part's review). */
 const bothChecks =
@@ -201,11 +201,13 @@ export const mergePartReviews = <T extends Review>(logIds: ReadonlySet<string>, 
   }
   return { ...parts[0]!.review, issues } as T;
 };
-export type KeepsCorrections<R> = Readonly<{
+export type KeepsCorrections<R, D = unknown> = Readonly<{
   textsOf: (response: R) => readonly string[];
   entriesOf: (response: R) => readonly S.CorrectionPassages[];
   /** Issue #297: the response with its correction_passages replaced, a passage taken from the file in place of a near one. */
   withEntries: (response: R, entries: readonly S.CorrectionPassages[]) => R;
+  /** Issue #309: the texts of the document an application of the user's decisions returns, judged against the recorded corrections. */
+  appliedTextsOf: (applied: D) => readonly string[];
 }>;
 
 /** Notifies the page of a subject's document as it now stands (issue #86), for a document written outside a review loop. */
@@ -289,7 +291,8 @@ export const decodeWithRepair = <Out extends Schema.Decoder<unknown>, E, R>(
  * failure the validation's own prompt; every rejected reply is kept on disk. A validation's failure names its budget
  * (issue #286): the check of kept corrections has one of its own, every other validation shares one, so one reply may
  * take up to three repair turns. A second schema mismatch fails with AgentReplyInvalid naming both kept files, a second
- * validation failure of a spent budget with the validation's error. The notes of the accepted value are returned, not
+ * validation failure of a spent budget with the validation's error, except the check of kept corrections, whose second
+ * failure returns the value it accepts (issue #309). The notes of the accepted value are returned, not
  * recorded.
  */
 export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
@@ -298,7 +301,7 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
   schema: Out,
   reply: unknown,
   repair: (repair: Repair) => Effect.Effect<unknown, E, R>,
-  validate: Validation<Out["Type"]> | null,
+  validate: ReplyCheck<Out["Type"]> | null,
   onReply: OnReply | null = null,
 ): Effect.Effect<Readonly<{ value: Out["Type"]; notes: readonly string[] }>, E | RunError, R | Store> =>
   Effect.gen(function* () {
@@ -327,9 +330,13 @@ export const decodeValidating = <Out extends Schema.Decoder<unknown>, E, R>(
         const validated = validate(decoded.value);
         if (Result.isSuccess(validated)) return validated.success;
         yield* keep(value);
-        const { budget } = validated.failure;
-        if (spent.has(budget)) return yield* Effect.fail(validated.failure.error);
-        return yield* step(yield* repair({ kind: repairKindOf(budget), prompt: validated.failure.repair }), schemaFile, new Set([...spent, budget]));
+        const failure = validated.failure;
+        if (spent.has(failure.budget)) {
+          // Issue #309: the check of kept corrections never ends the call; once its repair turn is spent the reply is accepted.
+          if (failure.budget === "keptCorrections") return failure.accept;
+          return yield* Effect.fail(failure.error);
+        }
+        return yield* step(yield* repair({ kind: repairKindOf(failure.budget), prompt: failure.repair }), schemaFile, new Set([...spent, failure.budget]));
       });
     return yield* step(reply, null, new Set());
   });
@@ -341,7 +348,18 @@ export type OnReply = (raw: unknown) => Effect.Effect<void, StoreError>;
  * The program's validation of a decoded reply beyond its schema (issue #37, decision Q1): the value to use with the notes
  * to record in conversation.md, or the error that ends the run and the prompt of the repair turn.
  */
-export type Validation<T> = (output: T) => Result.Result<Readonly<{ value: T; notes: readonly string[] }>, Readonly<{ error: RunError; repair: string; budget: ValidationBudget }>>;
+export type Validation<T> = (output: T) => Result.Result<Validated<T>, SharedFailure>;
+/** A validated value with the notes to record in conversation.md. */
+export type Validated<T> = Readonly<{ value: T; notes: readonly string[] }>;
+/** Every validation's failure but the check of kept corrections: its error ends the call once its budget is spent. */
+export type SharedFailure = Readonly<{ budget: "shared"; error: RunError; repair: string }>;
+/**
+ * Issue #309: the check of kept corrections' failure: its problems and repair, and the value accepted once its budget is
+ * spent, so that a reply still lacking a recorded passage after its repair turn never halts the run.
+ */
+export type KeptCorrectionsFailure<T> = Readonly<{ budget: "keptCorrections"; problems: readonly prompts.KeptCorrectionProblem[]; repair: string; accept: Validated<T> }>;
+/** A validation that may be the check of kept corrections, which is never a halt (issue #309). */
+export type ReplyCheck<T> = (output: T) => Result.Result<Validated<T>, SharedFailure | KeptCorrectionsFailure<T>>;
 /**
  * Where a subject's validation comes from (issue #216, review P1-R1-1 and P1-R1-2): a validation fixed when the subject
  * is built, none, or one built from the records as they stand at each call (`Loaded`), which the interpreter resolves
@@ -368,7 +386,7 @@ export type Fallback = Readonly<{ prompt: string; capability: PlanningCapability
  * (RecordsChanged, naming the guarded call: `guarded`, else `guardedCallOf` its purpose and capability; issue #265; the
  * program's own writes are not guarded, src/artifacts.ts).
  */
-export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", initialCapability: PlanningCapability = "records", validate: Validation<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK, replay: Replay = HALTS, fallback: Fallback | null = null, guarded: GuardedCall | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
+export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string, schema: Out, purpose: PlanningPurpose = "planning", initialCapability: PlanningCapability = "records", validate: ReplyCheck<Out["Type"]> | null = null, onReply: OnReply | null = null, exhaustion: Exhaustion = purpose === "context" ? FAIL : ASK, replay: Replay = HALTS, fallback: Fallback | null = null, guarded: GuardedCall | null = null): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
   Effect.gen(function* () {
     // Issue #285 (decision Q1): the capability of the call's requests, the fallback's once the first request fell back.
     const capabilityNow = yield* Ref.make(initialCapability);
@@ -470,7 +488,7 @@ export const planningCall = <Out extends Schema.Decoder<unknown>>(prompt: string
  * The corrective turn (issue #30) as a Repair of its own: a planning call in the current session whose reply has fresh
  * schema and validation budgets, so it takes neither's turn and neither takes its.
  */
-export const repairTurn = <Out extends Schema.Decoder<unknown>>(repair: Repair, schema: Out, capability: PlanningCapability, validate: Validation<Out["Type"]> | null, onReply: OnReply | null = null, replay: Replay = HALTS): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
+export const repairTurn = <Out extends Schema.Decoder<unknown>>(repair: Repair, schema: Out, capability: PlanningCapability, validate: ReplyCheck<Out["Type"]> | null, onReply: OnReply | null = null, replay: Replay = HALTS): Effect.Effect<PlanningCall<Out["Type"]>, RunError, Store | Planner | Decider | Ui | RunConfig | RunKind> =>
   planningCall(repair.prompt, schema, "planning", capability, validate, onReply, ASK, replay);
 
 /**
@@ -497,26 +515,43 @@ export const questionsValidation =
 export const userQuestionsValidation = <T extends Readonly<{ questions_for_user: readonly UserQuestion[] }>>(): Validation<T> =>
   questionsValidation((output: T) => output.questions_for_user.map((question, i) => ({ where: `questions_for_user ${i + 1}`, question })));
 
-/** Two validations in turn: the second sees the first's value, and the notes of both are kept. */
-export const bothValidations =
-  <T>(first: Validation<T>, second: Validation<T> | null): Validation<T> =>
-  (output) => {
+/**
+ * Two validations in turn: the second sees the first's value, and the notes of both are kept. Issue #309: a kept-corrections
+ * failure of the first is never turned into a success, so that its repair turn is taken; the second runs on its accepted
+ * value, whose notes come first, and a failure of the second is returned instead. A kept-corrections failure of the second,
+ * after the first passed, carries the first's notes before its own.
+ */
+export function bothValidations<T>(first: Validation<T>, second: Validation<T> | null): Validation<T>;
+export function bothValidations<T>(first: ReplyCheck<T>, second: ReplyCheck<T> | null): ReplyCheck<T>;
+export function bothValidations<T>(first: ReplyCheck<T>, second: ReplyCheck<T> | null): ReplyCheck<T> {
+  return (output) => {
     const a = first(output);
-    if (Result.isFailure(a) || second === null) return a;
-    return Result.map(second(a.success.value), (b) => ({ value: b.value, notes: [...a.success.notes, ...b.notes] }));
+    if (second === null) return a;
+    if (Result.isSuccess(a)) {
+      const b = second(a.success.value);
+      if (Result.isSuccess(b)) return Result.succeed({ value: b.success.value, notes: [...a.success.notes, ...b.success.notes] });
+      if (b.failure.budget === "shared") return b;
+      return Result.fail({ ...b.failure, accept: { value: b.failure.accept.value, notes: [...a.success.notes, ...b.failure.accept.notes] } });
+    }
+    if (a.failure.budget === "shared") return a;
+    const b = second(a.failure.accept.value);
+    if (Result.isFailure(b)) return b;
+    return Result.fail({ ...a.failure, accept: { value: b.success.value, notes: [...a.failure.accept.notes, ...b.success.notes] } });
   };
+}
 
 /**
  * Issue #232: a response held to the corrections accepted earlier in its loop, judged against the log as the round began
  * and the round's validated dispositions, whose reverses validateRound normalized, so that only a reversal the loop will
  * pause on exempts a dropped passage. It runs after the round's validation; a reply whose round fails gets that failure.
+ * Issue #309: a reply it still refuses after its repair turn is accepted with no passage for the corrections it lacks.
  */
 const keptCheckOf = <R extends PlannerResponse>(
-  kept: KeepsCorrections<R>,
+  kept: Pick<KeepsCorrections<R>, "textsOf" | "entriesOf" | "withEntries">,
   state: ReviewState,
   check: ReturnType<typeof roundCheckOf>,
   roundCheck: Validation<R>,
-): Validation<R> => {
+): ReplyCheck<R> => {
   const log = state.current.startLog;
   const validation = keptCorrectionsValidation<R>(
     { baseline: keptBaselineOf(log, state.setup.phase), restatable: restatable(log, state.setup.phase), dispositionsOf: (reply) => Result.getOrElse(Result.map(check(reply), (r) => r.dispositions), () => []) },
@@ -527,12 +562,14 @@ const keptCheckOf = <R extends PlannerResponse>(
   return (reply) => (Result.isFailure(check(reply)) ? roundCheck(reply) : validation(reply));
 };
 
-export const applyDecisions = <R extends PlannerResponse, D>(subject: Subject<R, D>): Effect.Effect<void, RunError, Services> =>
+/** The application of the user's decisions; issue #309: it returns its output, whose texts the loop judges. */
+export const applyDecisions = <R extends PlannerResponse, D>(subject: Subject<R, D>): Effect.Effect<D, RunError, Services> =>
   Effect.gen(function* () {
     // Issue #285: a held subject's refusal halts; every other is replayed from its session's opening.
     const replay = subject.respondSession === "held" ? HALTS : yield* phaseReplay;
     const call = yield* planningCall(subject.applyDecisions.prompt((yield* Store).root), subject.applyDecisions.schema, "planning", subject.applyDecisions.capability ?? "records", yield* resolveValidation(subject.applyDecisions.validate), null, ASK, replay);
     if (subject.applyDecisions.after !== null) yield* subject.applyDecisions.after(call.output);
+    return call.output;
   });
 
 /** The one status of an analysis being prepared (S21, Q4): notified for the page, and said as a line the page absorbs. */
@@ -662,10 +699,11 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
     const reviewProjectGuarded = guardsReviewProject((yield* RunKind).mode);
     /** A round's review prompt for a part in a thread, with the previous response's unexplained change after it (issue #208). */
     /** Issue #269: and the cycle's note after it, the corrections made in place at the previous cycle's end. */
-    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null, note: string | null, detail: RequestDetail = "full"): string => {
+    /** Issue #309: the corrections the previous reply left without their recorded passages, for this review to verify, after the unexplained change. */
+    const promptFor = (part: PartThread, round: number, thread: ReviewThread, unexplained: prompts.UnexplainedChange | null, unverified: prompts.UnverifiedCorrections | null, note: string | null, detail: RequestDetail = "full"): string => {
       const base = (detail === "shortened" && part.shortened !== null ? part.shortened : part.prompt)(store.root, round, thread);
-      const withUnexplained = unexplained === null ? base : `${base}\n\n${prompts.unexplainedChangeReviewNote(unexplained)}`;
-      return note === null ? withUnexplained : `${withUnexplained}\n\n${note}`;
+      const notes = [unexplained === null ? null : prompts.unexplainedChangeReviewNote(unexplained), unverified === null ? null : prompts.unverifiedCorrectionsReviewNote(unverified), note];
+      return [base, ...notes.filter((n): n is string => n !== null)].join("\n\n");
     };
     /** A line said on the page and written to conversation.md, asking nothing. */
     const sayAndWrite = (line: string) => Effect.andThen(ui.say(line), store.converse(line));
@@ -722,7 +760,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
      * repair turn's first attempt stays on the session whose reply it repairs, and only its repeated attempts move
      * (code review 2, W1-R1-3-1).
      */
-    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, note: string | null, kind: ReviewCallKind) =>
+    const reviewCall = (thread: PartThread, text: string, round: number, unexplained: prompts.UnexplainedChange | null, unverified: prompts.UnverifiedCorrections | null, note: string | null, kind: ReviewCallKind) =>
       Effect.gen(function* () {
         const projectBefore = yield* store.projectSnapshot();
         // Issue #276: the records guard of a read-only call over a turn a Claude Code reviewer makes (behavior 3); taken
@@ -767,14 +805,14 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             yield* Ref.set(thread.session, session);
             yield* Ref.set(thread.inputs, []);
             yield* sayAndWrite(line);
-            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note, yield* Ref.get(detail)));
+            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, unverified, note, yield* Ref.get(detail)));
           });
         /** The part moved to the fallback reviewer with the round's full new-thread prompt (issue #276; W1-R1-1). */
         const movedToFallback = (declined: string | null) =>
           Effect.gen(function* () {
             yield* Ref.set(detail, "full");
             yield* toFallback(thread, round, declined);
-            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, note));
+            yield* Ref.set(current, promptFor(thread, round, "new", unexplained, unverified, note));
           });
         /** Whether an attempt of this logical turn was made. */
         const attempted = yield* Ref.make(false);
@@ -897,7 +935,7 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
       // validated dispositions, whose reverses validateRound normalized; a round that fails is the round's failure.
       const validation = bothValidations(roundCheck, subject.keepsCorrections === null ? null : keptCheckOf(subject.keepsCorrections, state, check, roundCheck));
       return {
-        after: (first: Validation<R> | null): Validation<R> => (first === null ? validation : bothValidations(first, validation)),
+        after: (first: Validation<R> | null): ReplyCheck<R> => (first === null ? validation : bothValidations<R>(first, validation)),
         of: (response: PlannerResponse) => Effect.fromResult(check(response)),
       };
     };
@@ -1043,8 +1081,8 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
                   const moved = (yield* Ref.get(fellBack)) && (yield* Ref.get(part.session)).agent === "codex";
                   if (moved) yield* toFallback(part, command.round, null);
                   // Issue #208: the previous response's unexplained change, which this review examines, follows the prompt.
-                  const prompt = promptFor(part, command.round, moved ? "new" : threads[i]!, command.unexplained, note);
-                  const call = (text: string, kind: ReviewCallKind) => reviewCall(part, text, command.round, command.unexplained, note, kind).pipe(Effect.map((reply) => reply.text));
+                  const prompt = promptFor(part, command.round, moved ? "new" : threads[i]!, command.unexplained, command.unverified, note);
+                  const call = (text: string, kind: ReviewCallKind) => reviewCall(part, text, command.round, command.unexplained, command.unverified, note, kind).pipe(Effect.map((reply) => reply.text));
                   const first = yield* call(prompt, "review");
                   // Issue #151: the review's validation with its repair turn in the part's thread, every reply saved first;
                   // issue #276: under the agent of the session that produced it.
@@ -1128,10 +1166,12 @@ export const reviewLoop = <R extends PlannerResponse, D>(subject: Subject<R, D>,
             yield* publishDocument;
             return { kind: "InvestigationDecoded", response: call.output, round: yield* round.of(call.output), costUsd: call.costUsd };
           }
-          case "ApplyDecisions":
-            yield* onRespondent(applyDecisions(subject as Subject<PlannerResponse, D>));
+          case "ApplyDecisions": {
+            const applied = yield* onRespondent(applyDecisions(subject as Subject<PlannerResponse, D>));
             yield* publishDocument;
-            return { kind: "DecisionsApplied" };
+            // Issue #309: the applied document's texts, against which the loop judges the recorded corrections.
+            return { kind: "DecisionsApplied", appliedTexts: subject.keepsCorrections === null ? null : subject.keepsCorrections.appliedTextsOf(applied) };
+          }
           case "Amend":
             if (subject.amend !== null) yield* subject.amend(state.current.review!, state.current.response as R, command.round);
             yield* publishDocument;

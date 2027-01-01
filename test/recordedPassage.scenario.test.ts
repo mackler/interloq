@@ -1,7 +1,7 @@
 /**
  * Issue #308, over testWiring through program: a passage recorded in round 1 whose sentence round 2's plan changes by
  * punctuation alone is kept, the plan's text recorded in its place, with no repair turn; one changed beyond its
- * allowance is still refused, repaired, and halts on a second failure.
+ * allowance is still refused and repaired, and since issue #309 accepted on a second failure with no passage for it.
  */
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -11,9 +11,7 @@ import { Effect } from "effect";
 import { planTexts } from "../src/keptCorrections.ts";
 import { normalizedSpace } from "../src/nearPassage.ts";
 import { program } from "../src/program.ts";
-import { describe } from "../src/errors.ts";
-import { CorrectionDropped } from "../src/errors.ts";
-import { CLOSEST_TEXT_SENTENCE, keptCorrectionsRepairPrompt, passageReplacedNote } from "../src/prompts.ts";
+import { CLOSEST_TEXT_SENTENCE, keptCorrectionsRepairPrompt, passageReplacedNote, unverifiedCorrectionsLine, unverifiedCorrectionsReviewNote } from "../src/prompts.ts";
 import * as S from "../src/schema.ts";
 import { finished, issue, respond, scriptedStart, tempRepo, testWiring } from "./helpers.ts";
 
@@ -49,11 +47,19 @@ test("(a) a recorded passage changed by punctuation alone is kept by the plan's 
   assert.deepEqual(p1.kept_passages, [normalizedSpace(PERIOD)]);
 });
 
-test("(b) a recorded passage changed beyond its allowance gets the repair turn and halts on its second failure", async () => {
+test("(b) a recorded passage changed beyond its allowance gets the repair turn and, refused again, is accepted with no passage for it", async () => {
   const { wiring, probe } = scenario(FAR);
-  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring))), 1);
+  assert.equal(await Effect.runPromise(Effect.scoped(program(scriptedStart(probe.project), wiring))), 0);
   const problems = [{ kind: "correctionMissing" as const, id: "P1-R1-1", passage: RETRY }];
   assert.ok(probe.planner.prompts.includes(keptCorrectionsRepairPrompt(problems, planTexts(planOf(FAR, LOG)))));
   const text = fs.readFileSync(path.join(probe.dir, "conversation.md"), "utf8");
-  assert.ok(text.includes(describe(new CorrectionDropped({ problems }))), text.slice(-2000));
+  assert.ok(!text.includes("Halted"), text.slice(-2000));
+  const log = JSON.parse(fs.readFileSync(path.join(probe.dir, "issue-log.json"), "utf8")).entries as S.LogEntry[];
+  const p1 = log.filter((e) => e.id === "P1-R1-1" && !e.superseded).at(-1);
+  assert.ok(p1 !== undefined && p1.source !== "user");
+  assert.deepEqual(p1.kept_passages, []);
+  // Issue #309: the third plan review is asked to verify the correction, and the line says so.
+  const unverified = { fileLabel: "plan.json", heading: "Planning phase 1", round: 2, corrections: [{ id: "P1-R1-1", passages: [RETRY] }] } as const;
+  assert.ok(probe.reviewer.prompts[2]?.includes(unverifiedCorrectionsReviewNote(unverified)), probe.reviewer.prompts[2]);
+  assert.ok(text.includes(unverifiedCorrectionsLine(unverified)), text.slice(-3000));
 });

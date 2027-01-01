@@ -16,6 +16,7 @@ import { piecesText } from "./pieces.ts";
 import { type PauseFacts, pauseOriginOf } from "./question.ts";
 import { changesNothing } from "./workEffect.ts";
 import { agreedScope, amendableAfter, type CollectedIssue, isMadeNotPending, type MadeInPlace, madeOf, type PendingCorrection, pendingOf, pendingRepetitions, type Repetition, uncountedIds } from "./correctionScope.ts";
+import { keptBaselineOf, type KeptCorrection, missingAfterApplication, stillLost, undecided, unverifiedCorrections } from "./keptCorrections.ts";
 import { changesAuthority, investigatedIds, resolutionOf, resolutionOutcomes, standingDisputes } from "./resolution.ts";
 import type * as S from "./schema.ts";
 import type { SubjectId } from "./artifacts.ts";
@@ -56,7 +57,10 @@ export type ReviewCommand =
   /** Issue #243: the answers given so far to the questions open beside the review, read and never waited for. */
   | Readonly<{ kind: "AwaitBoundary" }>
   /** Issue #208: `unexplained`, the previous response's unexplained change the review is told of, or null. */
-  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null; /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[];
+  | Readonly<{ kind: "CallReviewer"; round: number; unexplained: prompts.UnexplainedChange | null;
+    /** Issue #309: the corrections the previous reply left without their recorded passages, which this review verifies, or null. */
+    unverified: prompts.UnverifiedCorrections | null;
+    /** Issue #269, S13: the corrections made in place whose id is not pending again, which Codex may raise again. */ exempt: readonly MadeInPlace[];
     /** Issue #300: the parts of the code review called, every part or, after a batch made in place, the batch request alone. */
     parts: ReviewParts;
     /** Issue #273: the corrections made without review at the end of the previous cycle, which the next cycle's note leaves out. */
@@ -90,7 +94,8 @@ export type ReviewEvent =
   | Readonly<{ kind: "CorrectionDecoded"; response: PlannerResponse; round: ValidatedRound; costUsd: number | null }>
   | Readonly<{ kind: "InvestigationDecoded"; response: PlannerResponse; round: ValidatedRound; costUsd: number | null }>
   | Readonly<{ kind: "DecisionGiven"; text: string }>
-  | Readonly<{ kind: "DecisionsApplied" }>
+  /** Issue #309: the texts of the document the application returned, or null for a subject whose corrections are not kept. */
+  | Readonly<{ kind: "DecisionsApplied"; appliedTexts: readonly string[] | null }>
   | Readonly<{ kind: "Amended" }>
   /** Issue #267: the amendment of AmendRecords is written. */
   | Readonly<{ kind: "RecordsAmended" }>
@@ -300,6 +305,13 @@ export type RoundInProgress = Readonly<{
   minor: ReadonlySet<string>;
   /** Issue #287: the minor issues set apart that a round which ended the review at its response names; none otherwise. */
   minorEnding: prompts.SetApartMinor;
+  /**
+   * Issue #309: the ids whose kept_passages an application of the user's decisions in this round left unheld, cleared in
+   * every log roundLog builds for the round.
+   */
+  cleared: ReadonlySet<string>;
+  /** Issue #309: those corrections with their recorded passages, which the next review verifies unless a later reply restores or withdraws them. */
+  appliedUnverified: readonly prompts.UnverifiedCorrection[];
 }>;
 
 /** Issue #287: how a round ends the review at its response: the repetitions it named and its minor issues set apart. */
@@ -347,6 +359,11 @@ export type ReviewState = Readonly<{
   nextParts: ReviewParts;
   /** W2-R2-1 of the run of 20 Dec 2026 of issue #267: the last cycle whose review was received, 0 before any. */
   reviewedThrough: number;
+  /**
+   * Issue #309: the corrections an application of answers read at a boundary left unheld (their kept_passages cleared in
+   * the log), which the next review verifies; cleared when that review begins.
+   */
+  unverified: readonly prompts.UnverifiedCorrection[];
 }>;
 
 export type Transition = Readonly<{ state: ReviewState; commands: readonly ReviewCommand[] }>;
@@ -354,7 +371,7 @@ export type Transition = Readonly<{ state: ReviewState; commands: readonly Revie
 /** Issue #269, S19: one kind an id was given in the review. */
 export type IdKind = Readonly<{ id: string; scope: CorrectionScope }>;
 
-const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set(), counted: new Set(), repetitions: [], minor: new Set(), minorEnding: prompts.NO_MINOR_SET_APART };
+const freshRound: RoundInProgress = { review: null, validatedReview: null, round: null, response: null, decided: false, toApply: false, decisions: [], asked: [], settled: [], corrections: 0, startText: "", startLog: [], investigating: new Map(), investigations: 0, uncounted: new Set(), counted: new Set(), repetitions: [], minor: new Set(), minorEnding: prompts.NO_MINOR_SET_APART, cleared: new Set(), appliedUnverified: [] };
 
 /**
  * Issue #243: `continueFrom`, a loop of the same subject that ran before in this phase: this loop continues its round
@@ -380,6 +397,7 @@ export const initialState = (setup: ReviewSetup, config: Pick<Config, "maxRounds
   reportCorrected: false,
   nextParts: "all",
   reviewedThrough: 0,
+  unverified: [],
 });
 
 // ---- rendering ----------------------------------------------------------------------------------
@@ -468,15 +486,33 @@ export const pendingListOf = (collected: readonly CollectedIssue[]): readonly Pe
   for (const c of pendingOf(collected)) least.set(c.id, Math.min(least.get(c.id) ?? c.round, c.round));
   return [...least].map(([id, round]) => ({ id, round }));
 };
+/**
+ * Issue #309: the corrections of the round just finished that its final reply left without their recorded passages, less
+ * those the developer has decided since (his decision ends a correction's protection), for the next review to verify.
+ */
+const unverifiedOf = (s: ReviewState): prompts.UnverifiedCorrections | null => {
+  const round = s.current.round;
+  const derived = round === null ? [] : unverifiedCorrections(s.current.startLog, s.setup.phase, round);
+  // Those an application at a boundary dropped, then an application of this round's pauses, then the round's reply; each id once.
+  const merged = withNew(withNew(s.unverified, s.current.appliedUnverified), derived);
+  const [first, ...rest] = undecided(merged, s.log, s.setup.phase);
+  return first === undefined ? null : { fileLabel: s.setup.fileLabel, heading: s.setup.heading, round: s.round, corrections: [first, ...rest] };
+};
 const beginRound = (s: ReviewState): Transition => {
   const n = s.round + 1;
   // Issue #273: an exempt id's membership is decided by its latest made entry, the one exemptOf selects.
   const latest = exemptOf(s.collected).map((m) => ({ ...m, entry: s.collected.find((c) => c.id === m.id && c.made === m.round)! }));
   const exempt = latest.filter((m) => !m.entry.withoutReview).map(({ id, round }) => ({ id, round }));
   const withoutReview = latest.filter((m) => m.entry.withoutReview && m.round === n - 1).map((m) => m.id);
+  const unverified = unverifiedOf(s);
   return {
-    state: { ...s, round: n, step: { name: "awaitingReview" }, current: { ...freshRound, startText: s.lastText, startLog: s.log }, unexplained: null, nextParts: "all" },
-    commands: [notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }), status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))), { kind: "CallReviewer", round: n, unexplained: s.unexplained, exempt, parts: s.nextParts, withoutReview }],
+    state: { ...s, round: n, step: { name: "awaitingReview" }, current: { ...freshRound, startText: s.lastText, startLog: s.log }, unexplained: null, unverified: [], nextParts: "all" },
+    commands: [
+      ...(unverified === null ? [] : recordedLine(prompts.UNVERIFIED_CORRECTIONS_HEADING, prompts.unverifiedCorrectionsLine(unverified))),
+      notify({ _tag: "RoundBegan", subject: s.setup.subject, round: n, limit: s.limit }),
+      status(prompts.cycleReviewLine(s.setup.heading, n, prompts.passNoun(s.setup.subject))),
+      { kind: "CallReviewer", round: n, unexplained: s.unexplained, unverified, exempt, parts: s.nextParts, withoutReview },
+    ],
   };
 };
 
@@ -1182,9 +1218,23 @@ const onResponseDecoded = (s: ReviewState, response: PlannerResponse, round: Val
   // Issue #243: a disputed pause is opened beside the review; only Claude Code's own questions are asked and waited for.
   const planner = asked.filter((a) => a.asks.kind === "planner");
   const disputes = openDisputes(withCost, asked.filter((a) => a.asks.kind === "pause"));
+  // Issue #309: a corrective or investigation reply may restore or withdraw what an application of the user's decisions
+  // dropped; what it leaves unresolved stays cleared and named in the next review.
+  const judged = new Set(keptBaselineOf(history, phase).map((c) => c.id));
+  const appliedUnverified = corrective ? stillLost(s.current.appliedUnverified, judged, round) : s.current.appliedUnverified;
   const base: ReviewState = {
     ...disputes.state,
-    current: { ...s.current, round, response, asked: [...s.current.asked, ...keysOf(asked)], settled: [...s.current.settled, ...keysOf(settledAsks)], investigating: records },
+    unverified: corrective ? stillLost(s.unverified, judged, round) : s.unverified,
+    current: {
+      ...s.current,
+      round,
+      response,
+      asked: [...s.current.asked, ...keysOf(asked)],
+      settled: [...s.current.settled, ...keysOf(settledAsks)],
+      investigating: records,
+      appliedUnverified,
+      cleared: corrective ? new Set(appliedUnverified.map((c) => c.id)) : s.current.cleared,
+    },
   };
   const state = investigating(base, freshAsks);
   const before: ReviewCommand[] = [
@@ -1231,7 +1281,11 @@ const amendStep = (s: ReviewState, before: readonly ReviewCommand[] = []): Trans
 
 /** The log of the round in progress: the round, then the user's decisions on single issues, which replace the round's disposition. */
 const roundLog = (s: ReviewState, decisions: readonly DecisionEvent[], change: FileChange | null): readonly LogEntry[] =>
-  decisions.reduce((acc, d) => (d.id === null ? acc : log.appendUserDecision(acc, d.id, d.decision, s.setup.phase, s.round)), log.appendRound(s.current.startLog, s.current.round!, change, s.current.investigating));
+  log.withoutKeptPassages(
+    decisions.reduce((acc, d) => (d.id === null ? acc : log.appendUserDecision(acc, d.id, d.decision, s.setup.phase, s.round)), log.appendRound(s.current.startLog, s.current.round!, change, s.current.investigating)),
+    // Issue #309: the corrections an application of the user's decisions in this round left unheld.
+    s.current.cleared,
+  );
 
 /** A line said on the page and written to conversation.md. */
 const recorded = (text: string): readonly ReviewCommand[] => [say(text), { kind: "Converse", markdown: `${text}\n\n` }];
@@ -1493,12 +1547,31 @@ const onDecisionGiven = (s: ReviewState, text: string): Transition => {
   return askEach(state, step.queue, (asking, queue) => ({ name: "askingPauses", asking, queue }), afterPauses, given ? record(s, decision) : []);
 };
 
-const onDecisionsApplied = (s: ReviewState): Transition => {
+/** Issue #309: the corrections of a list with those of `more` whose id it does not hold yet appended. */
+const withNew = (list: readonly KeptCorrection[], more: readonly KeptCorrection[]): readonly KeptCorrection[] => {
+  const held = new Set(list.map((c) => c.id));
+  return [...list, ...more.filter((c) => !held.has(c.id) && (held.add(c.id), true))];
+};
+/**
+ * Issue #309: the recorded corrections the application's document no longer holds, judged against the log as the
+ * application found it: the round's own log for the decisions of its pauses, which is not logged yet, and the loop's
+ * log for the answers read at a boundary. They are cleared in the log and named in the next review.
+ */
+const onDecisionsApplied = (s: ReviewState, appliedTexts: readonly string[] | null): Transition => {
+  const missingIn = (effective: readonly LogEntry[]) => (appliedTexts === null ? [] : missingAfterApplication(keptBaselineOf(effective, s.setup.phase), appliedTexts));
   switch (s.step.name) {
-    case "applyingPauseDecisions":
-      return amendStep({ ...s, current: { ...s.current, toApply: false } });
-    case "applyingBeside":
-      return { state: { ...s, step: { name: "observingBeside" } }, commands: [{ kind: "ObserveFile", stage: "decision" }] };
+    case "applyingPauseDecisions": {
+      const missing = missingIn(roundLog(s, s.current.decisions, null));
+      const applied = withNew(s.current.appliedUnverified, missing);
+      return amendStep({ ...s, current: { ...s.current, toApply: false, appliedUnverified: applied, cleared: new Set([...s.current.cleared, ...missing.map((c) => c.id)]) } });
+    }
+    case "applyingBeside": {
+      const missing = missingIn(s.log);
+      const observe: ReviewCommand = { kind: "ObserveFile", stage: "decision" };
+      if (missing.length === 0) return { state: { ...s, step: { name: "observingBeside" } }, commands: [observe] };
+      const updated = log.withoutKeptPassages(s.log, new Set(missing.map((c) => c.id)));
+      return { state: { ...s, log: updated, unverified: withNew(s.unverified, missing), step: { name: "observingBeside" } }, commands: [{ kind: "SaveLog", log: updated }, observe] };
+    }
     default:
       return noop(s);
   }
@@ -1522,7 +1595,7 @@ export const advance = (state: ReviewState, event: ReviewEvent): Transition => {
     case "DecisionGiven":
       return onDecisionGiven(state, event.text);
     case "DecisionsApplied":
-      return onDecisionsApplied(state);
+      return onDecisionsApplied(state, event.appliedTexts);
     case "Amended":
       return state.step.name === "amending" ? logStep(state) : noop(state);
     case "CorrectedInPlace":

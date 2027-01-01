@@ -147,7 +147,7 @@ const drive = (setup: ReviewSetup, rounds: readonly Round[], answers: readonly A
         break;
       }
       case "ApplyDecisions":
-        event = { kind: "DecisionsApplied" };
+        event = { kind: "DecisionsApplied", appliedTexts: null };
         break;
       case "Amend":
         event = { kind: "Amended" };

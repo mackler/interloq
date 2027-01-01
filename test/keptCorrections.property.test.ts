@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fc from "fast-check";
 import * as K from "../src/keptCorrections.ts";
-import type { IssueId } from "../src/schema.ts";
+import type { IssueId, LogEntry } from "../src/schema.ts";
 import * as prompts from "../src/prompts.ts";
 import { referenceClosest } from "./closestTextReference.ts";
 import { nearPassage } from "../src/nearPassage.ts";
@@ -193,5 +193,129 @@ test("(P6) a recorded passage is refused exactly where nearPassage is none, rest
       },
     ),
     { numRuns: 200, examples: [["abcabcabc abcabcabc abcabcabc abcabcabc abcabc", 0, []], ["abcabcabc abcabcabc abcabcabc abcabcabc abcabc", 0, [{ at: 5, ch: "x" }]]] },
+  );
+});
+
+// Issue #309: the fallback a reply is accepted with leaves, run through the check again, no problem but an accepted issue
+// with no entry, and gives every correction one of whose recorded passages is missing no passage.
+test("(P7) the fallback passes the check but for entryMissing, and clears every correction with a missing passage", () => {
+  const ids = ["A", "B", "C", "D"];
+  const field = fc.array(fc.constantFrom("a", "b", "c", " "), { minLength: 40, maxLength: 70 }).map((cs) => cs.join(""));
+  const edits = fc.array(fc.record({ at: fc.nat(), ch: fc.constantFrom("a", "b", "c", "x") }), { maxLength: 4 });
+  const slice = fc.tuple(fc.nat(), edits, fc.boolean()).map(([start, es, blank]) => (text: string) => {
+    if (blank) return "  ";
+    const from = start % 20;
+    return es.reduce((p, e) => { const i = e.at % p.length; return p.slice(0, i) + e.ch + p.slice(i + 1); }, text.slice(from, from + 40));
+  });
+  const passagesOf = fc.array(slice, { maxLength: 3 });
+  fc.assert(
+    fc.property(
+      field,
+      fc.subarray(ids).chain((bs) => fc.tuple(...bs.map((i) => fc.array(slice, { minLength: 1, maxLength: 3 }).map((ps) => ({ id: i, ps }))))),
+      fc.array(fc.record({ id: fc.constantFrom(...ids), action: fc.constantFrom("accepted" as const, "partially_accepted" as const, "rejected" as const), reverses: fc.option(fc.constantFrom(...ids), { nil: null }) }), { maxLength: 4 }),
+      fc.subarray(ids),
+      fc.array(fc.record({ id: fc.constantFrom(...ids, "Z"), ps: passagesOf }), { maxLength: 6 }),
+      (text, rawBaseline, rawDispositions, extraRestatable, rawEntries) => {
+        const baseline = rawBaseline.map((c) => ({ id: c.id, passages: c.ps.map((f) => f(text)).filter((p) => p.trim() !== "") })).filter((c) => c.passages.length > 0);
+        const dispositions = rawDispositions.map((d) => ({ id: d.id as IssueId, action: d.action, reverses: d.reverses === d.id ? null : (d.reverses as IssueId | null) }));
+        const restatable = new Set([...baseline.map((c) => c.id), ...extraRestatable]);
+        const entries = rawEntries.map((e) => ({ id: e.id, passages: e.ps.map((f) => f(text)) }));
+        const input = { baseline, restatable, dispositions, entries, texts: [text] };
+        const first = K.keptCorrectionsOutcome(input);
+        const again = K.keptCorrectionsOutcome({ ...input, entries: first.fallback });
+        assert.deepEqual(again.problems.filter((p) => p.kind !== "entryMissing"), [], JSON.stringify(first.fallback));
+        for (const p of first.problems.filter((q) => q.kind === "correctionMissing"))
+          assert.ok(first.fallback.some((e) => e.id === p.id && e.passages.length === 0), p.id);
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+// Issue #309: the corrections the next review verifies, and those the developer's decisions exclude, against references.
+const logEntry = (i: string, phase: number, source: "review" | "self_correction" | "user", superseded: boolean, kept: readonly string[]): LogEntry =>
+  source === "user"
+    ? ({ id: i as IssueId, phase, round: 1, source, problem: "p", action: "decided_by_user", rationale: "d", superseded } as LogEntry)
+    : source === "review"
+      ? ({ id: i as IssueId, phase, round: 1, source, severity: "major", location: "l", problem: "p", evidence: "e", action: "accepted", rationale: "r", duplicate_of: null, reverses: null, reviewer_position: null, planner_position: null, resolution: null, investigations: [], superseded, file_change: null, task_dispute: false, work_effects: null, kept_passages: kept } as LogEntry)
+      : ({ id: i as IssueId, phase, round: 1, source, problem: "p", action: "plan_error", rationale: "r", superseded, file_change: null, kept_passages: kept, planner_position: null, resolution: null, investigations: [] } as LogEntry);
+const genLog = fc.array(
+  fc.record({ id: fc.constantFrom("A", "B", "C", "D"), phase: fc.constantFrom(1, 2), source: fc.constantFrom("review" as const, "self_correction" as const, "user" as const), superseded: fc.boolean(), kept: fc.array(fc.constantFrom("p", "q", "r"), { maxLength: 2 }) }),
+  { maxLength: 10 },
+).map((es) => es.map((e) => logEntry(e.id, e.phase, e.source, e.superseded, e.kept)));
+
+test("(P8) unverifiedCorrections names exactly the baseline ids whose first entry is empty and which no disposition reverses", () => {
+  fc.assert(
+    fc.property(
+      genLog,
+      fc.constantFrom(1, 2),
+      fc.array(fc.record({ id: fc.constantFrom("A", "B", "C", "D"), passages: fc.array(fc.constantFrom("p", "q"), { maxLength: 2 }) }), { maxLength: 6 }),
+      fc.array(fc.record({ id: fc.constantFrom("X", "Y"), reverses: fc.option(fc.constantFrom("A", "B", "C", "D"), { nil: null }) }), { maxLength: 3 }),
+      (log, phase, correctionPassages, reversals) => {
+        const dispositions = reversals.map((r) => ({ id: r.id as IssueId, action: "rejected" as const, reverses: r.reverses as IssueId | null }));
+        const round = { dispositions, correctionPassages } as unknown as Parameters<typeof K.unverifiedCorrections>[2];
+        const reversed = new Set<string>(reversals.flatMap((r) => (r.reverses === null ? [] : [r.reverses])));
+        const reference = log
+          .filter((e) => !e.superseded && e.phase === phase && e.source !== "user" && e.kept_passages.length > 0)
+          .filter((e) => !reversed.has(e.id) && correctionPassages.find((c) => c.id === e.id)?.passages.length === 0)
+          .map((e) => ({ id: e.id as string, passages: e.source === "user" ? [] : e.kept_passages }));
+        assert.deepEqual(K.unverifiedCorrections(log, phase, round), reference);
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+test("(P10) undecided keeps exactly the corrections whose id's latest current entry of the phase is not the developer's", () => {
+  fc.assert(
+    fc.property(genLog, fc.constantFrom(1, 2), fc.array(fc.constantFrom("A", "B", "C", "D", "E"), { maxLength: 6 }), (log, phase, ids) => {
+      const list = ids.map((i) => ({ id: i, passages: ["p"] }));
+      const latest = (i: string) => log.filter((e) => e.id === i && !e.superseded && e.phase === phase).at(-1);
+      assert.deepEqual(K.undecided(list, log, phase), list.filter((c) => latest(c.id)?.source !== "user"));
+    }),
+    { numRuns: 300 },
+  );
+});
+
+test("(P9) missingAfterApplication returns exactly the corrections with a passage nearPassage does not find, whole and in order", () => {
+  const field = fc.array(fc.constantFrom("a", "b", "c", " "), { minLength: 40, maxLength: 70 }).map((cs) => cs.join(""));
+  const slice = fc.tuple(fc.nat(), fc.array(fc.record({ at: fc.nat(), ch: fc.constantFrom("a", "b", "c", "x") }), { maxLength: 5 }), fc.boolean()).map(([start, es, absent]) => (text: string) => {
+    if (absent) return `zz absent ${start % 7} zz`;
+    const from = start % 20;
+    return es.reduce((p, e) => { const i = e.at % p.length; return p.slice(0, i) + e.ch + p.slice(i + 1); }, text.slice(from, from + 40));
+  });
+  fc.assert(
+    fc.property(field, fc.array(fc.array(slice, { minLength: 1, maxLength: 3 }), { maxLength: 4 }), (text, specs) => {
+      const baseline = specs.map((ps, k) => ({ id: `C${k}`, passages: ps.map((f) => f(text)).filter((p) => p.trim() !== "") })).filter((c) => c.passages.length > 0);
+      const reference = baseline.filter((c) => c.passages.some((p) => nearPassage(p, [text]).kind === "none"));
+      assert.deepEqual(K.missingAfterApplication(baseline, [text]), reference);
+    }),
+    { numRuns: 300 },
+  );
+});
+
+test("(P11) stillLost agrees with a reference written from its rule, in the pending list's order", () => {
+  const ids = ["A", "B", "C", "D"];
+  fc.assert(
+    fc.property(
+      fc.uniqueArray(fc.constantFrom(...ids)),
+      fc.subarray(ids),
+      fc.array(fc.record({ id: fc.constantFrom(...ids), action: fc.constantFrom("accepted" as const, "partially_accepted" as const, "rejected" as const, "no_change_needed" as const) }), { maxLength: 4 }),
+      fc.array(fc.record({ id: fc.constantFrom(...ids), passages: fc.array(fc.constantFrom("p"), { maxLength: 1 }) }), { maxLength: 5 }),
+      (pendingIds, judgedIds, rawDispositions, correctionPassages) => {
+        const pending = pendingIds.map((i) => ({ id: i, passages: [`old ${i}`] }));
+        const dispositions = rawDispositions.map((d) => ({ id: d.id as IssueId, action: d.action, reverses: null }));
+        const round = { dispositions, correctionPassages } as unknown as Parameters<typeof K.stillLost>[2];
+        const judged = new Set(judgedIds);
+        const reference = pending.filter((c) => {
+          const first = correctionPassages.find((e) => e.id === c.id);
+          const restored = first !== undefined ? first.passages.length > 0 : judged.has(c.id);
+          const withdrawn = dispositions.some((d) => d.id === c.id && d.action !== "accepted" && d.action !== "partially_accepted");
+          return !restored && !withdrawn;
+        });
+        assert.deepEqual(K.stillLost(pending, judged, round), reference);
+      },
+    ),
+    { numRuns: 300 },
   );
 });
