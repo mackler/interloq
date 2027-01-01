@@ -148,6 +148,7 @@ test("(c) a correction restated in the response with a new passage the applicati
   assert.ok(!ts[4]!.state.current.cleared.has("A"));
   assert.deepEqual(keptIn(savedLogs(ts).at(-1)!, "A"), ["two tries"]);
   assert.equal(callOf(ts.at(-1)!).unverified, null);
+  assert.deepEqual(notices(ts), []);
 });
 
 test("(d) an answer to Claude Code's own question supersedes nothing: the correction it drops keeps its review entry, cleared, and is named", () => {
@@ -159,6 +160,7 @@ test("(d) an answer to Claude Code's own question supersedes nothing: the correc
   assert.deepEqual(currentA.map((e) => [e.source, e.source === "user" ? null : e.kept_passages]), [["review", []]]);
   assert.ok(!saved.some((e) => e.id === "A" && e.source === "user"));
   assert.deepEqual(callOf(ts.at(-1)!).unverified?.corrections, [{ id: "A", passages: ["retry twice"] }]);
+  assert.deepEqual(notices(ts), noticesOf(callOf(ts.at(-1)!).unverified!));
 });
 
 /** The boundary path: A accepted in part is raised again and rejected, a dispute answered at the boundary and applied. */
@@ -185,6 +187,7 @@ test("(f) an application with no texts, or with texts holding every passage, cha
   for (const ts of [none, all]) assert.deepEqual([[...ts[4]!.state.current.cleared], ts[4]!.state.current.appliedUnverified], [[], []]);
   assert.deepEqual(savedLogs(none).at(-1), savedLogs(all).at(-1));
   assert.deepEqual([keptIn(savedLogs(none).at(-1)!, "A"), callOf(none.at(-1)!).unverified, callOf(all.at(-1)!).unverified], [["retry twice"], null, null]);
+  assert.deepEqual([notices(none), notices(all)], [[], []]);
   const beside = throughBeside(besideLog, null);
   assert.deepEqual(keptIn(beside.at(-1)!.state.log, "C"), ["keep me"]);
   // The paired control: texts lacking one recorded passage clear and name that correction.
@@ -192,6 +195,7 @@ test("(f) an application with no texts, or with texts holding every passage, cha
   assert.deepEqual([...lacking[4]!.state.current.cleared], ["A"]);
   assert.deepEqual(keptIn(savedLogs(lacking).at(-1)!, "A"), []);
   assert.deepEqual(callOf(lacking.at(-1)!).unverified, expected);
+  assert.deepEqual(notices(lacking), noticesOf(expected));
 });
 
 /**
@@ -221,28 +225,52 @@ const throughRetry = (log: LogEntry[], accepted: string, reply: PlannerResponse,
   const call = retried.commands.at(-1);
   assert.ok(call?.kind === "CallCorrective" && call.attempt === 2, retried.commands.map((c) => c.kind).join(","));
   const after = steps(retried, [{ kind: "CorrectionDecoded", response: corrective, costUsd: 0.1 }, ...afterCorrective]);
-  return { boundary: applied, after };
+  // Every transition of the case once, from Begin to the last: `applied` starts at toBoundary's last, `after` at the Retry's.
+  return { boundary: applied, after, history: [...toBoundary, ...applied.slice(1), ...after] };
 };
 const recordedLines = (ts: readonly Transition[]) => ts.flatMap((t) => t.commands.flatMap((c) => (c.kind === "Say" && c.text.startsWith(prompts.UNVERIFIED_CORRECTIONS_HEADING) ? [c.text] : [])));
+type Notice = Readonly<{ kind: "Say" | "Converse"; text: string }>;
+/** Code review 2 of issue #309 (W2-R1-3-1): every Say and Converse of the unverified-corrections line, in order. */
+const notices = (ts: readonly Transition[]): Notice[] =>
+  ts.flatMap((t) =>
+    t.commands.flatMap((c): Notice[] =>
+      c.kind === "Say" && c.text.startsWith(prompts.UNVERIFIED_CORRECTIONS_HEADING)
+        ? [{ kind: "Say", text: c.text }]
+        : c.kind === "Converse" && c.markdown.includes(prompts.UNVERIFIED_CORRECTIONS_HEADING)
+          ? [{ kind: "Converse", text: c.markdown }]
+          : [],
+    ),
+  );
+/** The pair recordedLine produces for the corrections a review is asked to verify. */
+const noticesOf = (u: prompts.UnverifiedCorrections): Notice[] => {
+  const line = prompts.unverifiedCorrectionsLine(u);
+  return [
+    { kind: "Say", text: `${prompts.UNVERIFIED_CORRECTIONS_HEADING} ${line}` },
+    { kind: "Converse", text: `**${prompts.UNVERIFIED_CORRECTIONS_HEADING}** ${line}\n\n` },
+  ];
+};
 const disputedLog = (...more: LogEntry[]) => [kept("B", [], "partially_accepted"), ...more];
 
 const measuredBegin = () => begin(baseline, { onUnchanged: "corrective" });
 test("(g) an id pending from an application at a boundary and derived from the round is named once", () => {
   const reply = replyOf([["B", "rejected"], ["E", "accepted"]], [["E", ["x"]]]);
-  const { boundary, after } = throughRetry(disputedLog(...baseline), "E", reply, ["x only"], replyOf([["B", "rejected"], ["E", "accepted"]], [["E", ["x"]], ["A", []]]));
+  const { boundary, after, history } = throughRetry(disputedLog(...baseline), "E", reply, ["x only"], replyOf([["B", "rejected"], ["E", "accepted"]], [["E", ["x"]], ["A", []]]));
   assert.deepEqual(keptIn(savedLogs(boundary).at(-1)!, "A"), []);
   const t = after.at(-1)!;
   assert.deepEqual(keptIn(savedLogs(after).at(-1)!, "A"), []);
   assert.deepEqual(callOf(t).unverified?.corrections, [{ id: "A", passages: ["retry twice"] }]);
-  assert.deepEqual(recordedLines(after), [`${prompts.UNVERIFIED_CORRECTIONS_HEADING} ${prompts.unverifiedCorrectionsLine(callOf(t).unverified!)}`]);
+  assert.deepEqual(notices(history), noticesOf(callOf(t).unverified!));
 });
 
 test("(g) a correction the application of the round's pauses dropped, left without an entry by the corrective reply, is named once with its response passage", () => {
   const ts = throughPause(measuredBegin(), replyOf([["B", "accepted"]], [["B", ["x"]]]), ["retry twice"], [{ kind: "FileObserved", hash: "h0", text: "a\n" }]);
   assert.equal(ts.at(-1)!.commands.at(-1)?.kind, "CallCorrective", ts.at(-1)!.commands.map((c) => c.kind).join(","));
+  // The log logStep saves after DecisionsApplied, before the file is observed and the corrective turn called.
+  assert.deepEqual(keptIn(savedLogs(ts).at(-1)!, "B"), []);
   const after = steps(ts.at(-1)!, [{ kind: "CorrectionDecoded", response: replyOf([["B", "accepted"]], []), costUsd: 0.1 }, { kind: "FileObserved", hash: "h1", text: "b\n" }]);
+  assert.deepEqual(keptIn(savedLogs(after).at(-1)!, "B"), []);
   assert.deepEqual(callOf(after.at(-1)!).unverified?.corrections, [{ id: "B", passages: ["x"] }]);
-  assert.equal(recordedLines(after).length, 1);
+  assert.deepEqual(notices([...ts, ...after.slice(1)]), noticesOf(callOf(after.at(-1)!).unverified!));
 });
 
 test("(h) a corrective reply that restores a correction the application dropped keeps its passage and names nothing", () => {
@@ -251,9 +279,11 @@ test("(h) a corrective reply that restores a correction the application dropped 
   assert.ok(ts[4]!.state.current.cleared.has("B"));
   assert.deepEqual(ts[4]!.state.current.appliedUnverified, [{ id: "B", passages: ["x"] }]);
   assert.equal(ts.at(-1)!.commands.at(-1)?.kind, "CallCorrective", ts.at(-1)!.commands.map((c) => c.kind).join(","));
+  assert.deepEqual(notices(ts), []);
   const after = steps(ts.at(-1)!, [{ kind: "CorrectionDecoded", response: replyOf([["B", "accepted"]], [["B", ["x"]]]), costUsd: 0.1 }, { kind: "FileObserved", hash: "h1", text: "b\n" }]);
   assert.deepEqual(keptIn(savedLogs(after).at(-1)!, "B"), ["x"]);
   assert.equal(callOf(after.at(-1)!).unverified, null);
+  assert.deepEqual(notices(after.slice(1)), []);
 });
 
 test("(i) a corrective reply that leaves it without passages keeps it cleared and names it with the passage the response recorded", () => {
@@ -270,9 +300,11 @@ test("(j) a loss pending from a boundary's application is dropped by a correctiv
   assert.deepEqual(keptIn(savedLogs(restated.boundary).at(-1)!, "A"), []);
   assert.deepEqual(keptIn(savedLogs(restated.after).at(-1)!, "A"), ["retry twice"]);
   assert.equal(callOf(restated.after.at(-1)!).unverified, null);
+  assert.deepEqual(notices(restated.history), []);
   const left = throughRetry(disputedLog(), "A", reply, ["nothing"], replyOf([["B", "rejected"], ["A", "accepted"]], []));
   assert.deepEqual(keptIn(savedLogs(left.after).at(-1)!, "A"), []);
   assert.deepEqual(callOf(left.after.at(-1)!).unverified?.corrections, [{ id: "A", passages: ["retry twice"] }]);
+  assert.deepEqual(notices(left.history), noticesOf(callOf(left.after.at(-1)!).unverified!));
 });
 
 // Code review 1 of issue #309 (W1-R1-2-2): only an investigation reply may set reverses on a disposition it investigates;
